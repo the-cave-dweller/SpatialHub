@@ -11,6 +11,7 @@
 #include "haz_clock.h"
 #include <chrono>
 #include "vkdev.h"
+#include "../capa/direct_upload_vk.h"
 #include "efectos_vk.h"
 #include "neural_stage.h"
 #include "scene_pass.h"
@@ -55,7 +56,9 @@ public:
   // Captured pixels are copied unchanged. A busy upload leaves the previous source available for rendering.
   enum class MemoryUpload { Queued, Busy, Failed, Torn };
   MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
-                                 const std::function<bool()> &validCopy = {});
+                                 const std::function<bool()> &validCopy = {}, const directupload::Region *host = nullptr);
+  bool prepareDirectHost(const std::shared_ptr<directupload::Region> &region);
+  void pollDirectHost();
   void identifyPendingCapture(frame_trace::Capture capture) { nextCapture_ = capture; }
   /* (v1.18) some effect that is on reads the depth: without any, ShaderHub does not run the network */
   bool efectosConProfundidad() const { return efectos_.conProfundidad(); }
@@ -426,6 +429,9 @@ private:
   /* (3.2.36) four, not two: an upload ends only after the frames queued before it on the same queue, and with two the direct
      frames found both busy one turn in three (22 of the game's 60 frames taken at 33 turns a second, 12 Dec 2026) */
   std::array<MemoryUploadSlot, 4> memoryUploads_{};
+  directupload::Buffer directHost_;
+  std::weak_ptr<directupload::Region> triedHost_;
+  VkFence directHostFence_ = VK_NULL_HANDLE;
   VkImg spareMemorySource_{};
   VkFormat spareMemoryFormat_ = VK_FORMAT_UNDEFINED, nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   bool prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std::string *err);

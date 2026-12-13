@@ -238,6 +238,13 @@ struct DirectState {
   VkDeviceMemory bufMem = VK_NULL_HANDLE;
   uint64_t slotSize = 0;
   uint64_t fileBytes = 0;          /* (3.2.38) the file only grows: the viewer may be copying from what it mapped */
+  std::unique_ptr<directupload::Buffer> host;
+  struct HostRequest { uint64_t token = 0; uint32_t width = 0, height = 0, format = 0; } hostRequest;
+  uint64_t hostEpoch = 0, hostAttempt = 0;
+  VkFence hostFence = VK_NULL_HANDLE; // Borrowed under mx until publication, before any reset or destruction.
+  std::thread hostWorker;
+  std::condition_variable hostWake;
+  bool hostStop = false;
   uint64_t seq = 0;
   std::mutex mx;                   /* the swapchains and their images' state */
   std::unordered_map<VkSwapchainKHR, DirectSwap> swaps;   /* by the window's swapchain, the handle the game has */
@@ -264,18 +271,115 @@ VkResult directSubmit(Dispositivo *d, VkQueue q, const VkSubmitInfo *si, VkFence
   return d->submit(q, si ? 1 : 0, si, f);
 }
 
+// All producer-side mailbox state and borrowed fence handles are protected by DirectState::mx.
+void directHostRetire(DirectState *s) {
+  if (s->host) directupload::retire(s->host->region->head);
+  if (s->h) __atomic_store_n(&s->h->hostInode, uint64_t(0), __ATOMIC_RELEASE);
+  s->hostWake.notify_one();
+}
+
+void directHostRequest(DirectState *s, DirectState::HostRequest request = {}) {
+  const auto &old = s->hostRequest;
+  if (old.token == request.token && old.width == request.width && old.height == request.height && old.format == request.format) return;
+  s->hostRequest = request;
+  ++s->hostEpoch;
+  directHostRetire(s);
+}
+
+uint64_t directHostReader(const DirectState *s, uint64_t now) {
+  if (!s->h) return 0;
+  const uint64_t request = __atomic_load_n(&s->h->hostRequest, __ATOMIC_ACQUIRE);
+  const uint64_t beat = __atomic_load_n(&s->h->hostBeat, __ATOMIC_ACQUIRE);
+  return beat && (beat > now ? beat - now : now - beat) < SH_DIRECT_STALE_NS ? request : 0;
+}
+
+void directHostFinished(DirectState *s, VkResult r) {
+  if (!s->hostFence || r == VK_TIMEOUT) return;
+  if (r != VK_SUCCESS && r != VK_ERROR_DEVICE_LOST) { directHostRetire(s); return; }
+  s->hostFence = VK_NULL_HANDLE;
+  if (r == VK_SUCCESS && !directupload::retired(s->host->region->head))
+    directupload::transition(s->host->region->head, directupload::Writing, directupload::Ready);
+  else directHostRetire(s);
+}
+
+void directHostPoll(Dispositivo *d) {
+  DirectState *s = d->direct;
+  if (s->hostFence) directHostFinished(s, s->waitFences(d->dev, 1, &s->hostFence, VK_TRUE, 0));
+}
+
+void directHostWorker(Dispositivo *d) {
+  DirectState *s = d->direct;
+  const std::string name = s->name + ".upload";
+  std::unique_lock<std::mutex> lock(s->mx);
+  while (!s->hostStop) {
+    directHostPoll(d);
+    if (s->host && !s->hostFence && directupload::retired(s->host->region->head)) {
+      if (s->h) __atomic_store_n(&s->h->hostInode, uint64_t(0), __ATOMIC_RELEASE);
+      auto old = std::move(s->host);
+      lock.unlock();
+      shm_unlink(name.c_str());
+      old.reset(); // Free and unpin outside the game's mutex.
+      lock.lock();
+      continue;
+    }
+    if (!s->host && s->hostRequest.token && s->hostEpoch != s->hostAttempt) {
+      const auto request = s->hostRequest;
+      const uint64_t epoch = s->hostAttempt = s->hostEpoch;
+      lock.unlock();
+      // Only this worker creates/unlinks the name. Every allocation has a new inode.
+      shm_unlink(name.c_str());
+      std::string why;
+      auto region = directupload::create(name, request.token, request.width, request.height, request.format, &why);
+      std::unique_ptr<directupload::Buffer> buffer(new (std::nothrow) directupload::Buffer);
+      if (!buffer) why = "out of memory";
+      const bool ok = region && buffer && buffer->import(region, d->alineacionHost, d->inst->inst, d->fisico,
+                              d->dev, d->inst->gipa, d->gdpa, VK_BUFFER_USAGE_TRANSFER_DST_BIT, why, !d->inst->hostCore11);
+      if (!ok) anota("[direct] host mailbox unavailable at %ux%u: %s", request.width, request.height, why.c_str());
+      lock.lock();
+      if (ok && !s->hostStop && epoch == s->hostEpoch && directHostReader(s, directNow()) == request.token &&
+          __atomic_load_n(&s->h->state, __ATOMIC_ACQUIRE) == SH_DIRECT_ON) {
+        s->host = std::move(buffer);
+        __atomic_store_n(&s->h->hostInode, region->inode, __ATOMIC_RELEASE);
+      } else {
+        lock.unlock();
+        if (ok) anota("[direct] retired host mailbox candidate before publication");
+        if (region) shm_unlink(name.c_str());
+        buffer.reset();
+        region.reset();
+        lock.lock();
+      }
+      continue;
+    }
+    if (s->hostFence) s->hostWake.wait_for(lock, std::chrono::microseconds(100));
+    else s->hostWake.wait(lock);
+  }
+}
+
+bool directHostBegin(Dispositivo *d, const DirectSwap &w, uint64_t now) {
+  DirectState *s = d->direct;
+  if (!d->hostUpload) return false;
+  const uint64_t request = directHostReader(s, now);
+  if (request) directHostRequest(s, {request, w.ext.width, w.ext.height, w.shFormat});
+  else directHostRequest(s);
+  if (!s->host || !request || s->hostFence) return false;
+  if (directupload::retired(s->host->region->head)) { s->hostWake.notify_one(); return false; }
+  return directupload::transition(s->host->region->head, directupload::Wanted, directupload::Writing);
+}
+
 /* with s->mx: waits (up to a second) for every copy still on its way, of every swapchain */
-void directDrain(Dispositivo *d) {
+bool directDrain(Dispositivo *d) {
   DirectState *s = d->direct;
   std::vector<VkFence> pend;
   for (auto &kv : s->swaps)
     for (DirectImage &im : kv.second.imgs)
       if (im.pending) pend.push_back(im.fence);
-  if (pend.empty()) return;
-  s->waitFences(d->dev, (uint32_t)pend.size(), pend.data(), VK_TRUE, 1000000000ull);
+  if (pend.empty()) return true;
+  if (s->waitFences(d->dev, (uint32_t)pend.size(), pend.data(), VK_TRUE, 1000000000ull) != VK_SUCCESS) return false;
+  directHostFinished(s, VK_SUCCESS); // All pending producer fences were waited above.
   for (auto &kv : s->swaps)
     for (DirectImage &im : kv.second.imgs)
-      if (im.pending && s->fenceStatus(d->dev, im.fence) == VK_SUCCESS) im.pending = false;
+      im.pending = false;
+  return true;
 }
 
 void directDropBuffer(Dispositivo *d) {
@@ -300,7 +404,7 @@ bool directLayout(Dispositivo *d, uint32_t w, uint32_t h) {
   DirectState *s = d->direct;
   const uint64_t need = shDirectSlotSize(w, h, d->alineacionHost);
   if (s->buf && s->slotSize == need) return true;
-  directDrain(d);   /* nothing may still be writing the old slots */
+  if (!directDrain(d)) return false;   /* nothing may still be writing the old slots */
   directDropBuffer(d);
   const uint64_t total = shDirectTotal(need, d->alineacionHost);
   __atomic_store_n(&s->h->lastSeq, 0, __ATOMIC_RELEASE);
@@ -444,9 +548,14 @@ void directCreate(Dispositivo *d, const DirectQueueAsk &ask) {
   std::memset(s->h, 0, SH_DIRECT_HEADER);
   s->h->version = SH_DIRECT_VERSION, s->h->pid = (int32_t)getpid(), s->h->slots = SH_DIRECT_SLOTS;
   s->h->state = SH_DIRECT_PASS, s->h->reason = SH_DIRECT_WHY_NO_READER;
+  d->direct = s;
+  if (d->hostUpload) {
+    try { s->hostWorker = std::thread(directHostWorker, d); }
+    catch (const std::system_error &) { d->hostUpload = false; }
+  }
+  s->h->hostVersion = d->hostUpload ? directupload::Version : 0;
   __atomic_store_n(&s->h->magic, SH_DIRECT_MAGIC, __ATOMIC_RELEASE);
   s->usable = true;
-  d->direct = s;
   g_directOwner = s;
   if (!s->drawQueue) anota("[direct] ready: a queue of the layer's own (family %u, number %u) and none that draws (frames of 10 bits stay with the window), the region %s", s->family, s->index, s->name.c_str());
   else anota("[direct] ready: queues of the layer's own (family %u number %u to copy, family %u number %u for frames of 10 bits), the region %s; the frames go straight to the viewer while it asks for them",
@@ -458,7 +567,16 @@ void directFreeImages(Dispositivo *d, DirectSwap &w) {
   std::vector<VkFence> pend;
   for (DirectImage &im : w.imgs)
     if (im.pending) pend.push_back(im.fence);
-  if (!pend.empty()) s->waitFences(d->dev, (uint32_t)pend.size(), pend.data(), VK_TRUE, 1000000000ull);
+  if (!pend.empty()) {
+    const bool borrowed = s->hostFence && std::find(pend.begin(), pend.end(), s->hostFence) != pend.end();
+    VkResult result = s->waitFences(d->dev, (uint32_t)pend.size(), pend.data(), VK_TRUE, borrowed ? UINT64_MAX : 1000000000ull);
+    if (borrowed) {
+      // An out-of-memory error does not signal a fence. Keep its handle until completion or device loss.
+      while (result != VK_SUCCESS && result != VK_ERROR_DEVICE_LOST)
+        result = s->waitFences(d->dev, 1, &s->hostFence, VK_TRUE, UINT64_MAX);
+      directHostFinished(s, result);
+    }
+  }
   for (DirectImage &im : w.imgs) {
     if (im.fence) s->destroyFence(d->dev, im.fence, nullptr);
     if (im.cb && s->freeCbs) s->freeCbs(d->dev, w.convert ? s->drawPool : s->pool, 1, &im.cb);
@@ -477,10 +595,15 @@ void directDestroy(Dispositivo *d) {
   if (!s) return;
   {
     std::lock_guard<std::mutex> g(s->mx);
+    s->hostStop = true;
+    s->hostWake.notify_one();
+    directHostRetire(s);
     for (auto &kv : s->swaps) directFreeImages(d, kv.second);
     s->swaps.clear();
     directDropBuffer(d);
   }
+  if (s->hostWorker.joinable()) s->hostWorker.join();
+  if (s->host) { shm_unlink((s->name + ".upload").c_str()); s->host.reset(); }
   if (s->semAcquired) d->destroySem(d->dev, s->semAcquired, nullptr);
   if (s->semShown) d->destroySem(d->dev, s->semShown, nullptr);
   if (s->semMixed) d->destroySem(d->dev, s->semMixed, nullptr);
@@ -551,7 +674,10 @@ void directCreated(Dispositivo *d, VkSwapchainKHR real, const VkSwapchainCreateI
   std::lock_guard<std::mutex> g(s->mx);
   if (ci->oldSwapchain) {
     auto old = s->swaps.find(ci->oldSwapchain);
-    if (old != s->swaps.end()) old->second.retired = true;
+    if (old != s->swaps.end() && !old->second.retired) {
+      directHostRequest(s);
+      old->second.retired = true;
+    }
   }
   if (auto stale = s->swaps.find(real); stale != s->swaps.end()) {   /* a handle the driver gives again */
     directFreeImages(d, stale->second);
@@ -559,6 +685,7 @@ void directCreated(Dispositivo *d, VkSwapchainKHR real, const VkSwapchainCreateI
   }
   DirectSwap w;
   if (direct) {
+    directHostRequest(s);
     w.fmt = ci->imageFormat, w.ext = ci->imageExtent, w.mode = mode, w.shFormat = directShFormat(ci->imageFormat), w.surface = surface;
     w.convert = directNeedsConvert(ci->imageFormat);
     if (!directLayout(d, ci->imageExtent.width, ci->imageExtent.height)) direct = false, why = SH_DIRECT_WHY_DEVICE;
@@ -720,6 +847,8 @@ bool directAcquire(Dispositivo *d, VkSwapchainKHR sw, uint64_t timeout, VkSemaph
           pend.push_back(im.fence);
           continue;
         }
+        // This successful status already observes the readback. Publish before the image can be reused.
+        if (im.fence == s->hostFence) directHostFinished(s, VK_SUCCESS);
         im.pending = false;
       }
       im.acquired = true;
@@ -799,6 +928,7 @@ void directForget(Dispositivo *d, VkSwapchainKHR sw) {
   bool any = false;
   for (auto &kv : s->swaps)
     if (!kv.second.retired) any = true;
+  if (!any) directHostRequest(s);
   if (!any && __atomic_load_n(&s->h->state, __ATOMIC_RELAXED) == SH_DIRECT_ON) {
     s->h->reason = SH_DIRECT_WHY_NO_READER;
     __atomic_store_n(&s->h->state, SH_DIRECT_PASS, __ATOMIC_RELEASE);
@@ -842,10 +972,13 @@ VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, Direct
     else if (ri >= w.realImgs.size()) show = false, w.showTries = 3;
   }
   VkResult r = VK_SUCCESS;
-  s->resetCb(im.cb, 0);
+  r = s->resetCb(im.cb, 0);
+  if (r != VK_SUCCESS) return r;
   VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
   bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-  d->beginCb(im.cb, &bi);
+  r = d->beginCb(im.cb, &bi);
+  if (r != VK_SUCCESS) return r;
+  const bool host = live && directHostBegin(d, w, now);
   if (live) {
     const uint64_t seq = ++s->seq;
     const uint64_t off = shDirectSlotOffset(s->slotSize, shDirectSlotOf(seq));
@@ -853,8 +986,15 @@ VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, Direct
     head.seqBefore = seq, head.presentNs = now;
     head.width = w.ext.width, head.height = w.ext.height, head.stride = w.ext.width * 4u, head.format = w.shFormat;
     head.generation = w.layout;
-    d->updateBuf(im.cb, s->buf, off, sizeof head, &head);
-    directBufferBarrier(d, im.cb, s->buf, off, s->slotSize);
+    const uint32_t family = w.convert ? s->drawFamily : s->family;
+    if (host) {
+      auto *header = s->host->region->head;
+      if (header->seq) s->host->ownership(d->barrier, im.cb, family, true, VK_ACCESS_TRANSFER_WRITE_BIT);
+      header->seq = seq; header->presentNs = now;
+    } else {
+      d->updateBuf(im.cb, s->buf, off, sizeof head, &head);
+      directBufferBarrier(d, im.cb, s->buf, off, s->slotSize);
+    }
     directImageBarrier(d, im.cb, im.img, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, 0, VK_ACCESS_TRANSFER_READ_BIT);
     VkImage from = im.img;
     if (w.convert) {
@@ -870,14 +1010,17 @@ VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, Direct
       from = w.conv;
     }
     VkBufferImageCopy reg{};
-    reg.bufferOffset = off + SH_DIRECT_DATA;
+    reg.bufferOffset = host ? 0 : off + SH_DIRECT_DATA;
     reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     reg.imageExtent = {w.ext.width, w.ext.height, 1};
-    d->copyImgBuf(im.cb, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->buf, 1, &reg);
-    directBufferBarrier(d, im.cb, s->buf, off, s->slotSize);
-    d->updateBuf(im.cb, s->buf, off + s->slotSize - 8u, 8, &seq);
-    directBufferBarrier(d, im.cb, s->buf, 0, SH_DIRECT_HEADER + SH_DIRECT_SLOTS * s->slotSize);
-    d->updateBuf(im.cb, s->buf, offsetof(ShDirectHeader, lastSeq), 8, &seq);
+    d->copyImgBuf(im.cb, from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, host ? s->host->handle : s->buf, 1, &reg);
+    if (host) s->host->ownership(d->barrier, im.cb, family, false, VK_ACCESS_TRANSFER_WRITE_BIT);
+    else {
+      directBufferBarrier(d, im.cb, s->buf, off, s->slotSize);
+      d->updateBuf(im.cb, s->buf, off + s->slotSize - 8u, 8, &seq);
+      directBufferBarrier(d, im.cb, s->buf, 0, SH_DIRECT_HEADER + SH_DIRECT_SLOTS * s->slotSize);
+      d->updateBuf(im.cb, s->buf, offsetof(ShDirectHeader, lastSeq), 8, &seq);
+    }
     if (show) {
       directImageBarrier(d, im.cb, w.realImgs[ri], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
       VkImageCopy ic{};
@@ -889,7 +1032,8 @@ VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, Direct
     }
     directImageBarrier(d, im.cb, im.img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_ACCESS_TRANSFER_READ_BIT, 0);
   }
-  d->endCb(im.cb);
+  r = d->endCb(im.cb);
+  if (r != VK_SUCCESS) { if (host) directHostRetire(s); return r; }
   std::vector<VkSemaphore> waitSems;
   if (waits) waitSems.assign(waits->pWaitSemaphores, waits->pWaitSemaphores + waits->waitSemaphoreCount);
   if (show) waitSems.push_back(s->semAcquired);
@@ -906,10 +1050,14 @@ VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, Direct
   si.signalSemaphoreCount = (uint32_t)signals.size();
   si.pSignalSemaphores = signals.data();
   const VkQueue mine = w.convert ? s->drawQueue : s->queue;
-  s->resetFences(d->dev, 1, &im.fence);
-  r = directSubmit(d, mine, &si, im.fence);
+  r = s->resetFences(d->dev, 1, &im.fence);
+  if (r == VK_SUCCESS) r = directSubmit(d, mine, &si, im.fence);
   im.acquired = false;
   im.pending = r == VK_SUCCESS;
+  if (host) {
+    if (r == VK_SUCCESS) { s->hostFence = im.fence; s->hostWake.notify_one(); }
+    else directHostRetire(s);
+  }
   if (r != VK_SUCCESS) return r;
   if (presentFence) directSubmit(d, mine, nullptr, presentFence);   /* signalled when what the queue has so far ends: this frame's copy */
   if (show) {

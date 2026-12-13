@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 #include <vector>
+#include <sys/wait.h>
+#include <cstddef>
 
 #include "../src/direct_arm.h"
 #include "../src/direct_frames.h"
@@ -309,6 +311,100 @@ void reader() {
   }
 }
 
+// A delayed completion, a resized producer and a killed reader all use real shared inodes.
+void mailbox() {
+  using namespace directupload;
+  static_assert(offsetof(ShDirectHeader, lastSeq) == 40);
+  static_assert(offsetof(ShDirectHeader, readerBeat) == 104);
+  const std::string name = "/spatialhub-direct-mailbox-test-" + std::to_string((long)getpid());
+  const auto file = name + ".upload";
+  setenv("SPATIALHUB_DIRECT_HOST_UPLOAD", "1", 1);
+  setenv("SPATIALHUB_DIRECT_SHM", name.c_str(), 1);
+  Writer wr;
+  CHECK(wr.create(name));
+  wr.announce();
+  CHECK(wr.layout(64, 32));
+  wr.h->state = SH_DIRECT_ON;
+  directframes::Reader reader;
+  CHECK(reader.open(getpid()));
+  reader.beat(true, 60);
+  CHECK(!wr.h->hostRequest && !reader.hostRegion()); // v1 layer.
+  wr.h->hostVersion = Version;
+  reader.beat(true, 60);
+  const uint64_t owner = wr.h->hostRequest;
+  CHECK(owner && !reader.hostRegion());
+  auto old = create(file, owner, 64, 32, SH_DIRECT_BGRA8);
+  CHECK(old);
+  if (!old) { wr.close(); return; }
+  wr.h->hostInode = old->inode;
+  CHECK(!directupload::open(file, old->inode + 1, owner, getpid()));
+  CHECK(!directupload::open(file, old->inode, owner ^ 1, getpid()));
+  CHECK(!directupload::open(file, old->inode, owner, getpid() + 1));
+  auto pinned = reader.hostRegion();
+  CHECK(pinned && pinned->inode == old->inode && pinned->pixelsSize() == 8192);
+  if (!pinned) { shm_unlink(file.c_str()); wr.close(); return; }
+  ShDirectFrame frame{};
+  CHECK(!transition(old->head, Wanted, Writing)); // A reader without a successful import leaves v1 active.
+  CHECK(transition(pinned->head, Empty, Wanted) && transition(old->head, Wanted, Writing));
+  old->head->seq = 8; old->head->presentNs = 17;
+  old->pages[0] = 29;
+  CHECK(!pinned->peek(frame)); // Writer fence delayed.
+  CHECK(transition(old->head, Writing, Ready) && pinned->peek(frame));
+  CHECK(frame.seq == 8 && frame.presentNs == 17 && frame.format == SH_DIRECT_BGRA8);
+  CHECK(transition(pinned->head, Ready, Held));
+  reader.accept(frame);
+  for (uint64_t seq = 9; seq <= 14; ++seq) {
+    CHECK(!transition(old->head, Wanted, Writing)); // Viewer fence delayed. Every present can still use v1.
+    writeFrame(wr.h, wr.base + SH_DIRECT_HEADER, seq, 64, 32, SH_DIRECT_RGBA8, (uint8_t)seq);
+    CHECK(reader.latest(&frame) && frame.seq == seq && reader.done(frame));
+  }
+  retire(old->head);
+  shm_unlink(file.c_str());
+  auto fresh = create(file, owner, 17, 9, SH_DIRECT_RGBA8);
+  CHECK(fresh && fresh->inode != old->inode);
+  if (fresh) {
+    wr.h->hostInode = fresh->inode;
+    auto replacement = reader.hostRegion();
+    CHECK(replacement && replacement->width == 17 && replacement->height == 9);
+    old.reset();
+    CHECK(pinned->pages[0] == 29 && pinned->head->phase == Held);
+    CHECK(fresh->head->phase == Empty && !fresh->pages[0]); // Late GPU activity has separate storage.
+    reader.close();
+    CHECK(!wr.h->hostRequest && retired(fresh->head));
+  }
+  shm_unlink(file.c_str());
+
+  // Reader death neither hands back its held bytes nor blocks new v1 frames.
+  const uint64_t nextOwner = token();
+  auto orphan = create(file, nextOwner, 8, 8, SH_DIRECT_BGRA8);
+  CHECK(orphan);
+  if (orphan) {
+    orphan->pages[0] = 0xa5;
+    transition(orphan->head, Empty, Wanted); transition(orphan->head, Wanted, Writing);
+    transition(orphan->head, Writing, Ready);
+    const pid_t child = fork();
+    CHECK(child >= 0);
+    if (!child) {
+      auto other = directupload::open(file, orphan->inode, nextOwner, getppid());
+      _exit(other && transition(other->head, Ready, Held) ? 0 : 1); // No reader cleanup.
+    }
+    if (child > 0) {
+      int status = 0;
+      CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+      CHECK(!transition(orphan->head, Wanted, Writing) && orphan->head->phase == Held);
+      retire(orphan->head);
+      shm_unlink(file.c_str());
+      auto afterDeath = create(file, token(), 8, 8, SH_DIRECT_RGBA8);
+      CHECK(afterDeath && afterDeath->inode != orphan->inode && afterDeath->head->phase == Empty);
+      if (afterDeath) afterDeath->pages[0] = 42;
+      CHECK(orphan->pages[0] == 0xa5 && orphan->head->phase == Held);
+    }
+  }
+  shm_unlink(file.c_str());
+  reader.close(); wr.close();
+  unsetenv("SPATIALHUB_DIRECT_SHM");
+}
+
 void arm() {
   using directarm::decide;
   using directarm::In;
@@ -354,6 +450,7 @@ int main() {
   readerOn();
   protocol();
   reader();
+  mailbox();
   arm();
   std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "PASS", g_checks, g_failed);
   return g_failed ? 1 : 0;

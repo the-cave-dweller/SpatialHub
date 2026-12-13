@@ -88,6 +88,10 @@ typedef struct ShDirectHeader {
   uint64_t readerBeat;        /* CLOCK_MONOTONIC ns */
   uint32_t readerWants;       /* 1 = the viewer shows this game and takes its frames from here */
   uint32_t readerRefreshMhz;  /* the screen's refresh in mHz, for a game that presents with vsync; 0 = not known */
+  /* Optional extension in the v1 header's reserved page. Old readers/writers ignore these fields. */
+  uint32_t hostVersion;
+  uint64_t hostRequest, hostBeat; /* reader session nonce and its own heartbeat */
+  uint64_t hostInode;            /* immutable mailbox currently offered by the producer */
 } ShDirectHeader;
 
 /* the head of each slot, written by the card with the pixels (step 1) */

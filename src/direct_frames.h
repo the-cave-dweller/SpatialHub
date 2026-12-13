@@ -22,7 +22,7 @@
 #include <cstdlib>
 #include <string>
 
-#include "../capa/direct_share.h"
+#include "../capa/direct_upload.h"
 
 namespace directframes {
 
@@ -103,6 +103,19 @@ class Reader {
   /* On every turn of the viewer. `wants`: it shows this game and takes its frames from here */
   void beat(bool wants, double refreshHz) {
     if (!h_) return;
+    if (h_->hostVersion == directupload::Version && directupload::enabled()) {
+      if (!wants) releaseHost();
+      else {
+        const uint64_t now = nowNs();
+        if (!hostToken_) hostToken_ = directupload::token();
+        uint64_t owner = __atomic_load_n(&h_->hostRequest, __ATOMIC_ACQUIRE);
+        const uint64_t beat = __atomic_load_n(&h_->hostBeat, __ATOMIC_ACQUIRE);
+        if (hostToken_ && owner != hostToken_ && (!owner || (now > beat && now - beat >= SH_DIRECT_STALE_NS)))
+          __atomic_compare_exchange_n(&h_->hostRequest, &owner, hostToken_, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        if (hostToken_ && __atomic_load_n(&h_->hostRequest, __ATOMIC_ACQUIRE) == hostToken_)
+          __atomic_store_n(&h_->hostBeat, now, __ATOMIC_RELEASE);
+      }
+    }
     const uint32_t mhz = refreshHz > 0.0 ? (uint32_t)(refreshHz * 1000.0 + 0.5) : 0u;
     if (h_->readerRefreshMhz != mhz) h_->readerRefreshMhz = mhz;
     __atomic_store_n(&h_->readerBeat, nowNs(), __ATOMIC_RELAXED);
@@ -148,6 +161,18 @@ class Reader {
     return shDirectLatest(h_, slots_, slotsBytes_, last_, f) != 0;
   }
 
+  std::shared_ptr<directupload::Region> hostRegion() {
+    if (!hostToken_ || !on() || __atomic_load_n(&h_->hostRequest, __ATOMIC_ACQUIRE) != hostToken_) return {};
+    const uint64_t ino = __atomic_load_n(&h_->hostInode, __ATOMIC_ACQUIRE);
+    if (ino != hostInode_) {
+      hostRegion_.reset();
+      hostInode_ = ino;
+      if (ino) hostRegion_ = directupload::open(regionName(pid_) + ".upload", ino, hostToken_, h_->pid);
+    }
+    return hostRegion_ && !directupload::retired(hostRegion_->head) ? hostRegion_ : nullptr;
+  }
+  uint64_t lastAccepted() const { return last_; }
+
   /* Check immediately after copying to private staging, before the GPU can use those bytes. */
   bool validCopy(const ShDirectFrame &f) {
     __atomic_thread_fence(__ATOMIC_ACQUIRE);   /* finish reading the pixels before checking the writer's markers */
@@ -175,7 +200,16 @@ class Reader {
   uint64_t skipped() const { return skipped_; }   /* frames the game presented between two taken ones */
 
  private:
+  void releaseHost() {
+    if (!hostToken_) return;
+    if (hostRegion_) directupload::retire(hostRegion_->head);
+    uint64_t owner = hostToken_;
+    if (h_) __atomic_compare_exchange_n(&h_->hostRequest, &owner, uint64_t(0), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    hostToken_ = hostInode_ = 0;
+    hostRegion_.reset();
+  }
   void unmap() {
+    releaseHost();
     if (h_) {
       __atomic_store_n(&h_->readerWants, 0u, __ATOMIC_RELEASE);
       munmap(h_, SH_DIRECT_HEADER);
@@ -185,6 +219,8 @@ class Reader {
     h_ = nullptr, slots_ = nullptr, slotsBytes_ = 0, slotSize_ = 0, fd_ = -1, generation_ = 0, last_ = 0;
   }
 
+  std::shared_ptr<directupload::Region> hostRegion_;
+  uint64_t hostToken_ = 0, hostInode_ = 0;
   long pid_ = -1;
   int fd_ = -1;
   ShDirectHeader *h_ = nullptr;

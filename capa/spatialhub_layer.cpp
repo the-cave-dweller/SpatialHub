@@ -66,6 +66,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include <algorithm>
 #include <atomic>
 #include <thread>
+#include <condition_variable>
 #include <cerrno>
 #include <chrono>
 #include <cctype>
@@ -88,6 +89,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include "../src/neural_offload_choice.h"
 #include "../src/offload.h"
 #include "protocolo.h"
+#include "direct_upload_vk.h"
 
 #define EXPORTA extern "C" __attribute__((visibility("default")))
 
@@ -187,6 +189,7 @@ inline void *llave(const void *h) { return *(void *const *)h; }
 struct Instancia {
   VkInstance inst = VK_NULL_HANDLE;
   PFN_vkGetInstanceProcAddr gipa = nullptr;
+  bool hostCore11 = true, hostInstanceCaps = false;
   PFN_vkDestroyInstance destroy = nullptr;
   PFN_vkGetPhysicalDeviceMemoryProperties memProps = nullptr;
   PFN_vkGetPhysicalDeviceProperties props = nullptr;
@@ -289,6 +292,7 @@ struct Dispositivo {
   PFN_vkDeviceWaitIdle devWaitIdle = nullptr;
   PFN_vkGetMemoryHostPointerPropertiesEXT hostPtrProps = nullptr;
   VkDeviceSize alineacionHost = 4096;
+  bool hostUpload = false;
 
   /* phase 2: the memory shared with the viewer */
   int shmFd = -1;
@@ -3364,7 +3368,23 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
     inst = &it->second;
   }
   auto crearAbajo = (PFN_vkCreateDevice)gipa(inst->inst, "vkCreateDevice");
+  std::vector<const char *> hostExtensions;
+  bool usedForeign = false;
   auto crear = [&](VkPhysicalDevice f, const VkDeviceCreateInfo *info, const VkAllocationCallbacks *al, VkDevice *out) {
+    usedForeign = false;
+    if (!hostExtensions.empty()) {
+      std::vector<const char *> names;
+      for (uint32_t i = 0; i < info->enabledExtensionCount; ++i) names.push_back(info->ppEnabledExtensionNames[i]);
+      for (const char *extra : hostExtensions)
+        if (std::none_of(names.begin(), names.end(), [extra](const char *name) { return !std::strcmp(name, extra); }))
+          names.push_back(extra);
+      if (names.size() != info->enabledExtensionCount) {
+        VkDeviceCreateInfo trial = *info;
+        trial.enabledExtensionCount = (uint32_t)names.size(); trial.ppEnabledExtensionNames = names.data();
+        li->u.pLayerInfo = below;
+        if (crearAbajo(f, &trial, al, out) == VK_SUCCESS) { usedForeign = true; return VK_SUCCESS; }
+      } else usedForeign = true;
+    }
     li->u.pLayerInfo = below;
     return crearAbajo(f, info, al, out);
   };
@@ -3394,6 +3414,18 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
       if (!std::strcmp(e, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) pedida = true;
     if (hay && !pedida) exts.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     conHost = hay;
+    if (hay && directo.asked && directupload::enabled() && (inst->hostCore11 || inst->hostInstanceCaps)) {
+      hostExtensions = {VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME};
+      if (!inst->hostCore11) {
+        hostExtensions.push_back(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME);
+        hostExtensions.push_back(VK_KHR_GET_MEMORY_REQUIREMENTS_2_EXTENSION_NAME);
+        hostExtensions.push_back(VK_KHR_DEDICATED_ALLOCATION_EXTENSION_NAME);
+      }
+      const bool supported = std::all_of(hostExtensions.begin(), hostExtensions.end(), [&](const char *name) {
+        return std::any_of(todas.begin(), todas.end(), [name](const auto &e) { return !std::strcmp(e.extensionName, name); });
+      });
+      if (!supported) hostExtensions.clear();
+    }
     /* (2.6.31) what the neural plugin wants turned on in the device, if it is in (neural_hook.h) */
     if (neural) {
       const size_t sin = exts.size();
@@ -3422,6 +3454,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   if (r != VK_SUCCESS && directo.asked && !creado) {   /* (3.2.34) not with one more queue: with the game's own */
     anota("[direct] the device was not created with a queue of the layer's own (%d): created without it", (int)r);
     directo.asked = false;
+    hostExtensions.clear();
     c2.queueCreateInfoCount = ci->queueCreateInfoCount;
     c2.pQueueCreateInfos = ci->pQueueCreateInfos;
     r = crear(fisico, &c2, a, device);
@@ -3429,6 +3462,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   if (r != VK_SUCCESS && conHost && !creado) {
     conHost = false;   /* just in case: without the extension, as the game asked for it */
     directo.asked = false;
+    hostExtensions.clear();
     c2 = *ci;
     r = crear(fisico, ci, a, device);
   }
@@ -3512,6 +3546,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
 #ifdef VK_KHR_present_wait2
   CARGA(waitForPresent2, "vkWaitForPresent2KHR");
 #endif
+  d->hostUpload = conHost && usedForeign && directo.asked;
   if (conHost) CARGA(hostPtrProps, "vkGetMemoryHostPointerPropertiesEXT");
 #undef CARGA
   if (conHost && inst->props2) {
@@ -3550,17 +3585,47 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, co
     li = (VkLayerInstanceCreateInfo *)li->pNext;
   if (!li) return VK_ERROR_INITIALIZATION_FAILED;
   PFN_vkGetInstanceProcAddr gipa = li->u.pLayerInfo->pfnNextGetInstanceProcAddr;
-  li->u.pLayerInfo = li->u.pLayerInfo->pNext;
-  auto crear = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
-  const VkResult r = crear(ci, a, inst);
-  if (r != VK_SUCCESS) return r;
+  VkLayerInstanceLink *const below = li->u.pLayerInfo->pNext;
+  auto create = (PFN_vkCreateInstance)gipa(VK_NULL_HANDLE, "vkCreateInstance");
+  const auto next = [&](const VkInstanceCreateInfo *info) {
+    li->u.pLayerInfo = below; // Each attempt starts at the same next-layer link.
+    return create(info, a, inst);
+  };
   Instancia in;
+  in.hostCore11 = ci->pApplicationInfo && ci->pApplicationInfo->apiVersion >= VK_API_VERSION_1_1;
+  bool created = false;
+  if (!in.hostCore11 && directupload::enabled() && directArmed() && !inerte()) {
+    std::vector<const char *> names;
+    for (uint32_t i = 0; i < ci->enabledExtensionCount; ++i) names.push_back(ci->ppEnabledExtensionNames[i]);
+    std::vector<const char *> missing;
+    for (const char *ext : {VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME, VK_KHR_EXTERNAL_MEMORY_CAPABILITIES_EXTENSION_NAME})
+      if (std::none_of(names.begin(), names.end(), [ext](const char *n) { return !std::strcmp(n, ext); })) missing.push_back(ext);
+    in.hostInstanceCaps = missing.empty();
+    auto enumerate = (PFN_vkEnumerateInstanceExtensionProperties)gipa(VK_NULL_HANDLE, "vkEnumerateInstanceExtensionProperties");
+    uint32_t n = 0;
+    if (!missing.empty() && enumerate && enumerate(nullptr, &n, nullptr) == VK_SUCCESS && n) {
+      std::vector<VkExtensionProperties> offered(n);
+      if (enumerate(nullptr, &n, offered.data()) == VK_SUCCESS && std::all_of(missing.begin(), missing.end(), [&](const char *ext) {
+            return std::any_of(offered.begin(), offered.begin() + n, [ext](const auto &e) { return !std::strcmp(e.extensionName, ext); });
+          })) {
+        names.insert(names.end(), missing.begin(), missing.end());
+        VkInstanceCreateInfo trial = *ci;
+        trial.enabledExtensionCount = (uint32_t)names.size(); trial.ppEnabledExtensionNames = names.data();
+        created = in.hostInstanceCaps = next(&trial) == VK_SUCCESS;
+      }
+    }
+    if (!in.hostInstanceCaps) anota("[direct] Vulkan 1.0 instance lacks external memory capabilities; using CPU staging");
+  }
+  if (!created) {
+    const VkResult r = next(ci);
+    if (r != VK_SUCCESS) return r;
+  }
   in.inst = *inst;
   in.gipa = gipa;
   in.destroy = (PFN_vkDestroyInstance)gipa(*inst, "vkDestroyInstance");
   in.memProps = (PFN_vkGetPhysicalDeviceMemoryProperties)gipa(*inst, "vkGetPhysicalDeviceMemoryProperties");
   in.props = (PFN_vkGetPhysicalDeviceProperties)gipa(*inst, "vkGetPhysicalDeviceProperties");
-  in.props2 = (PFN_vkGetPhysicalDeviceProperties2)gipa(*inst, "vkGetPhysicalDeviceProperties2");
+  in.props2 = (PFN_vkGetPhysicalDeviceProperties2)gipa(*inst, in.hostInstanceCaps ? "vkGetPhysicalDeviceProperties2KHR" : "vkGetPhysicalDeviceProperties2");
   in.enumExt = (PFN_vkEnumerateDeviceExtensionProperties)gipa(*inst, "vkEnumerateDeviceExtensionProperties");
   std::lock_guard<std::mutex> g(g_mx);
   g_inst[llave(*inst)] = in;

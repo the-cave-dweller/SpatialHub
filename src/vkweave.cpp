@@ -887,6 +887,13 @@ void VkWeave::destroyFrames() {
     vkDestroyFence(dev_->device(), desktopAcquireFence_, nullptr);
     desktopAcquireFence_ = VK_NULL_HANDLE;
   }
+  pollDirectHost();
+  if (directHostFence_) {
+    directupload::retire(directHost_.region->head);
+    directHostFence_ = VK_NULL_HANDLE;
+  }
+  directHost_.reset();
+  triedHost_.reset();
   for (auto &upload : memoryUploads_) {
     if (upload.fence) vkDestroyFence(dev_->device(), upload.fence, nullptr);
     if (upload.pixels) vkUnmapMemory(dev_->device(), upload.memory);
@@ -1600,8 +1607,49 @@ void VkWeave::neuralRefresh() {
   neuralRuns_++;
 }
 
+// Only the upload submission refers to these pages. Rendering and presentation use the local texture.
+void VkWeave::pollDirectHost() {
+  if (!directHostFence_) {
+    if (directHost_.region && directupload::retired(directHost_.region->head)) directHost_.reset();
+    return;
+  }
+  const VkResult r = vkWaitForFences(dev_->device(), 1, &directHostFence_, VK_TRUE, 0);
+  if (r == VK_TIMEOUT) return;
+  auto *head = directHost_.region->head;
+  if (r == VK_SUCCESS) {
+    if (!directupload::retired(head)) directupload::transition(head, directupload::Held, directupload::Wanted);
+    directHostFence_ = VK_NULL_HANDLE;
+  } else {
+    directupload::retire(head); // A failed observation can never grant a new write.
+  }
+}
+
+bool VkWeave::prepareDirectHost(const std::shared_ptr<directupload::Region> &r) {
+  if (directHostFence_) return false;
+  if (r == directHost_.region) return r && !directupload::retired(r->head);
+  directHost_.reset();
+  if (!r || r == triedHost_.lock()) return false;
+  triedHost_ = r;
+  const auto &ext = dev_->deviceExtensions();
+  std::string why = "VK_EXT_queue_family_foreign is disabled";
+  if (std::find(ext.begin(), ext.end(), VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME) == ext.end() ||
+      !directHost_.import(r, dev_->hostPointerAlign(), dev_->instance(), dev_->phys(), dev_->device(),
+                         vkGetInstanceProcAddr, vkGetDeviceProcAddr, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, why)) {
+    directupload::retire(r->head);
+    std::fprintf(stderr, "[direct] host buffer import unavailable (%s); using CPU staging for this layout\n", why.c_str());
+    return false;
+  }
+  directupload::transition(r->head, directupload::Empty, directupload::Wanted);
+  return !directupload::retired(r->head);
+}
+
 VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
-                                                 const std::function<bool()> &validCopy) {
+                                                 const std::function<bool()> &validCopy, const directupload::Region *host) {
+  pollDirectHost();
+  if (host && (directHostFence_ || host != directHost_.region.get() || directupload::retired(host->head) ||
+               __atomic_load_n(&host->head->phase, __ATOMIC_ACQUIRE) != directupload::Held ||
+               px != host->pages || uint32_t(w) != host->width || uint32_t(h) != host->height || stride != w * 4))
+    return MemoryUpload::Torn;
   if (!px || w <= 0 || h <= 0 || w > stride / 4 || !cmdPool_) {
     if (err) *err = "Invalid capture frame in memory";
     return MemoryUpload::Failed;
@@ -1609,6 +1657,7 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
   const VkDevice device = dev_->device();
   MemoryUploadSlot *upload = nullptr;
   for (auto &slot : memoryUploads_) {
+    if (directHostFence_ && slot.fence == directHostFence_) continue;
     const VkResult status = slot.fence ? vkGetFenceStatus(device, slot.fence) : VK_SUCCESS;
     if (status == VK_NOT_READY) continue;
     if (status != VK_SUCCESS) {
@@ -1620,15 +1669,17 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
   }
   if (!upload) return MemoryUpload::Busy;
   const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
-  if (!prepareMemoryUpload(*upload, n, err)) return MemoryUpload::Failed;
-  if (stride == w * 4) {
-    std::memcpy(upload->pixels, px, (size_t)n);
-  } else {
-    for (int y = 0; y < h; y++)
-      std::memcpy((uint8_t *)upload->pixels + (size_t)y * (size_t)w * 4u, px + (size_t)y * (size_t)stride, (size_t)w * 4u);
-  }
+  if (!prepareMemoryUpload(*upload, host ? 0 : n, err)) return MemoryUpload::Failed;
+  if (!host) {
+    if (stride == w * 4) {
+      std::memcpy(upload->pixels, px, (size_t)n);
+    } else {
+      for (int y = 0; y < h; y++)
+        std::memcpy((uint8_t *)upload->pixels + (size_t)y * (size_t)w * 4u, px + (size_t)y * (size_t)stride, (size_t)w * 4u);
+    }
 
-  if (validCopy && !validCopy()) return MemoryUpload::Torn;
+    if (validCopy && !validCopy()) return MemoryUpload::Torn;
+  }
   const VkFormat format = rgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM;
   const bool reuseNext = nextMemoryFormat_ == format && next_.w == w && next_.h == h;
   const bool reuseSpare = !reuseNext && spareMemoryFormat_ == format && spareMemorySource_.w == w && spareMemorySource_.h == h;
@@ -1660,7 +1711,9 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
   VkBufferImageCopy reg{};
   reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
-  vkCmdCopyBufferToImage(cb, upload->stage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  if (host) directHost_.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), true, VK_ACCESS_TRANSFER_READ_BIT);
+  vkCmdCopyBufferToImage(cb, host ? directHost_.handle : upload->stage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  if (host) directHost_.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), false, VK_ACCESS_TRANSFER_READ_BIT);
   barrier(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
           VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
   result = vkEndCommandBuffer(cb);
@@ -1677,6 +1730,7 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
     upload->fence = VK_NULL_HANDLE;
     return fail("Submitting capture upload", result);
   }
+  if (host) directHostFence_ = upload->fence;
   if (reuseSpare) {
     spareMemorySource_ = {};
     spareMemoryFormat_ = VK_FORMAT_UNDEFINED;
