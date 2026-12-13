@@ -247,12 +247,18 @@ int main() {
       }
 
       const std::string prototype = "[viewer]\nfoveated = 1\nfoveated_near = 1\nfoveated_follow = motion\n";
-      require(neuralown::writeWhole(prototype) && neuralfovea::wantsFaces() && !neuralfovea::wantsHead("*"),
+      require(neuralown::writeWhole(prototype) && neuralviewer::needsFaceDetection(neuralviewer::linesOf(prototype, "viewer")) && !neuralfovea::wantsHead("*"),
               "a fresh selective viewer profile requests scene faces without head tracking");
       require(neuralfovea::readScope("sec:viewer", screen).follow == neuralfovea::Depth,
               "the prototype near switch wins over its old follow key in the same section");
-      require(neuralown::writeWhole(prototype + "foveated_faces = 0\n") && neuralfovea::wantsFaces(),
+      const auto facesNeeded = [&](const std::string &extra) { return neuralviewer::needsFaceDetection(neuralviewer::linesOf(prototype + extra, "viewer")); };
+      require(facesNeeded("foveated_faces = 0\n"),
               "legacy face opt-outs still preserve detected faces");
+      require(!facesNeeded("passes = 1\npass1_coverage = whole\npass2_coverage = area\n") &&
+                  facesNeeded("passes = 2\npass1_coverage = whole\npass2_coverage = area\n") &&
+                  !facesNeeded("passes = 2\npass1_coverage = whole\npass2_coverage = whole\n") &&
+                  !facesNeeded("foveated = 0\n") && !facesNeeded("foveated = 0\n[video]\nfoveated = 1\n"),
+              "face detection considers only active passes and the active page");
       // An old per-game choice can sit above a prototype or modern general viewer section.
       const std::string inherited = "[viewer]\nfoveated_follow = depth\nfoveated_near = 1\n"
                                     "[viewer:123456]\nfoveated_follow = middle\n";

@@ -1310,10 +1310,10 @@ int main() {
       return text;
     };
     check(apply("efx:nf:own_passes:", 1, 0, true) && neuralown::read("").passes == 2 && row("efx:nf:own_passes:").elegido == 1 && has("efx:nf:own_pass_page2:") &&
-              !has("plegar:efx-own-pass1") && !has("efx:nf:own_pass2_scale:") && row("efx:nf:own_pass_page2:").valorTexto == idioma::tr("Editar") &&
+              has("efx:nf:own_pass_page1:") && !has("efx:nf:own_pass2_scale:") && row("efx:nf:own_pass_page2:").valorTexto == idioma::tr("Editar") &&
               row("efx:nf:own_pass_page2:").valor && row("efx:nf:own_pass_page2:").rowAction &&
               row("efx:nf:own_pass_page2:").rotulo == idioma::trf("Pase {}", {"2"}) && row("efx:nf:own_pass_page2:").nota == idioma::tr("Igual que el pase 1"),
-          "two passes: the second one's line, clickable, and no line for the first without the area");
+          "two passes: the second one's line, clickable, and a separate first pass editor even without the area");
     check(apply("efx:nf:own_pass_page2:", 0, 0, true) && has("efx:tab") && !has("efx:nf:own_passes:") && !has("efx:nf:own_resolution:") && !has("efx:nf:own_history:") &&
               has("efx:nf:own_pass_page0:") && row("efx:nf:own_pass_page0:").valor && has("efx:nf:own_pass2_follow:") &&
               row("efx:nf:own_pass2_follow:").elegido == 0 && !has("efx:nf:own_pass2_scale:"),
@@ -1386,10 +1386,10 @@ int main() {
     if (!has("efx:nf:fov_on:")) apply("plegar:efx-fovea", 0, 0, true);
     const bool fovWasOn = row("efx:nf:fov_on:").valor;
     if (!fovWasOn) apply("efx:nf:fov_on:", 0, 0, true);
-    check(row("efx:nf:fov_on:").valor && !has("plegar:efx-own-pass1") && !has("efx:nf:fov_cover2:"), "an older plugin: no coverage");
+    check(row("efx:nf:fov_on:").valor && has("efx:nf:own_pass_page1:") && !has("efx:nf:fov_cover2:"), "an older plugin still has the first pass editor");
     setenv("SPATIALHUB_NEURAL_PASS_AREAS", "1", 1);
     fill();
-    check(has("plegar:efx-own-pass1") && row("plegar:efx-own-pass1").valor && row("efx:nf:own_pass_page2:").nota.rfind(idioma::tr("Por área"), 0) == 0 &&
+    check(has("efx:nf:own_pass_page1:") && row("efx:nf:own_pass_page1:").valor && row("efx:nf:own_pass_page2:").nota.rfind(idioma::tr("Por área"), 0) == 0 &&
               !has("efx:nf:fov_cover2:"),
           "the first pass gets its line, clickable, and each line says «Por área»: " + row("efx:nf:own_pass_page2:").nota);
     check(apply("efx:nf:own_pass_page2:", 0, 0, true) && has("efx:nf:fov_cover2:") && row("efx:nf:fov_cover2:").elegido == 0 &&
@@ -1402,11 +1402,38 @@ int main() {
     snap("-ours-pass2-page-area", 0.0f, true);
     check(apply("efx:nf:own_pass_page0:", 0, 0, true) && row("efx:nf:own_pass_page2:").nota.rfind(idioma::tr("Completo"), 0) == 0, "its line says «Completo»");
     snap("-ours-passes-closed", 650.0f, true);
-    check(apply("plegar:efx-own-pass1", 0, 0, true) && has("efx:nf:fov_cover1:") && !has("efx:nf:fov_cover2:"), "the first opened under its line");
-    snap("-ours-passes-list", 650.0f, true);
-    check(apply("efx:nf:fov_cover2:", 0, 0, true) && apply("plegar:efx-own-pass1", 0, 0, true) && apply("efx:nf:fov_on:", 0, 0, true) &&
-              !has("efx:nf:fov_cover1:") && !has("plegar:efx-own-pass1"),
-          "back: the area off, only the later passes' lines");
+    check(apply("efx:nf:own_pass_page1:", 0, 0, true) && st.neuralPassEditor && has("efx:nf:fov_cover1:") &&
+              has("efx:nf:own_intensity:") && has("efx:nf:own_resolution:") && !has("efx:nf:own_passes:") && !has("efx:nf:fov_cover2:"),
+          "the first pass opens in its own editor with real controls");
+    const float originalIntensity = neuralown::read("").intensity;
+    check(!apply("efx:nf:own_intensity:", 0, 0.175f, false) && neuralown::read("").intensity == originalIntensity &&
+              apply("efx:nf:own_intensity:", 0, 0.175f, true) && std::fabs(neuralown::read("").intensity - 0.35f) < 1e-5f &&
+              std::fabs(row("efx:nf:own_intensity:").frac - 0.175f) < 1e-5f, "the first pass saves its actual intensity on release");
+    {
+      const bool window = st.marcoVentana, preview = st.vistaEfectos, live = st.vistaEnVivo;
+      st.marcoVentana = st.vistaEfectos = st.vistaEnVivo = true;
+      const int kind = hud.vistaClase();
+      check(kind >= 0 && kind < 3, "the editor has a movable preview divider");
+      const float split = st.vistaRaya[kind];
+      const auto position = [&](float fraction) {
+        st.vistaRaya[kind] = fraction;
+        hud.begin(1920, 1080, 1080);
+        float x, y, w, h;
+        check(hud.panelBounds(&x, &y, &w, &h) && w > 150 && w < 810 && h > 120 && h < 1000 &&
+                  !st.windowLayout() && !hud.fondoVelado() && hud.backLabel() == idioma::tr("Pases del modelo"),
+              "the compact right-hand editor keeps the desktop unblurred and offers a way back");
+        return x;
+      };
+      const float visible = position(0.5f), tucked = position(0.95f), restored = position(0.3f);
+      check(visible > 960 && tucked > visible + 60 && std::fabs(restored - visible) < 2,
+            "the divider moves the editor to the right when close and brings it back when it leaves");
+      st.vistaRaya[kind] = split;
+      st.marcoVentana = window, st.vistaEfectos = preview, st.vistaEnVivo = live;
+    }
+    snap("-ours-pass1-compact", 0.0f, true);
+    check(apply("efx:nf:own_pass_page0:", 0, 0, true) && !st.neuralPassEditor && has("efx:nf:own_passes:") &&
+              apply("efx:nf:fov_cover2:", 0, 0, true) && apply("efx:nf:fov_on:", 0, 0, true) &&
+              !has("efx:nf:fov_cover1:") && has("efx:nf:own_pass_page1:"), "the editor returns to the list and stays available when the area is off");
     if (fovWasOn) apply("efx:nf:fov_on:", 0, 0, true);
     unsetenv("SPATIALHUB_NEURAL_PASS_AREAS");
     // two passes of 6 and 4 ms: the estimates add each one's, and a pass with a resolution of its own does not move with the model's
@@ -1439,7 +1466,7 @@ int main() {
               neuralown::read("").passes == 1 && neuralown::read("").history && neuralown::read("").modelResolution < 0.6f,
           "changed since");
     check(apply("efx:nf:perfil||default|Dos pases", 0, 0, true) && neuralown::read("").passes == 2 && neuralown::read("").history && neuralown::read("").enabled &&
-              std::fabs(neuralown::read("").pass2Scale - 0.5f) < 1e-4f && neuralown::read("").modelResolution == 1.0f,
+              std::fabs(neuralown::read("").intensity - 0.35f) < 1e-5f && std::fabs(neuralown::read("").pass2Scale - 0.5f) < 1e-4f && neuralown::read("").modelResolution == 1.0f,
           "a profile brings back the passes, their resolutions and the history: " + error);
     check(neuralprofiles::remove(neuralprofiles::kOurs, "default", "Dos pases"), "that profile out");
     check(neuralown::writeWhole("[default]\nenabled = 1\nplacement = auto\n"), "the settings as they were");
@@ -1929,6 +1956,25 @@ int main() {
               neuralviewer::read("desktop").preset == 1 && std::fabs(neuralviewer::read("desktop").modelResolution - 0.5f) < 1e-6f,
           "switched on, from the desktop's own start: " + error);
     check(!neuralviewer::read("video").enabled && !neuralviewer::read("viewer").enabled && neuralown::read("730390").style == 2, "and nothing else moved");
+    setenv("SPATIALHUB_NEURAL_VIEWER_PASSES", "1", 1);
+    fill();
+    const int previousPasses = neuralviewer::read("desktop").passes;
+    const float previousIntensity = neuralviewer::read("desktop").intensity;
+    check(apply("efx:nf:nv_passes:desktop", 2, 0, true), "three viewer passes");
+    for (int pass = 1; pass <= 3; ++pass) {
+      const std::string page = "efx:nf:nv_pass_page" + std::to_string(pass) + ":desktop";
+      check(has(page) && apply(page, 0, 0, true) && st.neuralPassEditor && has("efx:nf:nv_pass_page0:desktop") && !has("efx:nf:nv_passes:desktop"),
+            "the viewer opens each editor separately");
+      if (pass == 1) {
+        check(has("efx:nf:nv_intensity:desktop") && apply("efx:nf:nv_intensity:desktop", 0, 0.725f, true) &&
+                  std::fabs(neuralviewer::read("desktop").intensity - 1.45f) < 1e-5f, "the first viewer pass saves its input strength");
+      } else check(has("efx:nf:nv_pass" + std::to_string(pass) + "_follow:desktop"), "later passes offer their own settings");
+      check(apply("efx:nf:nv_pass_page0:desktop", 0, 0, true) && !st.neuralPassEditor, "back to the complete viewer pass list");
+    }
+    check(apply("efx:nf:nv_intensity:desktop", 0, previousIntensity / 2.0f, true) &&
+              apply("efx:nf:nv_passes:desktop", previousPasses - 1, 0, true), "restore the desktop's original pass settings");
+    unsetenv("SPATIALHUB_NEURAL_VIEWER_PASSES");
+    fill();
     check(apply("efx:nf:nv_style:desktop", 1, 0, true) && neuralviewer::read("desktop").style == 1, "the desktop's style");
     check(type("integ:perfil_neural:@desktop", "Suave de día") == idioma::trf("perfil «{}» guardado", {"Suave de día"}) &&
               neuralprofiles::list(neuralprofiles::kViewer, "desktop") == std::vector<std::string>({"Suave de día"}) &&
