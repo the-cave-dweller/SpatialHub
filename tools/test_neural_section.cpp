@@ -73,6 +73,41 @@ int main() {
     }
     st.padLauncher = {};
   }
+  {
+    Hud wallpapers;
+    check(wallpapers.buildAtlas(&error), error);
+    wallpapers.animaciones(false);
+    auto &state = wallpapers.state();
+    state.panel = state.marco = true;
+    state.pestanas = {"3D", "Juegos", "Integraciones", "Ajustes", "", "Efectos", "Fondos"};
+    state.ordenPestanas = {0, 1, 2, 3};
+    wallpapers.begin(1920, 1080, 1080);
+    const auto targets = wallpapers.padTargets();
+    const auto open = std::find_if(targets.begin(), targets.end(), [](const auto &t) { return t.hit == Hud::HitPanelPestana && t.sub == 6; });
+    check(open != targets.end(), "the hub shows the Wallpapers launcher");
+    int item = -1, sub = -1;
+    float value = 0;
+    check(wallpapers.hitDetalle(open->x + open->w / 2, open->y + open->h / 2, &item, &sub, &value) == Hud::HitPanelPestana && sub == 6,
+          "the real hub launcher dispatches the Wallpapers page");
+    state.pageFrom = state.pestana, state.pestana = state.chipPage = sub;
+    state.vistaFondos = true;
+    const auto columnX = [&] {
+      wallpapers.begin(1920, 1080, 1080);
+      float x = 0;
+      check(wallpapers.panelBounds(&x, nullptr, nullptr, nullptr) && wallpapers.floatingColumns(), "Wallpapers opens as a floating column");
+      return x;
+    };
+    wallpapers.followColumnPointer(0.05f);
+    const float left = columnX();
+    check(left < 80 && !wallpapers.followColumnPointer(0.5f) && columnX() == left, "center motion leaves Wallpapers on the left");
+    check(wallpapers.followColumnPointer(0.95f), "Wallpapers follows the mouse across the desktop");
+    const float right = columnX();
+    check(right > 1200 && !wallpapers.followColumnPointer(0.5f) && columnX() == right, "Wallpapers holds its right-hand position");
+    state.arrastrandoRaya = true;
+    check(!wallpapers.followColumnPointer(0.05f) && columnX() == right, "dragging the divider cannot switch sides");
+    state.arrastrandoRaya = false;
+    check(wallpapers.followColumnPointer(0.25f) && columnX() == left, "after dragging, Wallpapers follows the pointer back");
+  }
   st.panel = st.marco = true;
   st.ask = false;
   st.pestana = 5;
@@ -1464,6 +1499,22 @@ int main() {
           check(hud.hitDetalle(b->x + b->w * 0.5f, b->y + b->h * 0.5f, &item, &sub, &value) == Hud::HitPanelItem &&
                     item == itemIndex("efx:nf:own_pass_page2:", false), "the actual second Edit button receives input while editing the first");
           snap(side == pinnedtabs::Side::Left ? "-ours-pass1-adjacent-left" : "-ours-pass1-adjacent-right", st.corrida, true);
+          const float farSplit = st.vistaRaya[kind];
+          st.arrastrandoRaya = true;
+          st.vistaRaya[kind] = side == pinnedtabs::Side::Left ? 0.1f : 0.9f;
+          hud.begin(1920, 1080, 1080);
+          float hiddenMain = 0, hiddenEditor = 0;
+          check(hud.panelBounds(&hiddenMain, nullptr, nullptr, nullptr) && hud.passEditorBounds(&hiddenEditor, nullptr, nullptr, nullptr) &&
+                    std::fabs((hiddenMain - mainX) - (hiddenEditor - editX)) < 1.0f &&
+                    (side == pinnedtabs::Side::Left ? hiddenMain < mainX - 100 : hiddenMain > mainX + 100),
+                "moving the divider near both columns displaces them together away from the picture");
+          st.vistaRaya[kind] = farSplit;
+          hud.begin(1920, 1080, 1080);
+          st.arrastrandoRaya = false;
+          float restoredMain = 0, restoredEditor = 0;
+          check(hud.panelBounds(&restoredMain, nullptr, nullptr, nullptr) && hud.passEditorBounds(&restoredEditor, nullptr, nullptr, nullptr) &&
+                    std::fabs(restoredMain - mainX) < 1.0f && std::fabs(restoredEditor - editX) < 1.0f,
+                "the editor and its primary column return together when the divider moves away");
           verified = true;
         }
         check(verified, "all three Edit buttons and the first intensity control must be reachable together");
