@@ -460,7 +460,7 @@ struct Overlay::Impl {
   /* (v1.79) an option pressed (-1 = none): let go where it was it is a click, and moved it is dragged to another place; where it was pressed.
      And the interface's edges: when one was last let go without moving it (the second time, the width it comes with) */
   int tilePressed = -1;
-  int tabPressed = -1;   /* (v1.86) the same with a tab: it opens on being pressed, and moved it is dragged */
+  int tabPressed = -1;   /* A release over the tab opens it if the gesture stayed a click. */
   double tabX = 0.0;
   bool edgeMoved = false;
   double tileX = 0.0, edgeX = 0.0, edgeClick = -1.0;
@@ -2224,7 +2224,8 @@ struct Overlay::Impl {
     }
     if (tabPressed >= 0) {
       /* (3.1) any way: along the row, out of it, or to another edge */
-      if (hud.state().movingTab < 0 && std::hypot(ratonX - tabX, ratonY - pressY) > 9.0 * hud.scale()) hud.grabTab(tabPressed, (float)tabX);
+      if (hud.state().movingTab < 0 && std::hypot(ratonX - tabX, ratonY - pressY) > 9.0 * hud.scale())
+        hud.grabTab(tabPressed, (float)tabX, (float)pressY);
       if (hud.state().movingTab >= 0) {
         sucio = true;
         return;
@@ -2290,7 +2291,13 @@ struct Overlay::Impl {
         golpes.push_back({(int)Hud::HitPanelWidth, -1, 0, 0.0f, true});
         sucio = true;
       }
-      /* (3.1) the tab row managed by dragging (pinned_tabs.h): what the drop does, as the hud last drew it */
+      // A release can arrive before a repaint. Lay out the drop at the latest pointer position.
+      if (hud.state().movingTab >= 0 || hud.state().movingCard >= 0 || hud.state().movingRow) {
+        if (hud.state().padWindowFrame.canvas.w > 0 && bufAncho > 0 && bufAlto > 0)
+          hud.begin(bufAncho, bufAlto, (float)(supAlto > 0 ? supAlto : bufAlto));
+        else if (anchoE > 0 && altoE > 0)
+          hud.begin(anchoE, altoE, altoLogico());
+      }
       const auto drop = (pinnedtabs::Drop)hud.tabDrop();
       auto sideDrop = [&] {
         if (drop != pinnedtabs::Drop::ToTop && drop != pinnedtabs::Drop::ToBottom && drop != pinnedtabs::Drop::ToLeft && drop != pinnedtabs::Drop::ToRight) return false;
@@ -2298,13 +2305,23 @@ struct Overlay::Impl {
         return true;
       };
       if (tabPressed >= 0) {
+        const int pressed = tabPressed;
         tabPressed = -1;
         if (const int i = hud.state().movingTab; i >= 0) {
           if (drop == pinnedtabs::Drop::Reorder) golpes.push_back({(int)Hud::HitPanelTabMoved, i, hud.tabSlot(), 0.0f, true});
-          else if (drop == pinnedtabs::Drop::Unpin || drop == pinnedtabs::Drop::KeepSettings) golpes.push_back({(int)Hud::HitPanelUnpin, -1, i, 0.0f, true});
-          else sideDrop();
+          else if (drop == pinnedtabs::Drop::TabToTop || drop == pinnedtabs::Drop::TabToBottom || drop == pinnedtabs::Drop::TabToSide) {
+            int band = (int)pinnedtabs::Side::Top;
+            if (drop == pinnedtabs::Drop::TabToBottom) band = (int)pinnedtabs::Side::Bottom;
+            if (drop == pinnedtabs::Drop::TabToSide) band = hud.tabSide();
+            golpes.push_back({(int)Hud::HitPanelTabBand, i, hud.dropBefore(), (float)band, true});
+          } else if (drop == pinnedtabs::Drop::Unpin || drop == pinnedtabs::Drop::KeepSettings)
+            golpes.push_back({(int)Hud::HitPanelUnpin, -1, i, 0.0f, true});
           hud.state().movingTab = -1;
           sucio = true;
+        } else {
+          int sub = -1;
+          if (hud.hitDetalle((float)ratonX, (float)ratonY, nullptr, &sub, nullptr) == Hud::HitPanelPestana && sub == pressed)
+            golpes.push_back({(int)Hud::HitPanelPestana, -1, pressed, 0.0f, true});
         }
       }
       if (cardPressed >= 0) {
@@ -2312,7 +2329,7 @@ struct Overlay::Impl {
         cardPressed = -1;
         if (hud.state().movingCard == item) {
           if (drop == pinnedtabs::Drop::Pin || drop == pinnedtabs::Drop::Full)
-            golpes.push_back({(int)Hud::HitPanelTileDrop, item, drop == pinnedtabs::Drop::Full ? -2 : hud.dropBefore(), 0.0f, true});
+            golpes.push_back({(int)Hud::HitPanelTileDrop, item, drop == pinnedtabs::Drop::Full ? -2 : hud.dropBefore(), (float)hud.tileDropBand(), true});
         } else {
           golpes.push_back({(int)Hud::HitPanelItem, item, 0, 0.0f, true});   /* not moved: the tile's click */
         }
@@ -2376,6 +2393,7 @@ struct Overlay::Impl {
     tabPressed = h == Hud::HitPanelPestana || h == Hud::HitPanel ? hud.tabAt((float)ratonX, (float)ratonY) : -1;
     if (hud.state().menuIdioma || hud.state().desplegado >= 0 || hud.state().teselaMenu >= 0) tabPressed = -1;
     tabX = ratonX, pressX = ratonX, pressY = ratonY;
+    if (tabPressed >= 0) return;
     if (h == Hud::HitPanelResize && sub != 0 && hud.state().marcoVentana) {   /* (3.1) the window by an edge or a corner */
       redimensionando = true;
       resizeEdges = sub;
@@ -3502,6 +3520,12 @@ void Overlay::clicPrueba(float x, float y) {
 
 void Overlay::ratonPrueba(int que, float x, float y) {
   if (!d || !d->hud.state().panel) return;
+  if (que == -2) {
+    d->tabPressed = d->cardPressed = -1;
+    d->hud.state().movingTab = d->hud.state().movingCard = -1;
+    d->sucio = true;
+    return;
+  }
   if (que >= 0) {
     d->ratonX = x * d->hud.scale();
     d->ratonY = y * d->hud.scale();

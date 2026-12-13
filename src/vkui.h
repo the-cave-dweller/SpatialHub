@@ -292,6 +292,8 @@ public:
     std::vector<bool> pestanaGris;
     int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
     int tabsSide = 2;   /* (3.1) the panel's edge the tab row goes on (pinnedtabs::Side): dragged there; the factory one, a column on the left */
+    bool splitTabBands = false;
+    std::vector<int> topTabs, bottomTabs;
     std::vector<int> ordenPestanas;   /* (v1.18) in which order they are seen (empty: that of their numbers) */
     /* (v1.18) the effects preview (Rodolfo: «show a preview square for the game with the effect applied on the half of the
        screen shown», «can you find a way to make the preview fast?, maybe not cpu based», «distribuyelo como en la vista de
@@ -933,6 +935,7 @@ public:
     HitPanelTileDrop,   /* (3.1) a category's tile let go on the tab row: `item` = its row, `sub` = the tab it goes before (-1: the end) */
     HitPanelTabsSide,   /* (3.1) the tab row taken to another edge: `sub` = pinnedtabs::Side */
     HitPanelShaderHub,  /* (3.2.14) ShaderHub's switch, under the chip of a monitor without 3D */
+    HitPanelTabBand,    /* A tab placed in a horizontal band: item = tab, sub = following tab, frac = side. */
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1060,19 +1063,24 @@ public:
   int tileSlot() const;
   /* (v1.86) the tab at that point (its number, also in grey; -1 = none), taking it, and the place it would fall in */
   int tabAt(float mx, float my) const;
-  void grabTab(int i, float mx);
+  void grabTab(int i, float mx, float my);
   int tabSlot() const { return tabFall_; }   /* (3.1) where the tab in the hand falls among the others, as last drawn */
   /* (3.1) the tab row managed by dragging (pinned_tabs.h): what letting go now would do (a pinnedtabs::Drop), the tab a tile brought onto
      the row goes before (-1: the end), the row's edge, whether a point is on the row's ground, and taking a tile or the row */
   int tabDrop() const { return dropNow_; }
   int dropBefore() const { return dropBefore_; }
+  int tileDropBand() const { return tileDropBand_; }
   int tabSide() const { return tabSide_; }
   bool tabBox(int i, float *x, float *y) const {   /* a tab's middle, in the window's pixels (false: not in sight) */
     if (i < 0 || (size_t)i >= panelPestanas_.size() || panelPestanas_[(size_t)i].w <= 0.0f) return false;
-    *x = (panelPestanas_[(size_t)i].x + 0.5f * panelPestanas_[(size_t)i].w) * sc_, *y = (panelPestanas_[(size_t)i].y + 0.5f * panelPestanas_[(size_t)i].h) * sc_;
+    const Rect &box = panelPestanas_[(size_t)i];
+    if (x) *x = (box.x + 0.5f * box.w) * sc_;
+    if (y) *y = (box.y + 0.5f * box.h) * sc_;
     return true;
   }
-  bool onTabRow(float mx, float my) const { return st_.panel && st_.marco && tabRow_.w > 0.0f && tabRow_.inside(mx / sc_, my / sc_); }
+  bool onTabRow(float mx, float my) const {
+    return st_.panel && st_.marco && tabRow_.w > 0.0f && tabRow_.inside(mx / sc_, my / sc_);
+  }
   void grabCard(int item, float mx, float my);
   const std::vector<int> &tabsSeen() const { return tabsSeen_; }
   /* (v1.74) the strip of letters: the list goes to the one at that height (window pixels). (3.0.56) `mx` on pressing (window pixels): which
@@ -1612,6 +1620,9 @@ private:
   /* (3.1) the tab row as last drawn (its box, its edge as pinnedtabs::Side), its scale, and what a drag in the hand would do let go now:
      a pinnedtabs::Drop, where a held tab falls among the others and the tab a tile would go before (-1: the end) */
   Rect tabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect upperTabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect lowerTabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect tabBandTargets_[2]{};
   Rect gutter_{-10.0f, -10.0f, 0.0f, 0.0f};
   /* (3.1) the tab row's drag in progress, drawn last: the chip in the hand (a tile, or a tab out of the row), the edge the row would go to
      and what letting go would do */
@@ -1623,7 +1634,7 @@ private:
     float s = 1.0f;
   } ghost_;
   void drawDragGhost();   /* (3.1) the strip's gutter inside the card */
-  int tabSide_ = 2, dropNow_ = 0, tabFall_ = -1, dropBefore_ = -1;
+  int tabSide_ = 2, dropNow_ = 0, tabFall_ = -1, dropBefore_ = -1, tileDropBand_ = -1;
   float tabScale_ = 1.0f;
   std::vector<int> tabsSeen_;   /* (v1.86) the tabs' numbers as they are seen */
   std::unordered_map<int, std::string> split_;

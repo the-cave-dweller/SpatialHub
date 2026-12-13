@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.56 · Pestañas arriba, abajo y al lado
+
+- Arrastra una pestaña desde la barra lateral hasta el borde superior o inferior del panel. Puedes reordenarla en su fila o devolverla a la barra. El panel recuerda la posición de cada pestaña.
+- El diagnóstico de Offload abre plegado. Sus mediciones y los detalles de las tarjetas se pueden consultar al desplegarlo.
+
 ## Versión 3.2.54 · Escudo de efectos en la portada
 
 - En el engrane de una portada, el escudo azul deja los efectos ReShade del juego en el visor. En gris se usa la tarjeta elegida para cada efecto. El escudo se activa por defecto al detectar anticheat y conserva la elección individual de cada juego. El cambio se aplica al volver a abrirlo.

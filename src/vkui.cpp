@@ -5052,15 +5052,45 @@ void Hud::dibujaPanel(int vw, int vh) {
       px = F.x, py = F.y, pw = F.w, ph = F.h;
       panelCaja_ = F;
     }
-    /* (v1.79) the tabs, low, over the card; (3.1) or under it (Ajustes › Interfaz › Pestañas: Abajo) */
-    /* (3.1) the row on any of the panel's four edges, dragged there (pinned_tabs.h); in halves (a wide screen) at the top */
+    std::vector<int> vistas;
+    /* (v1.18) in the order of `ordenPestanas` if there is one: Efectos (the 5th) next to Juegos without changing the
+       others' numbers */
+    std::vector<int> orden = st_.ordenPestanas;
+    if (orden.empty())
+      for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
+    for (int i : orden)
+      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0) &&
+          (!isPage(i) || !st_.ordenPestanas.empty()))   /* (3.1) a page only as a pinned tab (the row is pinned_tabs.h's) */
+        vistas.push_back(i);   /* (v1.94) the 3D one, only on a 3D monitor (Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d»); before, in grey */
+    std::vector<int> rowPages;
+    for (int i : {5, 6})
+      if ((size_t)i < st_.pestanas.size() && !st_.pestanas[(size_t)i].empty() && std::find(vistas.begin(), vistas.end(), i) == vistas.end()) rowPages.push_back(i);
+    // The existing rail keeps its position. Tabs with individual placements use the horizontal bands.
+    const bool splitBands = st_.splitTabBands;
     const pinnedtabs::Side tabSide = halves ? pinnedtabs::Side::Top : (pinnedtabs::Side)std::clamp(st_.tabsSide, 0, 3);
-    const bool tabsBelow = tabSide == pinnedtabs::Side::Bottom, tabsColumn = pinnedtabs::upright(tabSide);
+    const int primaryBand = (int)tabSide;
+    const bool tabsColumn = pinnedtabs::upright(tabSide);
+    const auto bandOf = [&](int tab) {
+      if (splitBands) {
+        if (std::find(st_.topTabs.begin(), st_.topTabs.end(), tab) != st_.topTabs.end()) return 0;
+        if (std::find(st_.bottomTabs.begin(), st_.bottomTabs.end(), tab) != st_.bottomTabs.end()) return 1;
+      }
+      return primaryBand;
+    };
+    const auto bandUsed = [&](int band) {
+      return (band == primaryBand && (!splitBands || !rowPages.empty())) ||
+             std::any_of(vistas.begin(), vistas.end(), [&](int tab) { return bandOf(tab) == band; });
+    };
+    const bool tabsAbove = bandUsed(0), tabsBelow = bandUsed(1);
+    tabRow_ = upperTabRow_ = lowerTabRow_ = fuera;
+    tabBandTargets_[0] = tabBandTargets_[1] = fuera;
+    dropNow_ = tabFall_ = dropBefore_ = tileDropBand_ = -1;
+    ghost_ = DragGhost{};
     /* (3.1) the tabs grow and shrink with the interface: its width and its height (Rodolfo: «las pestañas son muy compactas, debe depender
        de la escala de la ventana»); a big full card on the 4K monitor carries them bigger, a small window smaller, down to icons alone */
     const float ts = std::clamp(std::min(anchoC / 1100.0f, F.h / s / 720.0f), 0.82f, 1.35f);
     tabScale_ = ts;
-    const float arribaC = tabsBelow || tabsColumn ? arribaT : arribaT + panellayout::kTabs * ts + panellayout::kGap;
+    const float arribaC = arribaT + (tabsAbove ? panellayout::kTabs * ts + panellayout::kGap : 0.0f);
     /* the veil: it does not move, it only darkens on opening (vkDaedalus's is 5,7,10); in the window, its background and
        its edge */
     /* (v1.18) the effects' preview goes in the column, like the debug one */
@@ -5401,21 +5431,11 @@ void Hud::dibujaPanel(int vw, int vh) {
        row short of the screen's bottom, an empty band (Rodolfo: «aprovecha el borde inferior cuando no hay pestañas, lo dejas hueco») */
     const float cardH = std::max(160.0f, std::min((ventana ? 4000.0f : 900.0f + (tabsColumn ? panellayout::kTabs * ts + panellayout::kGap : 0.0f)) * s, F.h - arribaC * s - 16.0f * s - (tabsBelow ? (panellayout::kTabs * ts + panellayout::kGap) * s : 0.0f)));
     const float izqC = halves && !st_.gamesRight ? leftAll + otherHalf : leftAll;
-    const float arriba = tabsBelow ? F.y + arribaC * s + cardH + panellayout::kGap * s : F.y + arribaT * s;
+    const float topY = F.y + arribaT * s, bottomY = F.y + arribaC * s + cardH + panellayout::kGap * s;
+    const float arriba = tabSide == pinnedtabs::Side::Bottom ? bottomY : topY;
     contentX_ = izqC;
     const float still = st_.resizingWidth ? 0.001f : 0.075f;   /* with an edge in the hand everything goes with it */
-    std::vector<int> vistas;
-    /* (v1.18) in the order of `ordenPestanas` if there is one: Efectos (the 5th) next to Juegos without changing the
-       others' numbers */
-    std::vector<int> orden = st_.ordenPestanas;
-    if (orden.empty())
-      for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
-    for (int i : orden)
-      if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0) &&
-          (!isPage(i) || !st_.ordenPestanas.empty()))   /* (3.1) a page only as a pinned tab (the row is pinned_tabs.h's) */
-        vistas.push_back(i);   /* (v1.94) the 3D one, only on a 3D monitor (Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d»); before, in grey */
     const int nT = (int)vistas.size();
-    const panellayout::Tabs how = panellayout::tabs(anchoC, nT);
     /* (v1.86) they are dragged to another place, like the options at the bottom; with one in the hand all are as wide */
     tabsSeen_ = vistas;
     /* (3.1) a pinned category of Ajustes' list is a shortcut into it: lit while its section is the one opened, Ajustes otherwise. (3.1.2) The
@@ -5437,7 +5457,6 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     if (heldT < 0) st_.movingTab = -1;
     const float tabsH = panellayout::kTabs * s * ts;   /* (3.1) a tab's height, in a row or in a column */
-    (void)how;
     /* (3.1) compact tabs, as wide as what they say, in one group in the middle of the row (Rodolfo: «y mejor céntralas»), Ajustes (by
        default the last one) a little narrower; with no room for every name, only the chosen one and the one under the mouse keep it. Or a
        column on the left or the right of the card (the factory one: the left), Ajustes at its foot; a column too wide for the window keeps
@@ -5450,20 +5469,16 @@ void Hud::dibujaPanel(int vw, int vh) {
     const float tabGap = (tabsColumn ? 4.0f : 6.0f) * s * ts, iconOnly = 52.0f * s * ts;   /* (3.1) a little more air between tabs in a row */
     /* (3.1) Efectos and Fondos when they are not pinned: a small chip each at the end of the row (its right end, or the column's foot), icons
        alone with their name on hovering, never in the page's title nor in the title bar. Only where they apply: their tab has a name then */
-    std::vector<int> rowPages;
-    for (int i : {5, 6})
-      if ((size_t)i < st_.pestanas.size() && !st_.pestanas[(size_t)i].empty() && std::find(vistas.begin(), vistas.end(), i) == vistas.end()) rowPages.push_back(i);
     /* (3.1) icon-only, smaller than a tab; in a row they keep their own room at its right end, past a gap with a thin divider, so the tabs never
        reach them (Rodolfo: «los botones quedan pegados a las pestañas») */
     const float chipSide = std::round(tabsH * (tabsColumn ? 0.78f : 0.62f)), chipGap = 6.0f * s * ts, chipsLead = 28.0f * s * ts;
     const float chipsW = rowPages.empty() ? 0.0f : (float)rowPages.size() * chipSide + (float)(rowPages.size() - 1) * chipGap + chipsLead;
     std::vector<float> fullW((size_t)nT);
     fuente_ = hayBarlow_ ? 2 : 0;
-    float fullSum = 0.0f, widestT = iconOnly;
+    float widestT = iconOnly;
     for (int k = 0; k < nT; k++) {
       const int i = vistas[(size_t)k];
       fullW[(size_t)k] = ((i == 3 ? 46.0f : 54.0f) * s + textWidth(nombreT(i), 16.5f * s) + (i == 3 ? 12.0f : 20.0f) * s) * ts;
-      fullSum += fullW[(size_t)k] + tabGap;
       widestT = std::max(widestT, fullW[(size_t)k]);
     }
     fuente_ = hayBarlow_ ? 1 : 0;
@@ -5475,83 +5490,143 @@ void Hud::dibujaPanel(int vw, int vh) {
     contentW_ = cardW / s;   /* what the card has: the covers' columns, the two columns of sections */
     const Rect rowBox = tabsColumn ? Rect{tabSide == pinnedtabs::Side::Left ? izqC : izqC + anchoC * s - colW, cardY, colW, cardHh}
                                    : Rect{izqC, arriba, anchoC * s, tabsH};
-    tabRow_ = rowBox, tabSide_ = (int)tabSide;
-    const bool allNames = tabsColumn ? colNames : fullSum <= anchoC * s - 40.0f * s - chipsW;
-    /* what a drag in the hand would do, let go here */
+    const Rect topBand{cardX, topY, cardW, tabsH};
+    const Rect bottomBand{cardX, tabsBelow ? bottomY : F.y + F.h - tabsH - 16.0f * s, cardW, tabsH};
+    tabRow_ = tabsColumn || bandUsed(primaryBand) ? rowBox : fuera;
+    upperTabRow_ = splitBands && tabsAbove && primaryBand != 0 ? topBand : fuera;
+    lowerTabRow_ = splitBands && tabsBelow && primaryBand != 1 ? bottomBand : fuera;
+    tabBandTargets_[0] = topBand, tabBandTargets_[1] = bottomBand;
+    tabSide_ = (int)tabSide;
+    /* A tab uses individual horizontal destinations. Dragging the ground still moves the whole navigation. */
     pinnedtabs::DragPlace place{mx_, my_, rowBox.x, rowBox.y, rowBox.w, rowBox.h, F.x, F.y, F.x + F.w, F.y + F.h, tabSide};
+    const auto horizontalTarget = [&] {
+      if (mx_ < izqC || mx_ > izqC + anchoC * s || my_ < F.y || my_ > F.y + F.h) return -1;
+      const auto near = [&](const Rect &r) { return my_ >= r.y - 10.0f * s && my_ <= r.y + r.h + 10.0f * s; };
+      if (mx_ < cardX || mx_ > cardX + cardW) return -1;
+      if (near(topBand)) return 0;
+      if (near(bottomBand)) return 1;
+      if (my_ <= F.y + 60.0f * s) return 0;
+      if (my_ >= F.y + F.h - 60.0f * s) return 1;
+      return -1;
+    };
     pinnedtabs::Drop dropNow = pinnedtabs::Drop::None;
     const ItemPanel *tileHeld = st_.movingCard >= 0 && (size_t)st_.movingCard < st_.items.size() && st_.items[(size_t)st_.movingCard].tipo == ItemPanel::Mosaico
                                     ? &st_.items[(size_t)st_.movingCard] : nullptr;
-    if (heldT >= 0) dropNow = pinnedtabs::drop(pinnedtabs::Drag::Tab, place, pinnedtabs::keyOf(vistas[(size_t)heldT]), {});
-    else if (st_.movingRow) dropNow = pinnedtabs::drop(pinnedtabs::Drag::Row, place, "", {});
-    else if (tileHeld) dropNow = !pinnedtabs::onRow(place) || tileHeld->pin == 2 || tileHeld->pinKey.empty() ? pinnedtabs::Drop::None
-                                 : tileHeld->pin == 3 ? pinnedtabs::Drop::Full : pinnedtabs::Drop::Pin;
+    int targetBand = -1;
+    if (heldT >= 0) {
+      targetBand = tabsColumn && rowBox.inside(mx_, my_) ? -1 : horizontalTarget();
+      if (splitBands && tabsColumn && pinnedtabs::onRow(place) && targetBand < 0) {
+        targetBand = primaryBand;
+        dropNow = pinnedtabs::Drop::TabToSide;
+      } else if (targetBand >= 0 && (splitBands || targetBand != primaryBand)) {
+        dropNow = targetBand == 1 ? pinnedtabs::Drop::TabToBottom : pinnedtabs::Drop::TabToTop;
+      } else {
+        targetBand = -1;
+        dropNow = pinnedtabs::drop(pinnedtabs::Drag::Tab, place, pinnedtabs::keyOf(vistas[(size_t)heldT]), {});
+        if (dropNow == pinnedtabs::Drop::ToTop || dropNow == pinnedtabs::Drop::ToBottom) {
+          targetBand = dropNow == pinnedtabs::Drop::ToBottom ? 1 : 0;
+          dropNow = targetBand == 1 ? pinnedtabs::Drop::TabToBottom : pinnedtabs::Drop::TabToTop;
+        } else if (dropNow == pinnedtabs::Drop::ToLeft || dropNow == pinnedtabs::Drop::ToRight) dropNow = pinnedtabs::Drop::None;
+      }
+    } else if (st_.movingRow) {
+      dropNow = pinnedtabs::drop(pinnedtabs::Drag::Row, place, "", {});
+    } else if (tileHeld) {
+      targetBand = splitBands ? horizontalTarget() : -1;
+      if ((targetBand >= 0 || pinnedtabs::onRow(place)) && tileHeld->pin != 2 && !tileHeld->pinKey.empty())
+        dropNow = tileHeld->pin == 3 ? pinnedtabs::Drop::Full : pinnedtabs::Drop::Pin;
+    }
+    const bool tabBandDrop = dropNow == pinnedtabs::Drop::TabToTop || dropNow == pinnedtabs::Drop::TabToBottom ||
+                             dropNow == pinnedtabs::Drop::TabToSide;
     const bool heldOut = heldT >= 0 && dropNow != pinnedtabs::Drop::Reorder;
-    /* where it falls along the row: the others' middles, as they were last seen */
-    const float along = tabsColumn ? my_ : mx_;
+    const bool pinDrop = dropNow == pinnedtabs::Drop::Pin || dropNow == pinnedtabs::Drop::Full;
+    // Use the previous hit boxes for the insertion point, counting only tabs in the destination band.
+    const bool alongColumn = targetBand < 0 ? tabsColumn : pinnedtabs::upright((pinnedtabs::Side)targetBand);
+    const float along = alongColumn ? my_ : mx_;
     std::vector<float> middles;
     std::vector<int> others;
-    for (int k = 0; k < nT; k++)
-      if (k != heldT && (size_t)vistas[(size_t)k] < panelPestanas_.size()) {
-        const Rect &r = panelPestanas_[(size_t)vistas[(size_t)k]];
-        middles.push_back(tabsColumn ? r.y + 0.5f * r.h : r.x + 0.5f * r.w), others.push_back(k);
+    for (int k = 0; k < nT; k++) {
+      const int id = vistas[(size_t)k];
+      if (k == heldT || bandOf(id) != (targetBand < 0 ? primaryBand : targetBand)) continue;
+      if ((size_t)id < panelPestanas_.size() && panelPestanas_[(size_t)id].w > 0.0f) {
+        const Rect &r = panelPestanas_[(size_t)id];
+        middles.push_back(alongColumn ? r.y + 0.5f * r.h : r.x + 0.5f * r.w);
+        others.push_back(id);
       }
-    const int fallsT = heldT >= 0 && !heldOut ? pinnedtabs::slotAt(along, middles) : -1;
-    const int phantom = dropNow == pinnedtabs::Drop::Pin || dropNow == pinnedtabs::Drop::Full ? pinnedtabs::slotAt(along, middles) : -1;
+    }
+    const int slot = pinnedtabs::slotAt(along, middles);
+    const int fallsT = heldT >= 0 && !heldOut ? slot : -1;
     tabFall_ = fallsT;
     dropNow_ = (int)dropNow;
-    dropBefore_ = phantom >= 0 && phantom < (int)others.size() ? vistas[(size_t)others[(size_t)phantom]] : -1;
-    std::vector<int> orderT;   /* what goes in the row, in order; -2 the room a tile brought onto it would take */
+    dropBefore_ = (tabBandDrop || pinDrop) && slot < (int)others.size() ? others[(size_t)slot] : -1;
+    tileDropBand_ = pinDrop ? targetBand : -1;
+
+    std::vector<int> orders[4];
     for (int k = 0; k < nT; k++)
-      if (k != heldT) orderT.push_back(k);
-    if (heldT >= 0 && !heldOut) orderT.insert(orderT.begin() + std::clamp(fallsT, 0, (int)orderT.size()), heldT);
-    if (phantom >= 0 && dropNow == pinnedtabs::Drop::Pin) orderT.insert(orderT.begin() + std::clamp(phantom, 0, (int)orderT.size()), -2);
+      if (k != heldT) orders[bandOf(vistas[(size_t)k])].push_back(k);
+    auto &orderT = orders[primaryBand];
+    if (fallsT >= 0) orderT.insert(orderT.begin() + std::clamp(fallsT, 0, (int)orderT.size()), heldT);
+    const bool previewBand = targetBand < 0 || bandUsed(targetBand);
+    if ((dropNow == pinnedtabs::Drop::Pin || (splitBands && tabBandDrop)) && previewBand) {
+      auto &order = orders[targetBand < 0 ? primaryBand : targetBand];
+      order.insert(order.begin() + std::clamp(slot, 0, (int)order.size()), -2);
+    }
     std::vector<Rect> places((size_t)nT, fuera);
     std::vector<bool> named((size_t)nT, false);
     Rect phantomAt = fuera;
-    float groupLeft = izqC, groupRight = izqC + anchoC * s;
+    const Rect bandBoxes[4] = {topBand, bottomBand, rowBox, rowBox};
+    float groupLeft[4] = {}, groupRight[4] = {};
+    float sideTabH = tabsH;
     if (tabsColumn) {
-      /* top to bottom; Ajustes, when it is the last, at the column's foot */
       const bool footSettings = !orderT.empty() && orderT.back() >= 0 && vistas[(size_t)orderT.back()] == 3;
+      if (splitBands && !orderT.empty()) {
+        const float chipRoom = rowPages.empty() ? 0.0f : chipSide + tabGap + (footSettings ? 4.0f * s : 0.0f);
+        const float available = cardHh - 12.0f * s - chipRoom - (float)(orderT.size() - 1) * tabGap;
+        sideTabH = std::clamp(available / (float)orderT.size(), 1.0f, tabsH);
+      }
       float y = cardY + 6.0f * s;
       for (size_t j = 0; j < orderT.size(); j++) {
         const int k = orderT[j];
-        const Rect r{rowBox.x, (footSettings && j + 1 == orderT.size()) ? cardY + cardHh - tabsH - 6.0f * s : y, colW, tabsH};
+        const Rect r{rowBox.x, (footSettings && j + 1 == orderT.size()) ? cardY + cardHh - sideTabH - 6.0f * s : y, colW, sideTabH};
         if (k == -2) phantomAt = r;
         else places[(size_t)k] = r, named[(size_t)k] = colNames;
-        y += tabsH + tabGap;
+        y += sideTabH + tabGap;
       }
-    } else {
-      /* (3.1) few tabs fill the row instead of a small group in an empty bar (Rodolfo: «que abarquen más espacio las pestañas en su modo
-         horizontal al ser pocas, se ve muy vacío»): with every name in, each one at least the row's share, up to a cap; as tabs are added the
-         share shrinks back to what each one says */
-      float even = 0.0f;
-      if (allNames && !orderT.empty()) {
-        const float rowW = anchoC * s - chipsW, count = (float)orderT.size();
-        even = std::min(210.0f * s * ts, (rowW - tabGap * (count - 1.0f)) / count);   /* (3.1) a lighter cap: few tabs fill most of it, not all */
-        auto total = [&](float e) {
-          float t = 0.0f;
-          for (int k : orderT) t += std::max(k < 0 ? iconOnly : fullW[(size_t)k], e) + tabGap;
-          return t - tabGap;
-        };
-        while (even > 0.0f && total(even) > rowW) even -= 2.0f * s;
+    }
+    for (int band = 0; band < 2; ++band) {
+      const auto &order = orders[band];
+      if (order.empty()) continue;
+      const float reserved = band == primaryBand ? chipsW : 0.0f;
+      const float room = std::max(0.0f, bandBoxes[band].w - reserved);
+      const float count = (float)order.size();
+      const float gap = std::min(tabGap, room / (2.0f * count));
+      const float width = room - gap * (count - 1.0f);
+      const float compact = std::min(iconOnly, width / count);
+      std::vector<float> widths;
+      float fullSum = 0.0f, groupW = 0.0f;
+      for (int k : order) fullSum += k < 0 ? iconOnly : fullW[(size_t)k];
+      const bool allNames = fullSum <= width;
+      for (int k : order) {
+        const bool hasName = k >= 0 && (allNames || k == chosenT || k == underT || k == heldT);
+        if (k >= 0) named[(size_t)k] = hasName;
+        const float natural = hasName ? fullW[(size_t)k] : compact;
+        const float assigned = allNames ? std::max(natural, std::min(210.0f * s * ts, width / count)) : natural;
+        widths.push_back(assigned);
+        groupW += assigned;
       }
-      auto widthOf = [&](int k) { return std::max(even, k < 0 ? iconOnly : named[(size_t)k] ? fullW[(size_t)k] : iconOnly); };
-      float groupW = 0.0f;
-      for (int k : orderT) {
-        if (k >= 0) named[(size_t)k] = allNames || k == chosenT || k == underT || k == heldT;
-        groupW += widthOf(k) + tabGap;
+      // Shrink extra label room before squeezing icons, so hit boxes stay inside a narrow window.
+      if (groupW > width && groupW > compact * count) {
+        const float factor = (width - compact * count) / (groupW - compact * count);
+        for (float &tw : widths) tw = compact + (tw - compact) * factor;
+        groupW = width;
       }
-      groupW = std::max(0.0f, groupW - tabGap);
-      /* (3.1) centred on the card as the card is, pushed left only as far as the chips' room needs */
-      float x = std::max(izqC, std::min(izqC + std::floor((anchoC * s - groupW) * 0.5f), izqC + anchoC * s - chipsW - groupW));
-      groupLeft = x, groupRight = x + groupW;
-      for (int k : orderT) {
-        const float w = widthOf(k);
-        const Rect r{x, arriba, w, tabsH};
-        if (k == -2) phantomAt = r;
-        else places[(size_t)k] = r;
-        x += w + tabGap;
+      groupW += gap * (count - 1.0f);
+      float x = bandBoxes[band].x + std::max(0.0f, std::min((bandBoxes[band].w - groupW) * 0.5f, room - groupW));
+      groupLeft[band] = x, groupRight[band] = x + groupW;
+      for (size_t j = 0; j < order.size(); ++j) {
+        const Rect r{x, bandBoxes[band].y, widths[j], tabsH};
+        if (order[j] < 0) phantomAt = r;
+        else places[(size_t)order[j]] = r;
+        x += widths[j] + gap;
       }
     }
     titlePages_[0] = titlePages_[1] = fuera;
@@ -5559,7 +5634,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       const int slot = rowPages[j] == 5 ? 0 : 1;
       if (tabsColumn) {   /* at the column's foot, above Ajustes when it sits there */
         const bool footSettings = !orderT.empty() && orderT.back() >= 0 && vistas[(size_t)orderT.back()] == 3;
-        const float bottom = cardY + cardHh - 6.0f * s - (footSettings ? tabsH + tabGap + 4.0f * s : 0.0f);
+        const float bottom = cardY + cardHh - 6.0f * s - (footSettings ? sideTabH + tabGap + 4.0f * s : 0.0f);
         /* (3.1) side by side in one row, centred in the column (Rodolfo: one row for both, not one each) */
         const float rowW = (float)rowPages.size() * chipSide + (float)(rowPages.size() - 1) * tabGap;
         titlePages_[slot] = {rowBox.x + std::floor((rowBox.w - rowW) * 0.5f) + (float)j * (chipSide + tabGap), bottom - chipSide - tabGap, chipSide, chipSide};
@@ -5572,25 +5647,28 @@ void Hud::dibujaPanel(int vw, int vh) {
       named[(size_t)heldT] = true;
       places[(size_t)heldT] = {mx_ - movingGrab_, my_ - movingGrabY_, fullW[(size_t)heldT], tabsH};
     }
-    /* the row's ground, and in a row on top or below, the page in sight on its left when the centred group leaves it room */
-    if (nT > 0) {
+    /* Draw both grounds without adding navigation or a duplicate page title to the lower band. */
+    for (int band = 0; band < 4; ++band) {
+      if (orders[band].empty()) continue;
       const bool rowHeld = st_.movingRow;
-      const Rect ground = tabsColumn ? Rect{rowBox.x - 4.0f * s, rowBox.y, rowBox.w + 8.0f * s, rowBox.h}
-                                     : Rect{groupLeft - 4.0f * s, arriba - 4.0f * s, groupRight - groupLeft + 8.0f * s, tabsH + 8.0f * s};
-      mask9(ground, 1, 10.0f * s, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), rowHeld ? 0.85f : tabsColumn ? 0.55f : 0.32f);
+      const bool vertical = band >= 2;
+      const float y = bandBoxes[band].y;
+      const Rect ground = vertical ? Rect{rowBox.x - 4.0f * s, rowBox.y, rowBox.w + 8.0f * s, rowBox.h}
+                                     : Rect{groupLeft[band] - 4.0f * s, y - 4.0f * s, groupRight[band] - groupLeft[band] + 8.0f * s, tabsH + 8.0f * s};
+      mask9(ground, 1, 10.0f * s, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), rowHeld ? 0.85f : vertical ? 0.55f : 0.32f);
       if (rowHeld)
         for (const Rect &e : {Rect{ground.x, ground.y, ground.w, 1.5f}, Rect{ground.x, ground.y + ground.h - 1.5f, ground.w, 1.5f}, Rect{ground.x, ground.y, 1.5f, ground.h},
                               Rect{ground.x + ground.w - 1.5f, ground.y, 1.5f, ground.h}})
           relleno(e, 0.0f, pal_.acento, 0.8f);
-      if (!tabsColumn) {
+      if (!vertical && band == primaryBand) {
         std::string here = nombreT(st_.pestana);
         if (st_.pestana == 3 && st_.settingsSection.empty()) here = idioma::tr("Categorías");
         else if (st_.pestana == 3)
           for (const Letter &l : letters_)
-            if (l.text == st_.settingsHere) here += " · " + l.name;   /* the section in sight, by its name */
+            if (l.text == st_.settingsHere) here += " · " + l.name;
         fuente_ = hayBarlow_ ? 2 : 0;
-        const float room = groupLeft - izqC - 30.0f * s;
-        if (room >= 130.0f * s) textoCabe(here, izqC + 6.0f * s, arriba + (tabsH - 20.0f * s) * 0.5f, 20.0f * s, room, ink[0], ink[1], ink[2], 0.55f);
+        const float room = groupLeft[band] - bandBoxes[band].x - 30.0f * s;
+        if (room >= 130.0f * s) textoCabe(here, bandBoxes[band].x + 6.0f * s, y + (tabsH - 20.0f * s) * 0.5f, 20.0f * s, room, ink[0], ink[1], ink[2], 0.55f);
         fuente_ = hayBarlow_ ? 1 : 0;
       }
     }
@@ -5603,6 +5681,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     auto tab = [&](int k) {
       const int i = vistas[(size_t)k];
       const bool moving = k == heldT;
+      const bool vertical = bandOf(i) >= 2;
       const Rect t = places[(size_t)k];   /* where it is clicked */
       panelPestanas_[(size_t)i] = moving && heldOut ? fuera : t;
       const bool gris = ((size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0);
@@ -5615,7 +5694,7 @@ void Hud::dibujaPanel(int vw, int vh) {
          follows the pointer along it; out of the row, everywhere */
       Rect d = t;
       if (moving && !heldOut) {
-        if (tabsColumn) d.y = std::clamp(my_ - movingGrabY_, rowBox.y, rowBox.y + rowBox.h - t.h);
+        if (vertical) d.y = std::clamp(my_ - movingGrabY_, rowBox.y, rowBox.y + rowBox.h - t.h);
         else d.x = std::clamp(mx_ - movingGrab_, izqC, izqC + anchoC * s - t.w);
       }
       const bool snap = moving;
@@ -5624,7 +5703,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       d.w = anima(clv(101, (uint64_t)i), t.w, still, 160.0f * s);
       d.h = anima(clv(131, (uint64_t)i), t.h, still, 160.0f * s);
       const float open = anima(clv(102, (uint64_t)i), named[(size_t)k] ? 1.0f : 0.0f, 0.060f);
-      if (tabsColumn && !named[(size_t)k] && over && heldT < 0) chipHelp = nombrePest(i);   /* icons alone: its name on hovering */
+      if ((!named[(size_t)k] || (splitBands && d.w < fullW[(size_t)k])) && over && heldT < 0) chipHelp = nombrePest(i);
       const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
                                     : ((size_t)i < st_.pestanasNota.size() ? st_.pestanasNota[(size_t)i] : std::string());
       /* (v1.80) what it has, only with the mouse on it (Rodolfo: «ya es más práctico meterlo en la mayoría, si no es que en todas») */
@@ -5650,16 +5729,16 @@ void Hud::dibujaPanel(int vw, int vh) {
             mask9({d.x + (4.0f + 4.0f * (float)fx) * s * ts, d.y + d.h * 0.5f + (-6.0f + 5.5f * (float)fy) * s * ts, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2],
                   (moving ? 0.90f : 0.40f) * rd);
       if (i == lineTab_ && !(moving && heldOut))
-        rayaPuesta = tabsColumn ? Rect{tabSide == pinnedtabs::Side::Left ? d.x : d.x + d.w - 3.0f * s, d.y, 3.0f * s, d.h}
+        rayaPuesta = vertical ? Rect{tabSide == pinnedtabs::Side::Left ? d.x : d.x + d.w - 3.0f * s, d.y, 3.0f * s, d.h}
                                 : Rect{d.x + 0.18f * d.w, d.y + d.h - 2.0f * s, 0.64f * d.w, 2.0f * s};   /* (3.1) a thinner, shorter line in a row */
       /* (3.1) an Ajustes section pinned as a tab: its icon */
       /* (3.1) «Pantalla y 3D» pinned is the 3D tab: the cube, as the old one, and its full name on hovering */
       const bool threeDTab = i == pinnedtabs::kSectionTab + settingssections::Display && !st_.sin3D;
       const Rect *tabIcon = threeDTab ? &icoCubo_ : i < panellayout::kTabsThereAre ? iconoPest[i] : i >= pinnedtabs::kSectionTab && i < pinnedtabs::kSectionTab + settingssections::kCount ? &settingsIcons_[i - pinnedtabs::kSectionTab] : nullptr;
       if (threeDTab && over && heldT < 0) chipHelp = idioma::tr("Pantalla y 3D");
-      const float is = 24.0f * s * ts;
+      const float is = std::min(24.0f * s * ts, std::min(d.h, d.w) * 0.82f);
       /* (3.1) a tab wider than what it says (few tabs filling the row): its icon and its name in its middle */
-      const float inset = !tabsColumn && named[(size_t)k] ? std::max(0.0f, 0.5f * (d.w - fullW[(size_t)k])) : 0.0f;
+      const float inset = !vertical && named[(size_t)k] ? std::max(0.0f, 0.5f * (d.w - fullW[(size_t)k])) : 0.0f;
       if (tabIcon) {
         const float ix = d.x + mezcla((d.w - is) * 0.5f, 16.0f * s * ts + inset, open);
         icono({ix, d.y + (d.h - is) * 0.5f, is, is}, *tabIcon, mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
@@ -5701,14 +5780,18 @@ void Hud::dibujaPanel(int vw, int vh) {
        leaves the row */
     if (phantomAt.w > 0.0f) {
       mask9(phantomAt, 1, 6.0f * s, accent[0], accent[1], accent[2], 0.16f);
-      if (tabsColumn) relleno({phantomAt.x + 6.0f * s, phantomAt.y + phantomAt.h * 0.5f - 1.5f * s, phantomAt.w - 12.0f * s, 3.0f * s}, 0.0f, pal_.acento, 1.0f);
+      if (alongColumn) relleno({phantomAt.x + 6.0f * s, phantomAt.y + phantomAt.h * 0.5f - 1.5f * s, phantomAt.w - 12.0f * s, 3.0f * s}, 0.0f, pal_.acento, 1.0f);
       else relleno({phantomAt.x + phantomAt.w * 0.5f - 1.5f * s, phantomAt.y + 6.0f * s, 3.0f * s, phantomAt.h - 12.0f * s}, 0.0f, pal_.acento, 1.0f);
     }
     /* what is in the hand and what letting it go would do are drawn last, over the card (Hud::drawDragGhost): out of the row they travel
        over the content */
     ghost_ = DragGhost{};
     ghost_.s = s;
-    if (dropNow == pinnedtabs::Drop::ToTop || dropNow == pinnedtabs::Drop::ToBottom || dropNow == pinnedtabs::Drop::ToLeft || dropNow == pinnedtabs::Drop::ToRight) {
+    if (tabBandDrop) {
+      ghost_.edge = bandBoxes[targetBand];
+      if (targetBand < 2)
+        ghost_.says = targetBand == 1 ? idioma::tr("Suelta para colocar esta pestaña abajo") : idioma::tr("Suelta para colocar esta pestaña arriba");
+    } else if (dropNow == pinnedtabs::Drop::ToTop || dropNow == pinnedtabs::Drop::ToBottom || dropNow == pinnedtabs::Drop::ToLeft || dropNow == pinnedtabs::Drop::ToRight) {
       const float thick = std::max(iconOnly, 60.0f * s);
       ghost_.edge = dropNow == pinnedtabs::Drop::ToTop      ? Rect{izqC, F.y + arribaT * s, anchoC * s, thick}
                     : dropNow == pinnedtabs::Drop::ToBottom ? Rect{izqC, F.y + F.h - 16.0f * s - thick, anchoC * s, thick}
@@ -8389,11 +8472,11 @@ int Hud::tabAt(float mx, float my) const {
     if (panelPestanas_[i].inside(mx / sc_, my / sc_)) return (int)i;
   return -1;
 }
-void Hud::grabTab(int i, float mx) {
+void Hud::grabTab(int i, float mx, float my) {
   if (i < 0 || (size_t)i >= panelPestanas_.size() || tabsSeen_.empty()) return;
   st_.movingTab = i;
   movingGrab_ = mx / sc_ - panelPestanas_[(size_t)i].x;
-  movingGrabY_ = my_ - panelPestanas_[(size_t)i].y;
+  movingGrabY_ = my / sc_ - panelPestanas_[(size_t)i].y;
 }
 void Hud::drawDragGhost() {
   const DragGhost &g = ghost_;
@@ -8430,15 +8513,18 @@ void Hud::drawDragGhost() {
 }
 bool Hud::carriable(const PadTarget &t) const {
   if (!st_.panel || !st_.marco) return false;
-  if (t.hit == HitPanelPestana) return std::find(tabsSeen_.begin(), tabsSeen_.end(), t.sub) != tabsSeen_.end() && tabRow_.w > 0.0f;
+  if (t.hit == HitPanelPestana) return tabBox(t.sub, nullptr, nullptr);
   if (t.hit != HitPanelItem || t.item < 0 || (size_t)t.item >= st_.items.size()) return false;
   const ItemPanel &it = st_.items[(size_t)t.item];
   return it.tipo == ItemPanel::Mosaico && !it.pinKey.empty() && it.pin != 2;
 }
 void Hud::carryStep(int dx, int dy, float *x, float *y) const {
-  const pinnedtabs::Side side = (pinnedtabs::Side)tabSide_;
+  using pinnedtabs::Side;
+  const auto primary = (Side)tabSide_;
+  const bool upper = upperTabRow_.inside(*x, *y), lower = lowerTabRow_.inside(*x, *y);
+  const Side side = upper ? Side::Top : lower ? Side::Bottom : primary;
+  const Rect &row = upper ? upperTabRow_ : lower ? lowerTabRow_ : tabRow_;
   const bool col = pinnedtabs::upright(side);
-  const Rect &row = tabRow_;
   const float thick = col ? row.w : row.h;
   pinnedtabs::DragPlace p{*x, *y, row.x, row.y, row.w, row.h, panelCaja_.x, panelCaja_.y, panelCaja_.x + panelCaja_.w, panelCaja_.y + panelCaja_.h, side};
   const bool on = pinnedtabs::onRow(p);
@@ -8448,6 +8534,24 @@ void Hud::carryStep(int dx, int dy, float *x, float *y) const {
     if (on) *x += (float)inX * 0.35f * thick + (inY != 0 ? 14.0f : 0.0f), *y += (float)inY * 0.35f * thick + (inX != 0 ? 14.0f : 0.0f);
     else *x -= (float)inX * 14.0f, *y -= (float)inY * 14.0f;
     return;
+  }
+  if (st_.movingTab >= 0 && dy != 0 && (!on || !col)) {
+    const int band = dy > 0 ? 1 : 0;
+    const Rect &target = tabBandTargets_[band];
+    if (target.w > 8.0f) {
+      *x = std::clamp(*x, target.x + 4.0f, target.x + target.w - 4.0f);
+      *y = target.y + target.h * 0.5f;
+      return;
+    }
+  }
+  if (st_.movingTab >= 0 && !col && pinnedtabs::upright(primary) && (upper || lower) &&
+      dx == (primary == Side::Left ? -1 : 1)) {
+    const Rect &first = tabRow_.w > 0.0f ? tabRow_ : row;
+    if (first.x != row.x && first.h > 8.0f) {
+      *x = first.x + first.w * 0.5f;
+      *y = std::clamp(*y, first.y + 4.0f, first.y + first.h - 4.0f);
+      return;
+    }
   }
   const bool across = col ? dx != 0 : dy != 0;
   if (across) {
@@ -8472,6 +8576,7 @@ void Hud::carryStep(int dx, int dy, float *x, float *y) const {
   for (int i : tabsSeen_) {
     if (i == st_.movingTab || (size_t)i >= panelPestanas_.size() || panelPestanas_[(size_t)i].w <= 0.0f) continue;
     const Rect &r = panelPestanas_[(size_t)i];
+    if (!row.inside(r.x + 0.5f * r.w, r.y + 0.5f * r.h)) continue;
     const float m = col ? r.y + 0.5f * r.h : r.x + 0.5f * r.w;
     if (way > 0 ? m > along + 1.5f && m < best : m < along - 1.5f && m > best) best = m;
   }

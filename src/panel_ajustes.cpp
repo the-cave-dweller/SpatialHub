@@ -1851,7 +1851,7 @@ int cmdAjustes(int argc, char **argv) {
   } padHold;
   struct {
     bool on = false;
-    float x = 0.0f, y = 0.0f, x0 = 0.0f, y0 = 0.0f;
+    float x = 0.0f, y = 0.0f;
   } padCarry;
   /* what it lasts (0.16 s); ODYSSEYVK_APARICION_SEG stretches it, to see it half way in a test */
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
@@ -2283,7 +2283,7 @@ int cmdAjustes(int argc, char **argv) {
         const Hud::PadTarget &t = padHold.t;
         padHold.at = -1.0;
         padCarry.on = true;
-        padCarry.x0 = padCarry.x = t.x + 0.5f * t.w, padCarry.y0 = padCarry.y = t.y + 0.5f * t.h;
+        padCarry.x = t.x + 0.5f * t.w, padCarry.y = t.y + 0.5f * t.h;
         ov.ratonPrueba(1, padCarry.x, padCarry.y);
         ov.hud().carryStep(0, 0, &padCarry.x, &padCarry.y);   /* a nudge past the drag's threshold, staying where it is */
         ov.ratonPrueba(0, padCarry.x, padCarry.y);
@@ -2550,8 +2550,7 @@ int cmdAjustes(int argc, char **argv) {
         if (padCarry.on && e.kind == pad::Event::Press) {
           ov.touch(), padTouched = ov.lastTouch();
           if (e.button == pad::A || e.button == pad::B) {
-            if (e.button == pad::B) ov.ratonPrueba(0, padCarry.x0, padCarry.y0);   /* back where it was: nothing changes */
-            ov.ratonPrueba(-1, padCarry.x, padCarry.y);
+            ov.ratonPrueba(e.button == pad::B ? -2 : -1, padCarry.x, padCarry.y);
             padCarry.on = false;
             std::printf("[mando] %s\n", e.button == pad::A ? "carried tab or tile let go" : "carrying cancelled");
             std::fflush(stdout);
@@ -3115,6 +3114,13 @@ int cmdAjustes(int argc, char **argv) {
           std::fflush(stdout);
         }
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelTabBand) {
+        st.movingTab = -1;
+        if (prefs::moveTabToBand(g.item, (int)g.frac, g.sub)) {
+          rellenar();
+          st.pie = idioma::tr("el orden de las pestañas queda así");
+        }
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelWindowMode) {   /* (3.1) the panel in a window, or over the whole screen */
         const bool window = g.sub == 0;
         winMode = panelwindow::choose(winMode, window);
@@ -3131,7 +3137,7 @@ int cmdAjustes(int argc, char **argv) {
         std::string notice;
         if (g.sub == -2) {
           notice = idioma::tr("No caben más pestañas: quita una antes");
-        } else if (g.item >= 0 && (size_t)g.item < st.items.size() && prefs::pinTabAt(st.items[(size_t)g.item].pinKey, g.sub, &notice)) {
+        } else if (g.item >= 0 && (size_t)g.item < st.items.size() && prefs::pinTabAt(st.items[(size_t)g.item].pinKey, g.sub, &notice, (int)g.frac)) {
           std::printf("[ajustes] %s pinned as a tab\n", st.items[(size_t)g.item].pinKey.c_str());
           std::fflush(stdout);
           rellenar();

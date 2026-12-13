@@ -7549,7 +7549,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.tabBox(i, &tx, &ty);
       hud.setMouse(tx, ty);
       hud.begin(W, H);
-      hud.grabTab(i, tx);
+      hud.grabTab(i, tx, ty);
       hud.setMouse(rx, ry);
     } else if (what.rfind("tile:", 0) == 0) {
       hud.grabCard(std::atoi(what.c_str() + 5), rx, ry);
@@ -7558,9 +7558,10 @@ static int cmdHudSelfTest(int argc, char **argv) {
     }
     hud.begin(W, H);
     hud.begin(W, H);
-    static const char *const drops[] = {"none", "reorder", "unpin", "pin", "full", "to-top", "to-bottom", "to-left", "to-right", "keep-settings"};
+    static const char *const drops[] = {"none", "reorder", "unpin", "pin", "full", "to-top", "to-bottom", "to-left", "to-right", "keep-settings",
+                                        "tab-to-top", "tab-to-bottom", "tab-to-side"};
     const int d = hud.tabDrop();
-    std::printf("  in the hand (%s): letting go would %s · falls at %d · before tab %d\n", tk, d >= 0 && d < 10 ? drops[d] : "?", hud.tabSlot(), hud.dropBefore());
+    std::printf("  in the hand (%s): letting go would %s · falls at %d · before tab %d\n", tk, d >= 0 && d < (int)std::size(drops) ? drops[d] : "?", hud.tabSlot(), hud.dropBefore());
   }
   if (const char *rz = std::getenv("ODYSSEYVK_HUD_RESIZE")) {
     float cx = 0.0f, cy = 0.0f;
