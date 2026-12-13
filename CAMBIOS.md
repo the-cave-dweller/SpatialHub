@@ -9,6 +9,8 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 - El contador de Weft en juegos bajo Wayland usa las confirmaciones del compositor para los originales, los generados y el total en pantalla. Descarta los envíos que Mailbox reemplaza antes de mostrarlos.
 
+- En Ajustes → Pantalla y 3D → En los juegos, la opción de profundidad a 392 × 392 se llama «Malla 3D de alto rendimiento».
+
 ## Versión 3.2.72 · Entrada de profundidad a 392 para juegos
 
 - En Ajustes → Pantalla y 3D → En los juegos, «Probar profundidad a 392 × 392» reduce la resolución interna al volver a abrir el visor. Conserva el tamaño de salida y el ajuste de relieve. Los objetos finos pueden perder profundidad. La opción empieza apagada. Las redes de entrada fija conservan su tamaño y el modo automático de CPU conserva su reducción habitual.

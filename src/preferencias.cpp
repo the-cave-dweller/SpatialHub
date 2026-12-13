@@ -12197,8 +12197,8 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       pon(pd, "fuente_profundidad");
       Hud::ItemPanel input;
       input.tipo = Hud::ItemPanel::Interruptor;
-      input.rotulo = idioma::tr("Probar profundidad a 392 × 392");
-      input.ayuda = idioma::tr("Desde el próximo inicio del visor de juego. Reduce el detalle de los bordes finos. Las redes de tamaño fijo usan su resolución propia.");
+      input.rotulo = idioma::tr("Malla 3D de alto rendimiento");
+      input.ayuda = idioma::tr("Usa profundidad interna de 392 × 392 desde el próximo inicio del visor de juego. Los bordes finos pueden perder detalle. Las redes de tamaño fijo conservan su resolución.");
       input.valor = v.reducedGameInput;
       pon(input, "game_depth_input");
     }
