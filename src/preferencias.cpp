@@ -6203,7 +6203,7 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
       ? idioma::tr("El visor conserva el detalle cercano y reduce las muestras del fondo. Requiere profundidad, un pase por área y «Fondo intacto» en cero.")
       : idioma::tr("El visor usa profundidad y caras. En la capa del juego se conservan el centro y las caras.");
   const bool showSaving = follow == neuralfovea::Head && f.passArea[0];
-  const std::string note = showSaving ? idioma::trf("Pase 1 · {} % menos de píxeles (estimado)", {std::to_string(saving)}) : depth ? depthLabel : "";
+  const std::string note = showSaving ? idioma::trf(saving < 0 ? "Pase 1 · {} % más de píxeles (estimado)" : "Pase 1 · {} % menos de píxeles (estimado)", {std::to_string(std::abs(saving))}) : depth ? depthLabel : "";
   const std::string help = depth ? std::string(depthHelp) : idioma::tr("Conserva el detalle dentro del área y reduce el trabajo de la red hacia los lados.");
   if (part == kFoveaSwitch) {
     Hud::ItemPanel sw;
@@ -6290,7 +6290,8 @@ template <class Pon> static void filasFoveado(Pon &&pon, const std::string &scop
         idioma::tr("Medido a 4K: en el juego, la red de 30,6 a 15,5 ms y de 24 a 37 cuadros por segundo; en el visor, de 8,1 a 4,1 ms.")};
     for (int i = 0; i < 3; i++) {
       const int size = 2 - i;   /* «Ligero» is the large area, «Intenso» the small one */
-      sz.opciones.push_back(std::string(strengths[i]) + " −" + std::to_string(neuralfovea::savingPercent(size, f.scale, f.contour, cm, f.faces)) + " %");
+      const int reduction = neuralfovea::savingPercent(size, f.scale, f.contour, cm, f.faces);
+      sz.opciones.push_back(std::string(strengths[i]) + (reduction < 0 ? " +" : " −") + std::to_string(std::abs(reduction)) + " %");
       sz.ayudas.push_back(measured[i]);
     }
     sz.elegido = 2 - std::max(0, std::min(2, f.size));
