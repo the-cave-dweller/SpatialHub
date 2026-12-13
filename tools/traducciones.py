@@ -524,6 +524,8 @@ T = {
 "no es el archivo que se esperaba (su SHA-256 no cuadra): no se instala": ("it isn't the expected file (its SHA-256 doesn't match): not installed", "ce n'est pas le fichier attendu (son SHA-256 ne correspond pas) : pas installé", "nicht die erwartete Datei (SHA-256 stimmt nicht): wird nicht installiert", "不是预期的文件（SHA-256 不匹配）：不予安装", "想定したファイルではありません（SHA-256 が一致しません）：インストールしません"),
 # (v1.18) MAKO's counter in the FPS box
 "Reales": ("Real", "Réelles", "Echt", "真实", "実フレーム"),
+"Originales mostrados": ("Displayed originals", "Originales affichées", "Angezeigte Originalbilder", "已显示的原始帧", "表示された実フレーム"),
+"Generados mostrados": ("Displayed generated frames", "Générées affichées", "Angezeigte generierte Bilder", "已显示的生成帧", "表示された生成フレーム"),
 "Generados": ("Generated", "Générées", "Generiert", "生成", "生成"),
 # (v1.18) the FG tab
 "Sin juego": ("No game", "Aucun jeu", "Kein Spiel", "无游戏", "ゲームなし"),
