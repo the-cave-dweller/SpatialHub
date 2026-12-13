@@ -8,7 +8,7 @@ Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son hi
 
 - «Profundidad» muestra cuántos mapas se copian por segundo. Con la generación nativa de Cyberpunk verificada, el contador también distingue los cuadros generados dentro del juego y la salida del juego.
 
-- El visor normal muestra «Total en pantalla» cuando el compositor confirma los cuadros presentados, también con la generación de DLSS dentro del juego. El contador compacto usa este total como cifra principal.
+- El visor normal muestra «Total en pantalla» cuando el compositor confirma los cuadros presentados, también con la generación de DLSS dentro del juego. El contador compacto usa este total como cifra principal. Los barridos de ShaderBeam de una misma imagen cuentan una sola vez. El modo 2D muestra los FPS del juego cuando recibe su telemetría de profundidad.
 
 ## 3.2.90
 

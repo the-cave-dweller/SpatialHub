@@ -2458,8 +2458,14 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   }
   VkImageView srcView = black_.view;
   const VkImg *fuenteImg = nullptr;
-  for (const Keep &k : keep_)
-    if (k.gen == useGen) srcView = k.img.view, fuenteImg = &k.img;
+  frame_trace::Capture selectedCapture{};
+  for (const Keep &k : keep_) {
+    if (k.gen != useGen) continue;
+    srcView = k.img.view;
+    fuenteImg = &k.img;
+    selectedCapture = k.capture;
+    break;
+  }
   bool externalSource = fuenteGenerada_ != VK_NULL_HANDLE;
   if (fuenteGenerada_) srcView = fuenteGenerada_;   /* (v1.18) a generated frame of the video */
   frame_trace::Presented selected{};
@@ -2469,7 +2475,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
       selected.usesGenerated = false;
       selected.capture = generatedIdentity_.current;
     } else if (externalSource) selected.generated = generatedIdentity_;
-    else if (fuenteImg) selected.capture = keep_.back().capture;
+    else if (fuenteImg) selected.capture = selectedCapture;
   }
   /* (v1.18) the ReShade effects: the weave reads their output. They are run with each new frame of the source, or if a
      setting changed or an effect carries time. And over the video's generated frames too (not before: «son solo de juegos»,
@@ -2601,7 +2607,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
       if (smallGuide_.size.valid()) {
         const bool full = fuenteImg && fuenteImg->valid() && !mediaFuente_ && smallPart_[2] <= 0.0f;
         if (full)
-          smallGuide_.record({int(fuenteImg->w), int(fuenteImg->h)}, keep_.back().capture.received, true);
+          smallGuide_.record({int(fuenteImg->w), int(fuenteImg->h)}, selectedCapture.received, true);
         else smallGuide_ = {};
       }
       chicoEstado_ = 2, chicoCuadro_ = cuadro_, chicoHueco_ = slotIdx;

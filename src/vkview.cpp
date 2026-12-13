@@ -5343,7 +5343,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   [[maybe_unused]] long long convFallos = 0;
   [[maybe_unused]] int netRestarts = 0;         /* (3.2.40) times the network's own process was started again, and when */
   [[maybe_unused]] double netRestartAt = -1e9;
-  [[maybe_unused]] double convMs = 0.0, ultimaEstim = 0.0;
+  [[maybe_unused]] double convMs = 0.0, ultimaEstim = 0.0, lastGameDepthAt = -10.0;
   /* measurement of the loop (ODYSSEYVK_MEDIR): times of reading the small copy and of uploading the map, and frames that
      miss a refresh */
   double medLeeMs = 0.0, medSubeMs = 0.0, medUltimo = 0.0;
@@ -6738,7 +6738,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
   ScreenFeedback screenFeedback;
   if (ui.region.surf) screenFeedback.open(glfwGetWaylandDisplay(), ui.region.surf);
-  bool trackingOutput = false, trackingWeft = false;
+  bool trackingOutput = false, trackingWeft = false, trackingBeam = false;
 #endif
   bool desktopWaitBeforeCapture = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
@@ -10843,6 +10843,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       if (estado == 1 && !obsolete) {
         convMs = msHecho;
+        lastGameDepthAt = red.usandoJuego() ? glfwGetTime() : -10.0;
         g_mapaMs = msHecho;
         g_mapasHechos++;                 /* (v1.16) for the debug view's maps per second */
         g_redMs = red.lastMsRed();
@@ -11622,7 +11623,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool counterOn = ui.fpsFromPill >= 0 ? ui.fpsFromPill == 1 : g_fpsCuadro && (ui.esJuego == 1 || g_fpsVideo);
       const bool deVideo = modoJ == 0 && counterOn && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
       const int modo = deVideo ? 3 : modoJ;
-      const float gameFps = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : (dlss ? fj : fuenteFps);
+      // A flat viewer can still receive fresh game telemetry while its own capture advances more slowly.
+      const bool gameTelemetry = dlss || (sobreJuego(ui) && red.usandoJuego() && fj > 0.0f && ahoraT - lastGameDepthAt < 1.0);
+      const float gameFps = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : (gameTelemetry ? fj : fuenteFps);
       const float vj = deVideo ? fuenteFps : gameFps, vs = deVideo ? g_genVideoPorSeg : (dlss ? fc : 0.0f);
       const bool cuadroPuesto = counterOn;
       if ((int)std::lround(vj) != (int)std::lround(hs.fpsJuego) || (int)std::lround(vs) != (int)std::lround(hs.fpsCapa) ||
@@ -11708,7 +11711,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
       const float total = trackingOutput ? screenFeedback.total() : -1.0f;
       hs.fg.screenConfirmed = trackingWeft && total >= 0.0f;
-      const float screenTotal = hs.fg.screenConfirmed ? screenFeedback.real() + screenFeedback.generated() : total;
+      const bool countPictures = total >= 0.0f && (trackingWeft || trackingBeam);
+      const float screenTotal = countPictures ? screenFeedback.real() + screenFeedback.generated() : total;
       if (std::lround(screenTotal) != std::lround(hs.fg.screenTotal)) ui.inputChanged = true;
       hs.fg.screenTotal = screenTotal;
       hs.fg.viewerLatencyMs = trackingWeft ? screenFeedback.latencyMs() : -1.0f;
@@ -13197,7 +13201,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                fgVideo.engine() == FgVideo::Engine::Weft && g_turnFg;
     const auto &hud = ui.hud.state();
     const bool measureOutput = screenFeedback.available() && (classifyWeft || (hud.fpsCuadro && hud.fpsModo != 0));
-    if (measureOutput != trackingOutput || classifyWeft != trackingWeft) screenFeedback.reset();
+    const bool measureBeam = measureOutput && wv.hazPuesto();
+    if (measureOutput != trackingOutput || classifyWeft != trackingWeft || measureBeam != trackingBeam) screenFeedback.reset();
+    trackingBeam = measureBeam;
     trackingOutput = measureOutput;
     trackingWeft = classifyWeft;
     struct wp_presentation_feedback *feedback = nullptr;
@@ -13206,7 +13212,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       beforePresent = [&](const frame_trace::Presented &frame) {
         auto fallback = g_pictures;
         fallback.turn(g_turnView, g_turnNew, g_turnHeld);
-        feedback = screenFeedback.request(frame, fallback.shown, g_turnView && !g_turnHeld);
+        const long picture = g_turnFg ? fallback.shown : cuentaFuente;
+        feedback = screenFeedback.request(frame, picture, g_turnFg && g_turnView && !g_turnHeld);
       };
     }
     const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr, beforePresent);
