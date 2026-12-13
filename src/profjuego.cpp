@@ -1,6 +1,7 @@
 /* profjuego.cpp — see profjuego.h and capa/protocolo.h */
 #include "profjuego.h"
 #include "game_depth_alignment.h"
+#include "gamescope_mode.h"
 #include "motas.h"
 #include "depth_reduce.h"
 
@@ -75,6 +76,50 @@ bool gameLayerPresent() {
   const bool ok = ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h;
   ::close(fd);
   return ok && h.magia == ODVK_PROF_MAGIA && h.version == ODVK_PROF_VERSION && h.pid > 0 && !(::kill((pid_t)h.pid, 0) != 0 && errno == ESRCH);
+}
+float GamePresentRate::sample(long capturePid, long gamePid, long long gameStart, double now) {
+  auto unavailable = [&]() { *this = {}; return -1.0f; };
+  if (capturePid <= 0 || gamePid <= 0 || gameStart <= 0) return unavailable();
+
+  // Bind rates to the captured process or its selected game inside Gamescope, never to the global page alone.
+  if (capturePid != gamePid) {
+    if (!gsmode::isGamescope(capturePid)) return unavailable();
+    long parent = gamePid;
+    for (int hop = 0; hop < 40 && parent > 1 && parent != capturePid; ++hop) parent = gsmode::parentOf(parent);
+    if (parent != capturePid) return unavailable();
+  }
+  const int fd = shm_open(nombreShm().c_str(), O_RDONLY | O_CLOEXEC, 0);
+  if (fd < 0) return unavailable();
+  struct stat st{};
+  OdvkProfCabecera header{};
+  constexpr size_t end = offsetof(OdvkProfCabecera, presentes) + sizeof(header.presentes);
+  const bool valid = fstat(fd, &st) == 0 && st.st_nlink && st.st_size >= ODVK_PROF_CABECERA &&
+                     pread(fd, &header, end, 0) == (ssize_t)end && header.magia == ODVK_PROF_MAGIA &&
+                     header.version >= 4 && header.version <= ODVK_PROF_VERSION && header.pid == gamePid;
+  close(fd);
+  if (!valid) return unavailable();
+  const uint64_t count = header.presentes;
+  if (capturePid != capture_ || gamePid != game_ || gameStart != gameStart_ || uint64_t(st.st_dev) != device_ ||
+      uint64_t(st.st_ino) != inode_ || uint64_t(st.st_size) != size_ || count < previous_ || now < polled_ || now - polled_ > 2.0) {
+    capture_ = capturePid, game_ = gamePid, gameStart_ = gameStart;
+    device_ = st.st_dev, inode_ = st.st_ino, size_ = st.st_size;
+    baseline_ = previous_ = count;
+    since_ = polled_ = changed_ = now;
+    return fps_ = -1.0f;
+  }
+  polled_ = now;
+  if (count != previous_) changed_ = now;
+  previous_ = count;
+  if (now - changed_ >= 1.0) {
+    // A paused game can leave the page and its PID alive indefinitely.
+    baseline_ = count, since_ = now;
+    return fps_ = -1.0f;
+  }
+  if (now - since_ >= 1.0) {
+    fps_ = float((count - baseline_) / (now - since_));
+    baseline_ = count, since_ = now;
+  }
+  return fps_;
 }
 void ponerTopeCapa(unsigned fps) { g_topeCapa.store(fps > 500 ? 500 : fps); }
 std::atomic<int> g_hudPlano{-1};   /* -1 = what the environment says */

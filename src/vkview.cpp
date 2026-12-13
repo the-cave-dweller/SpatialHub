@@ -485,6 +485,7 @@ void printTuning(const VkUi &ui, const char *what) {
    the viewer itself when it is asked for the converter and there is no depth network to load. */
 static uint64_t g_reflexSignal = 0;
 static long g_reflexGamePid = 0;
+static float g_gamePresentFps = -1.0f;
 static std::string g_pantallaVisor;   /* (v1.18) the viewer's output: the pill's veil and the panel go on the same one */
 /* (3.0.44) the monitor the head is calibrated for: `connector`'s, or the first 3D one; its EDID key and its model (head_calibration.h).
    Looked up again every 5 s at most: reading the screens reads their EDID */
@@ -1289,6 +1290,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += std::string("game_reflex = ") + reflexstate::name(g_reflexSignal) + "\n";
   s += "game_reflex_pid = " + std::to_string(g_reflexGamePid) + "\n";
   const auto &gameFrames = ui.hud.state().fg;
+  if (g_gamePresentFps >= 0.0f) s += "game_present_fps = " + std::to_string(g_gamePresentFps) + "\n";
   if (gameFrames.gameSimulationFps >= 0.0f) s += "game_simulation_fps = " + std::to_string(gameFrames.gameSimulationFps) + "\n";
   if (gameFrames.gameOutputFps >= 0.0f) s += "game_output_fps = " + std::to_string(gameFrames.gameOutputFps) + "\n";
   if (gameFrames.gameGeneratedFps >= 0.0f) s += "game_generated_fps = " + std::to_string(gameFrames.gameGeneratedFps) + "\n";
@@ -5343,7 +5345,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   [[maybe_unused]] long long convFallos = 0;
   [[maybe_unused]] int netRestarts = 0;         /* (3.2.40) times the network's own process was started again, and when */
   [[maybe_unused]] double netRestartAt = -1e9;
-  [[maybe_unused]] double convMs = 0.0, ultimaEstim = 0.0, lastGameDepthAt = -10.0;
+  [[maybe_unused]] GamePresentRate flatGamePresents;
+  g_gamePresentFps = -1.0f;
+  [[maybe_unused]] double convMs = 0.0, ultimaEstim = 0.0;
   /* measurement of the loop (ODYSSEYVK_MEDIR): times of reading the small copy and of uploading the map, and frames that
      miss a refresh */
   double medLeeMs = 0.0, medSubeMs = 0.0, medUltimo = 0.0;
@@ -10843,7 +10847,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       if (estado == 1 && !obsolete) {
         convMs = msHecho;
-        lastGameDepthAt = red.usandoJuego() ? glfwGetTime() : -10.0;
         g_mapaMs = msHecho;
         g_mapasHechos++;                 /* (v1.16) for the debug view's maps per second */
         g_redMs = red.lastMsRed();
@@ -11302,6 +11305,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         reflexstate::GameRates gameRates;
         ajenas::Estado e;
         pid_t pidVentana = 0;   /* (v1.27) that of the game's window, for what is further below too */
+        long gamePid = 0;
         g_effectsInGame = false, g_gameThroughXwayland = false, g_gameMakoIn = false;
         g_renderEffects.clear();
         if (sobreJuego(ui)) {
@@ -11328,7 +11332,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             float r = 0.0f, g = 0.0f;
             bool conSalida = false;
             int modoP = -1;
-            const long gamePid = (long)ajenas::juegoDeLaVentana(pid);
+            gamePid = (long)ajenas::juegoDeLaVentana(pid);
             const bool hay = leerCuentaFg(gamePid, ahoraA, &r, &g, &conSalida, &modoP, gameRates);
             // Cyberpunk's DLSS-G evaluations matched the excess presents and out-of-band renders in live ON/OFF tests.
             if (gamePid != e.game || strLower(e.exe) != "cyberpunk2077.exe" || e.mako) gameRates.generated = -1.0f;
@@ -11373,6 +11377,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           ui.hud.state().fg.reales = ui.hud.state().fg.generados = 0.0f, ui.hud.state().fg.medida = false, ui.hud.state().fg.modoPresenta = -1, ui.inputChanged = true;
         }
         Hud::State &hsA = ui.hud.state();
+        const bool flatCapture = !wv.converterOn() || !hsA.weaveOn;
+        const long long currentStart = flatCapture && gamePid > 0 && gamePid == e.game ? fgnext::startOf(gamePid) : 0;
+        g_gamePresentFps = flatGamePresents.sample(pidVentana, e.game, currentStart == e.gameStart ? currentStart : 0, ahoraA);
         if (std::lround(hsA.fg.gameOutputFps) != std::lround(gameRates.output) ||
             std::lround(hsA.fg.gameGeneratedFps) != std::lround(gameRates.generated)) ui.inputChanged = true;
         hsA.fg.gameSimulationFps = gameRates.simulations;
@@ -11623,9 +11630,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool counterOn = ui.fpsFromPill >= 0 ? ui.fpsFromPill == 1 : g_fpsCuadro && (ui.esJuego == 1 || g_fpsVideo);
       const bool deVideo = modoJ == 0 && counterOn && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
       const int modo = deVideo ? 3 : modoJ;
-      // A flat viewer can still receive fresh game telemetry while its own capture advances more slowly.
-      const bool gameTelemetry = dlss || (sobreJuego(ui) && red.usandoJuego() && fj > 0.0f && ahoraT - lastGameDepthAt < 1.0);
-      const float gameFps = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : (gameTelemetry ? fj : fuenteFps);
+      const float presentedFps = g_gamePresentFps >= 0.0f ? g_gamePresentFps : (dlss ? fj : fuenteFps);
+      const float gameFps = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : presentedFps;
       const float vj = deVideo ? fuenteFps : gameFps, vs = deVideo ? g_genVideoPorSeg : (dlss ? fc : 0.0f);
       const bool cuadroPuesto = counterOn;
       if ((int)std::lround(vj) != (int)std::lround(hs.fpsJuego) || (int)std::lround(vs) != (int)std::lround(hs.fpsCapa) ||
@@ -11722,7 +11728,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         hs.fg.enPantalla = hs.fg.reales + hs.fg.generados;
       }
 #endif
-      g_fpsJuego = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : fj;
+      g_fpsJuego = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : (g_gamePresentFps >= 0.0f ? g_gamePresentFps : fj);
       g_fpsCapa = fc, g_hudJuego = red.hudFrac();
       g_profJuego = red.descJuego();
       /* (v1.18) ShaderBeam's debug view (haz.h): the beam's arithmetic and whether it is working, twice per second. The

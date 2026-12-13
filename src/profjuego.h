@@ -36,6 +36,17 @@ enum class GameDepth { kNow, kBefore, kNew };
 GameDepth gameDepthMode();
 /* (v1.45) is a game with the layer open? (it exists, and its process is alive) */
 bool gameLayerPresent();
+// Observe the game's presentation counter without activating its depth or HUD producer.
+class GamePresentRate {
+public:
+  float sample(long capturePid, long gamePid, long long gameStart, double now);
+private:
+  long capture_ = 0, game_ = 0;
+  long long gameStart_ = 0;
+  uint64_t device_ = 0, inode_ = 0, size_ = 0, baseline_ = 0, previous_ = 0;
+  double since_ = 0.0, polled_ = 0.0, changed_ = 0.0;
+  float fps_ = -1.0f;
+};
 /* (v1.47) the number of the last depth the layer has written (0 = none): from any thread */
 uint64_t gameDepthSeq();
 bool hudPlano();
