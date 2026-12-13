@@ -3671,6 +3671,9 @@ int cmdAjustes(int argc, char **argv) {
             live.scale = scale;
             const auto confirmed = viewer.find("fps_screen_confirmed");
             live.fg.screenConfirmed = confirmed != viewer.end() && confirmed->second == "1";
+            const auto latency = viewer.find("viewer_latency_ms");
+            if (live.fg.screenConfirmed && latency != viewer.end())
+              std::sscanf(latency->second.c_str(), "%f", &live.fg.viewerLatencyMs);
             if (mode > 0 || measured || real > 0.5f) {
               live.on = true, live.mode = mode, live.game = game, live.layer = layer, live.pill2D = pill2D != 0;
               live.fg.medida = measured != 0, live.fg.reales = real, live.fg.generados = generated, live.fg.enJuego = inGame != 0;

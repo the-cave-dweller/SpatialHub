@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.80 · Cuadros y latencia del visor
+
+- El contador detallado de Weft separa los FPS del juego, los cuadros en pantalla sin interpolar, los interpolados y el total. La latencia del visor indica en milisegundos el tiempo medio desde el cuadro fuente más reciente de cada imagen hasta su presentación confirmada.
+
 ## Versión 3.2.78 · Neural durante el juego y contador de pantalla
 
 - Cuando el visor tiene asignado el Neural, conserva el último cuadro procesado mientras prepara el siguiente. Cerrar Efectos quita la división de comparación y mantiene el modelo activo durante el juego.

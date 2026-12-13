@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <time.h>
 #include "presentation-time-client-protocol.h"
 
 class ScreenFeedback {
@@ -20,8 +21,12 @@ class ScreenFeedback {
         if (std::strcmp(iface, wp_presentation_interface.name) != 0) return;
         auto &self = *static_cast<ScreenFeedback *>(data);
         self.manager_ = static_cast<wp_presentation *>(wl_registry_bind(reg, name, &wp_presentation_interface, 1));
-        static constexpr wp_presentation_listener listener{[](void *, wp_presentation *, uint32_t) {}};
-        if (self.manager_) wp_presentation_add_listener(self.manager_, &listener, nullptr);
+        static constexpr wp_presentation_listener listener{
+          [](void *owner, wp_presentation *, uint32_t clockId) {
+            static_cast<ScreenFeedback *>(owner)->monotonic_ = clockId == CLOCK_MONOTONIC;
+          }
+        };
+        if (self.manager_) wp_presentation_add_listener(self.manager_, &listener, &self);
       },
       [](void *, wl_registry *, uint32_t) {}
     };
@@ -66,15 +71,18 @@ class ScreenFeedback {
     lastPicture_ = {};
     real_ = made_ = 0;
     realRate_ = madeRate_ = 0.0f;
+    resetLatency();
   }
 
   void close() {
     reset();
     if (manager_) wp_presentation_destroy(manager_);
     manager_ = nullptr;
+    monotonic_ = false;
   }
 
   float real() const { return recent() ? realRate_ : 0.0f; }
+  float latencyMs() const { return recent() ? latencyMs_ : -1.0f; }
   float generated() const { return recent() ? madeRate_ : 0.0f; }
 
  private:
@@ -92,6 +100,12 @@ class ScreenFeedback {
   using Clock = std::chrono::steady_clock;
   bool recent() const { return Clock::now() - heard_ < std::chrono::seconds(2); }
 
+  void resetLatency() {
+    latencyTotalMs_ = 0;
+    latencySamples_ = 0;
+    latencyMs_ = -1.0f;
+  }
+
   void presented(uint64_t stamp, Picture next) {
     if (stamp < stamp_) return;
     // Several requests can land on the same surface commit in Mailbox. Only
@@ -104,12 +118,21 @@ class ScreenFeedback {
       if (!latest_.sameImage(lastPicture_)) {
         if (latest_.generated) ++made_;
         else ++real_;
+        // The previous refresh is now final. Generated pictures use their newest source.
+        const auto sourceNs = std::chrono::duration_cast<std::chrono::nanoseconds>(latest_.received.time_since_epoch()).count();
+        if (monotonic_ && latest_.identified && sourceNs > 0 && uint64_t(sourceNs) <= stamp_) {
+          latencyTotalMs_ += double(stamp_ - uint64_t(sourceNs)) / 1e6;
+          ++latencySamples_;
+        }
         lastPicture_ = latest_;
       }
       const double seconds = double(stamp - start_) * 1e-9;
       if (seconds >= 1.0) {
         realRate_ = float(real_ / seconds);
         madeRate_ = float(made_ / seconds);
+        latencyMs_ = latencySamples_ ? float(latencyTotalMs_ / latencySamples_) : -1.0f;
+        latencyTotalMs_ = 0;
+        latencySamples_ = 0;
         start_ = stamp;
         real_ = made_ = 0;
       }
@@ -118,6 +141,7 @@ class ScreenFeedback {
       real_ = made_ = 0;
       realRate_ = madeRate_ = 0.0f;
       lastPicture_ = {};
+      resetLatency();
     }
     stamp_ = stamp;
     latest_ = next;
@@ -132,5 +156,9 @@ class ScreenFeedback {
   uint64_t stamp_ = 0, start_ = 0;
   unsigned real_ = 0, made_ = 0;
   float realRate_ = 0.0f, madeRate_ = 0.0f;
+  bool monotonic_ = false;
+  double latencyTotalMs_ = 0.0;
+  unsigned latencySamples_ = 0;
+  float latencyMs_ = -1.0f;
   Clock::time_point heard_{};
 };

@@ -2427,13 +2427,18 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     char nr[16], ng[16];
     std::snprintf(nr, sizeof nr, "%d", (int)std::lround(cReales));
     std::snprintf(ng, sizeof ng, "%d", (int)std::lround(cGenerados));
-    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("Originales mostrados") : idioma::tr("Reales"), {{nr, "fps"}}});
-    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("Generados mostrados") : idioma::tr("Generados"), {{ng, "fps"}}});
+    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("En pantalla sin interpolar") : idioma::tr("Reales"), {{nr, "fps"}}});
+    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("En pantalla interpolados") : idioma::tr("Generados"), {{ng, "fps"}}});
     /* and the sum, what comes out of MAKO (Rodolfo: «no me da la cuenta»): with x3, each real one is three on screen, one
        real and two generated */
     char nt[16];
     std::snprintf(nt, sizeof nt, "%d", (int)std::lround(onScreen));
-    filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
+    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("Total en pantalla") : idioma::tr("En pantalla"), {{nt, "fps"}}});
+    if (st_.fg.screenConfirmed && st_.fg.viewerLatencyMs >= 0.0f) {
+      char latency[24];
+      std::snprintf(latency, sizeof latency, "%.1f", st_.fg.viewerLatencyMs);
+      filas.push_back({idioma::tr("Latencia del visor"), {{latency, "ms"}}});
+    }
   }
   if (!basico && !deVideo)
     for (const State::FilaMonitor &m : st_.monitor) {

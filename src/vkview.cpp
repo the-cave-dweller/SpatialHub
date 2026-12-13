@@ -1367,6 +1367,8 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     std::snprintf(line, sizeof line, "%d %.1f %.1f %d %.1f %.1f %d %d %d %d %.1f %d %.3f", hb.fpsModo, hb.fpsJuego, hb.fpsCapa,
                   hb.fg.medida ? 1 : 0, hb.fg.reales, hb.fg.generados, hb.fg.enJuego ? 1 : 0, hb.fg.puesta ? 1 : 0,
                   hb.fg.multiplicador, hb.fg.adaptativa ? 1 : 0, hb.fg.enPantalla, hb.pastilla2D ? 1 : 0, ui.hud.scale());
+    if (hb.fg.screenConfirmed && hb.fg.viewerLatencyMs >= 0.0f)
+      s += "viewer_latency_ms = " + std::to_string(hb.fg.viewerLatencyMs) + "\n";
     s += hb.fg.screenConfirmed ? "fps_screen_confirmed = 1\n" : "fps_screen_confirmed = 0\n";
     s += std::string("cuadro_fps = ") + line + "\n";
   }
@@ -11629,6 +11631,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       hs.fg.enPantalla = (deVideo || (fgOverGame && fgVideo.abierto())) && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
       hs.fg.screenConfirmed = trackingWeft;
+      hs.fg.viewerLatencyMs = trackingWeft ? screenFeedback.latencyMs() : -1.0f;
       if (trackingWeft) {
         hs.fg.reales = screenFeedback.real();
         hs.fg.generados = screenFeedback.generated();
