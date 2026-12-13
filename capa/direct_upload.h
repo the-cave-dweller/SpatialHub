@@ -1,5 +1,6 @@
 #pragma once
 // SPATIALHUB_DIRECT_HOST_UPLOAD=1 in the layer and viewer enables a single-frame mailbox.
+// SPATIALHUB_DIRECT_HOST_SLOTS=2 at both ends adds a second independent mailbox.
 // Empty -> Wanted -> Writing -> Ready -> Held -> Wanted. The two completions are GPU transfer fences.
 // Every present without a request goes through v1. Reconnect/resize retires the inode permanently.
 #include "direct_share.h"
@@ -9,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <array>
 #include <cstdlib>
 #include <cerrno>
 #include <cstring>
@@ -17,6 +19,7 @@
 
 namespace directupload {
 constexpr uint32_t Version = 1, Magic = 0x31425548; // HUB1
+constexpr unsigned MaxSlots = 2;
 enum Phase : uint32_t { Empty, Wanted, Writing, Ready, Held };
 struct Header {
   uint32_t magic, version, width, height, format, phase, retired;
@@ -30,6 +33,15 @@ inline bool enabled() {
   static const bool on = [] { const char *e = std::getenv("SPATIALHUB_DIRECT_HOST_UPLOAD"); return e && e[0] == '1' && !e[1]; }();
   return on;
 }
+inline unsigned configuredSlots() {
+  static const unsigned count = [] {
+    const char *value = std::getenv("SPATIALHUB_DIRECT_HOST_SLOTS");
+    return value && std::strcmp(value, "2") == 0 ? MaxSlots : 1u;
+  }();
+  return count;
+}
+inline std::string slotName(const std::string &base, unsigned index) { return base + (index ? ".upload2" : ".upload"); }
+inline uint64_t &offeredInode(ShDirectHeader &header, unsigned index) { return index ? header.hostSecondInode : header.hostInode; }
 inline uint64_t token() {
   uint64_t v = 0;
   return getrandom(&v, sizeof v, GRND_NONBLOCK) == sizeof v ? v : 0;
@@ -67,6 +79,25 @@ struct Region {
     return f.seq != 0;
   }
 };
+
+using Regions = std::array<std::shared_ptr<Region>, MaxSlots>;
+
+// Start with the newest legacy frame, if any. Only the owner can release a Ready slot.
+inline Region *newest(const Regions &regions, uint64_t after, ShDirectFrame &frame) {
+  Region *best = nullptr;
+  for (const auto &region : regions) {
+    ShDirectFrame candidate{};
+    if (!region || !region->peek(candidate)) continue;
+    if (candidate.seq <= after || candidate.seq <= frame.seq) {
+      transition(region->head, Ready, Wanted);
+    } else {
+      if (best) transition(best->head, Ready, Wanted);
+      best = region.get();
+      frame = candidate;
+    }
+  }
+  return best;
+}
 
 inline std::shared_ptr<Region> create(const std::string &name, uint64_t nonce, uint32_t w, uint32_t h, uint32_t fmt, std::string *error = nullptr) {
   const uint64_t n = span(w, h);

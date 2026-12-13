@@ -96,4 +96,26 @@ class Buffer {
   PFN_vkDestroyBuffer destroy_ = nullptr;
   PFN_vkFreeMemory free_ = nullptr;
 };
+
+// The borrowed staging fence is not reset until this particular slot has been returned.
+struct ReadSlot {
+  Buffer buffer;
+  std::weak_ptr<Region> tried;
+  VkFence fence = VK_NULL_HANDLE;
+  void poll(VkDevice device, PFN_vkWaitForFences wait) {
+    if (!fence) {
+      if (buffer.region && retired(buffer.region->head)) buffer.reset();
+      return;
+    }
+    const VkResult result = wait(device, 1, &fence, VK_TRUE, 0);
+    if (result == VK_TIMEOUT) return;
+    auto *head = buffer.region->head;
+    if (result == VK_SUCCESS) {
+      if (!retired(head)) transition(head, Held, Wanted);
+      fence = VK_NULL_HANDLE;
+    } else {
+      retire(head); // A failed observation cannot grant another write.
+    }
+  }
+};
 } // namespace directupload

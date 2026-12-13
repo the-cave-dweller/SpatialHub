@@ -330,9 +330,11 @@ void mailbox() {
   reader.beat(true, 60);
   CHECK(!wr.h->hostRequest && !reader.hostRegion()); // v1 layer.
   wr.h->hostVersion = Version;
+  wr.h->hostSlotLimit = MaxSlots;
   reader.beat(true, 60);
   const uint64_t owner = wr.h->hostRequest;
   CHECK(owner && !reader.hostRegion());
+  CHECK(reader.hostSlots() == 1 && !wr.h->hostSecondRequest && !reader.hostRegion(1));
   auto old = create(file, owner, 64, 32, SH_DIRECT_BGRA8);
   CHECK(old);
   if (!old) { wr.close(); return; }
@@ -405,6 +407,98 @@ void mailbox() {
   unsetenv("SPATIALHUB_DIRECT_SHM");
 }
 
+void twoSlotReader() {
+  using namespace directupload;
+  const std::string name = "/spatialhub-direct-two-test-" + std::to_string((long)getpid());
+  setenv("SPATIALHUB_DIRECT_SHM", name.c_str(), 1);
+  Writer wr;
+  CHECK(wr.create(name));
+  wr.announce();
+  CHECK(wr.layout(16, 8));
+  wr.h->state = SH_DIRECT_ON;
+  wr.h->hostVersion = Version;
+  directframes::Reader reader;
+  CHECK(reader.open(getpid()));
+  reader.beat(true, 60);
+  CHECK(reader.hostSlots() == 1 && !wr.h->hostSecondRequest); // An older or one-slot producer.
+  wr.h->hostSlotLimit = MaxSlots;
+  reader.beat(true, 60);
+  const uint64_t owner = wr.h->hostRequest;
+  CHECK(owner && wr.h->hostSecondRequest == owner && reader.hostSlots() == 2);
+  Regions regions;
+  for (unsigned i = 0; i < regions.size(); ++i) {
+    const auto file = slotName(name, i);
+    auto writer = create(file, owner, 16, 8, SH_DIRECT_BGRA8);
+    CHECK(writer);
+    if (!writer) return;
+    offeredInode(*wr.h, i) = writer->inode;
+    regions[i] = reader.hostRegion(i);
+    shm_unlink(file.c_str()); // Both existing mappings survive unlink.
+    CHECK(regions[i] && transition(regions[i]->head, Empty, Wanted));
+  }
+  const auto publish = [&](unsigned i, uint64_t seq) {
+    auto *head = regions[i]->head;
+    CHECK(transition(head, Wanted, Writing));
+    head->seq = seq;
+    CHECK(transition(head, Writing, Ready));
+  };
+  // A completion older than the last accepted frame must never rewind the viewer.
+  publish(1, 12);
+  ShDirectFrame frame{};
+  CHECK(newest(regions, 0, frame) == regions[1].get() && frame.seq == 12);
+  CHECK(transition(regions[1]->head, Ready, Held));
+  reader.accept(frame);
+  publish(0, 11);
+  frame = {};
+  CHECK(!newest(regions, reader.lastAccepted(), frame) && regions[0]->head->phase == Wanted);
+  CHECK(transition(regions[1]->head, Held, Wanted));
+  // Two Ready slots, with the newest in either position.
+  for (unsigned winner : {0u, 1u}) {
+    publish(winner, 16 + winner * 2);
+    publish(1 - winner, 15 + winner * 2);
+    frame = {};
+    CHECK(newest(regions, reader.lastAccepted(), frame) == regions[winner].get());
+    CHECK(frame.seq == 16 + winner * 2 && regions[1 - winner]->head->phase == Wanted);
+    CHECK(transition(regions[winner]->head, Ready, Held));
+    reader.accept(frame);
+    CHECK(transition(regions[winner]->head, Held, Wanted));
+  }
+  // The legacy ring competes on the same sequence clock.
+  publish(0, 19);
+  publish(1, 20);
+  writeFrame(wr.h, wr.base + SH_DIRECT_HEADER, 21, 16, 8, SH_DIRECT_BGRA8, 21);
+  CHECK(reader.latest(&frame));
+  CHECK(!newest(regions, reader.lastAccepted(), frame) && frame.seq == 21 && reader.done(frame));
+  CHECK(regions[0]->head->phase == Wanted && regions[1]->head->phase == Wanted);
+  publish(0, 22); publish(1, 23);
+  const pid_t child = fork();
+  CHECK(child >= 0);
+  if (!child) _exit(transition(regions[0]->head, Ready, Held) && transition(regions[1]->head, Ready, Held) ? 0 : 1);
+  if (child > 0) {
+    int status = 0;
+    CHECK(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    for (const auto &region : regions)
+      CHECK(region->head->phase == Held && !transition(region->head, Wanted, Writing));
+  }
+  reader.close();
+  CHECK(retired(regions[0]->head) && retired(regions[1]->head) && !wr.h->hostRequest);
+  wr.close();
+  unsetenv("SPATIALHUB_DIRECT_SHM");
+}
+
+void ageWindow() {
+  directframes::AgeWindow window;
+  CHECK(window.p99() == "n/a");
+  for (int i = 0; i < 98; ++i) window.add(1);
+  window.add(2000000); window.add(129000000);
+  CHECK(window.p99() == "2.0 ms");
+  window.add(129000000);
+  CHECK(window.p99() == ">128.0 ms");
+  window = {};
+  window.add(500001);
+  CHECK(window.p99() == "1.0 ms" && window.meanMs() > 0.5 && window.samples == 1);
+}
+
 void arm() {
   using directarm::decide;
   using directarm::In;
@@ -445,13 +539,19 @@ void arm() {
 
 }  // namespace
 
-int main() {
-  sizes();
-  readerOn();
-  protocol();
-  reader();
-  mailbox();
-  arm();
+int main(int argc, char **argv) {
+  if (argc == 2 && std::string(argv[1]) == "--two-slots") {
+    CHECK(directupload::configuredSlots() == 2);
+    twoSlotReader();
+  } else {
+    sizes();
+    readerOn();
+    protocol();
+    reader();
+    mailbox();
+    arm();
+  }
+  ageWindow();
   std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "PASS", g_checks, g_failed);
   return g_failed ? 1 : 0;
 }

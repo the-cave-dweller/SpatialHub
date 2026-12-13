@@ -92,6 +92,9 @@ typedef struct ShDirectHeader {
   uint32_t hostVersion;
   uint64_t hostRequest, hostBeat; /* reader session nonce and its own heartbeat */
   uint64_t hostInode;            /* immutable mailbox currently offered by the producer */
+  uint64_t hostSecondInode;      /* optional second mailbox, with its own transfers and lease */
+  uint64_t hostSecondRequest;    /* the reader's nonce when it opts into two slots */
+  uint32_t hostSlotLimit;        /* zero in older producers, which offer one slot */
 } ShDirectHeader;
 
 /* the head of each slot, written by the card with the pixels (step 1) */

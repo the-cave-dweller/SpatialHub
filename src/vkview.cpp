@@ -8782,8 +8782,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static long directPid = 0;
         static double directPidAt = -10.0, directSaidAt = 0.0;
         static int directSaid = -1;
-        static uint64_t taken0 = 0, presents0 = 0, busyTurns = 0, ageN = 0, hostUploads = 0, cpuUploads = 0;
-        static double ageMs = 0.0;
+        static uint64_t taken0 = 0, presents0 = 0, busyTurns = 0, hostUploads = 0, cpuUploads = 0;
+        static directframes::AgeWindow ages;
         if (now - directPidAt >= 1.0 || now < directPidAt || directPidWindow != opts.captureUuid) {
           directPidAt = now;
           directPidWindow = opts.captureUuid;
@@ -8807,6 +8807,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             directSaid = directOn ? 1 : 0;
             directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents();
             hostUploads = cpuUploads = 0;
+            ages = {};
             g_directFrames = directOn ? "on " + std::to_string(direct.width()) + "x" + std::to_string(direct.height()) + " " + directframes::surfaceText(direct.surface())
                                       : std::string("window: ") + (direct.reason() == SH_DIRECT_WHY_NO_READER ? "waiting for the game's swapchain" : directframes::reasonText(direct.reason()));
             if (directOn)
@@ -8818,27 +8819,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             std::fflush(stdout);
           }
           ShDirectFrame df{};
-          bool fromHost = false;
-          const auto host = directOn ? direct.hostRegion() : nullptr;
-          const bool imported = wv.prepareDirectHost(host);
+          directupload::Regions imported;
+          for (unsigned i = 0; i < direct.hostSlots(); ++i) {
+            auto region = directOn ? direct.hostRegion(i) : nullptr;
+            if (wv.prepareDirectHost(i, region)) imported[i] = std::move(region);
+          }
+          directupload::Region *host = nullptr;
           const auto newest = [&] {
-            df = {}; fromHost = false;
+            df = {};
             const bool legacy = direct.latest(&df);
-            ShDirectFrame candidate{};
-            if (imported && host->peek(candidate)) {
-              if (candidate.seq > std::max(df.seq, direct.lastAccepted())) { df = candidate; fromHost = true; }
-              else directupload::transition(host->head, directupload::Ready, directupload::Wanted);
-            }
-            return fromHost || legacy;
+            host = directupload::newest(imported, direct.lastAccepted(), df);
+            return host || legacy;
           };
           // The producer timestamps presents with CLOCK_MONOTONIC, the Linux steady clock.
           const auto received = [&] { return frame_trace::Time(std::chrono::nanoseconds(df.presentNs)); };
           if (directOn && wv.hazTomaCuadro() && tocaPaso && newest() && wv.neuralAcceptCapture(received())) {
             const auto uploadFrame = [&] {
-              if (fromHost) {
+              if (host) {
                 if (!directupload::transition(host->head, directupload::Ready, directupload::Held))
                   return VkWeave::MemoryUpload::Torn;
-                auto result = wv.sourceFromMemoria(df.pixels, df.width, df.height, df.stride, df.format == SH_DIRECT_RGBA8, &err, {}, host.get());
+                auto result = wv.sourceFromMemoria(df.pixels, df.width, df.height, df.stride, df.format == SH_DIRECT_RGBA8, &err, {}, host);
                 if (result == VkWeave::MemoryUpload::Busy)
                   directupload::transition(host->head, directupload::Held, directupload::Ready);
                 else if (result != VkWeave::MemoryUpload::Queued) directupload::retire(host->head);
@@ -8848,13 +8848,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                           [&] { return direct.validCopy(df); });
             };
             auto upload = uploadFrame();
-            if ((upload == VkWeave::MemoryUpload::Torn || (fromHost && upload == VkWeave::MemoryUpload::Failed)) && newest())
+            if ((upload == VkWeave::MemoryUpload::Torn || (host && upload == VkWeave::MemoryUpload::Failed)) && newest())
               upload = uploadFrame();
             if (upload == VkWeave::MemoryUpload::Queued) {
               direct.accept(df);
-              if (fromHost) ++hostUploads; else ++cpuUploads;
+              if (host) ++hostUploads; else ++cpuUploads;
               const uint64_t t = directframes::nowNs();
-              const double age = t >= df.presentNs ? (double)(t - df.presentNs) / 1e9 : 0.0;
+              const uint64_t ageNs = t >= df.presentNs ? t - df.presentNs : 0;
+              const double age = double(ageNs) / 1e9;
               CapturedFrame id{};
               id.sequence = df.seq, id.processingStartedAt = received();
               fgVideoReal(df.format == SH_DIRECT_RGBA8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(id));
@@ -8863,7 +8864,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               if (ultimoNuevo == 0.0) marcaArranque("primer cuadro capturado");
               ultimoNuevo = lastArrival = now;   /* the window's flow stands still on purpose: it is not a stopped capture */
               reintentos = 0;
-              ageMs += age * 1e3, ageN++;
+              ages.add(ageNs);
               if (g_hazStopped < 0.0) g_haz.arrived(now - age, now, g_hzPanel);   /* (3.2.38) ShaderBeam's pace: the game's own arrival */
             } else if (upload == VkWeave::MemoryUpload::Busy) {
               busyTurns++;   /* (3.2.36) every upload slot still on the card: the turn takes no frame and the next one tries again */
@@ -8875,13 +8876,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (directOn && now - directSaidAt >= 10.0) {
             const double dt = now - directSaidAt;
             std::printf("[direct] %.1f frames a second taken of %.1f the game presented · %.1f ms old when taken · %llu turns with no free upload slot · "
-                        "%llu torn copies · %llu waits in the game · %llu host uploads · %llu CPU uploads\n",
-                        (double)(direct.taken() - taken0) / dt, (double)(direct.presents() - presents0) / dt, ageN ? ageMs / (double)ageN : 0.0,
+                        "%llu torn copies · %llu waits in the game · %llu host uploads · %llu CPU uploads · p99 age %s\n",
+                        (double)(direct.taken() - taken0) / dt, (double)(direct.presents() - presents0) / dt, ages.meanMs(),
                         (unsigned long long)busyTurns, (unsigned long long)direct.torn(), (unsigned long long)direct.waits(),
-                        (unsigned long long)hostUploads, (unsigned long long)cpuUploads);
+                        (unsigned long long)hostUploads, (unsigned long long)cpuUploads, ages.p99().c_str());
             hostUploads = cpuUploads = 0;
+            ages = {};
             std::fflush(stdout);
-            directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents(), busyTurns = 0, ageN = 0, ageMs = 0.0;
+            directSaidAt = now, taken0 = direct.taken(), presents0 = direct.presents(), busyTurns = 0;
           }
         } else {
           directSaid = -1;

@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstdio>
 #include <cstdint>
 #include <cstdlib>
 #include <string>
@@ -38,6 +39,35 @@ inline std::string regionName(long pid) {
   if (e && *e) return e;
   return "/spatialhub-direct-" + std::to_string(pid);
 }
+
+// All accepted frames in one diagnostic interval. Bucket upper edges are half a millisecond apart.
+struct AgeWindow {
+  static constexpr uint64_t StepNs = 500000;
+  std::array<uint32_t, 257> buckets{};
+  uint64_t samples = 0;
+  double totalMs = 0.0;
+
+  void add(uint64_t ns) {
+    ++samples;
+    totalMs += double(ns) / 1e6;
+    const uint64_t bin = ns / StepNs + (ns % StepNs != 0);
+    if (bin < buckets.size()) ++buckets[bin];
+  }
+  double meanMs() const { return samples ? totalMs / samples : 0.0; }
+  std::string p99() const {
+    if (!samples) return "n/a";
+    uint64_t needed = samples - samples / 100;
+    for (unsigned i = 0; i < buckets.size(); ++i) {
+      if (needed <= buckets[i]) {
+        char result[24];
+        std::snprintf(result, sizeof result, "%.1f ms", double(i * StepNs) / 1e6);
+        return result;
+      }
+      needed -= buckets[i];
+    }
+    return ">128.0 ms";
+  }
+};
 
 class Reader {
  public:
@@ -112,8 +142,11 @@ class Reader {
         const uint64_t beat = __atomic_load_n(&h_->hostBeat, __ATOMIC_ACQUIRE);
         if (hostToken_ && owner != hostToken_ && (!owner || (now > beat && now - beat >= SH_DIRECT_STALE_NS)))
           __atomic_compare_exchange_n(&h_->hostRequest, &owner, hostToken_, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-        if (hostToken_ && __atomic_load_n(&h_->hostRequest, __ATOMIC_ACQUIRE) == hostToken_)
+        if (hostToken_ && __atomic_load_n(&h_->hostRequest, __ATOMIC_ACQUIRE) == hostToken_) {
+          if (hostSlots() == 2 && __atomic_load_n(&h_->hostSecondRequest, __ATOMIC_RELAXED) != hostToken_)
+            __atomic_store_n(&h_->hostSecondRequest, hostToken_, __ATOMIC_RELEASE);
           __atomic_store_n(&h_->hostBeat, now, __ATOMIC_RELEASE);
+        }
       }
     }
     const uint32_t mhz = refreshHz > 0.0 ? (uint32_t)(refreshHz * 1000.0 + 0.5) : 0u;
@@ -161,15 +194,20 @@ class Reader {
     return shDirectLatest(h_, slots_, slotsBytes_, last_, f) != 0;
   }
 
-  std::shared_ptr<directupload::Region> hostRegion() {
+  unsigned hostSlots() const {
+    return h_ && h_->hostSlotLimit == directupload::MaxSlots ? directupload::configuredSlots() : 1u;
+  }
+  std::shared_ptr<directupload::Region> hostRegion(unsigned index = 0) {
+    if (index >= hostSlots()) return {};
     if (!hostToken_ || !on() || __atomic_load_n(&h_->hostRequest, __ATOMIC_ACQUIRE) != hostToken_) return {};
-    const uint64_t ino = __atomic_load_n(&h_->hostInode, __ATOMIC_ACQUIRE);
-    if (ino != hostInode_) {
-      hostRegion_.reset();
-      hostInode_ = ino;
-      if (ino) hostRegion_ = directupload::open(regionName(pid_) + ".upload", ino, hostToken_, h_->pid);
+    const uint64_t ino = __atomic_load_n(&directupload::offeredInode(*h_, index), __ATOMIC_ACQUIRE);
+    auto &region = hostRegions_[index];
+    if (ino != hostInodes_[index]) {
+      region.reset();
+      hostInodes_[index] = ino;
+      if (ino) region = directupload::open(directupload::slotName(regionName(pid_), index), ino, hostToken_, h_->pid);
     }
-    return hostRegion_ && !directupload::retired(hostRegion_->head) ? hostRegion_ : nullptr;
+    return region && !directupload::retired(region->head) ? region : nullptr;
   }
   uint64_t lastAccepted() const { return last_; }
 
@@ -202,11 +240,12 @@ class Reader {
  private:
   void releaseHost() {
     if (!hostToken_) return;
-    if (hostRegion_) directupload::retire(hostRegion_->head);
+    for (const auto &region : hostRegions_) if (region) directupload::retire(region->head);
     uint64_t owner = hostToken_;
     if (h_) __atomic_compare_exchange_n(&h_->hostRequest, &owner, uint64_t(0), false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
-    hostToken_ = hostInode_ = 0;
-    hostRegion_.reset();
+    hostToken_ = 0;
+    hostInodes_ = {};
+    hostRegions_ = {};
   }
   void unmap() {
     releaseHost();
@@ -219,8 +258,9 @@ class Reader {
     h_ = nullptr, slots_ = nullptr, slotsBytes_ = 0, slotSize_ = 0, fd_ = -1, generation_ = 0, last_ = 0;
   }
 
-  std::shared_ptr<directupload::Region> hostRegion_;
-  uint64_t hostToken_ = 0, hostInode_ = 0;
+  directupload::Regions hostRegions_;
+  std::array<uint64_t, directupload::MaxSlots> hostInodes_{};
+  uint64_t hostToken_ = 0;
   long pid_ = -1;
   int fd_ = -1;
   ShDirectHeader *h_ = nullptr;
