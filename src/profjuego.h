@@ -60,7 +60,7 @@ public:
      old or if the frame came out half written. Each call tells the layer that someone is reading (its heartbeat): without
      it, the layer does not copy. */
   bool leer(std::vector<float> &cercania, int lado, FineDepth *fine = nullptr, const std::vector<float> *guide = nullptr,
-            game_depth::GuideCapture capture = {}, bool imageChanged = true);
+            game_depth::GuideCapture capture = {}, bool imageChanged = true, int guideSide = 0);
   int framesBack() const { return readBack_; }
   /* (2.6.19) the last map was read that many depths back without a sure pairing of its own: the lead a sure one measured
      is held (game_depth_hold.h) */

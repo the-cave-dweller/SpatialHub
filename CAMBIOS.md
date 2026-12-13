@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.72 · Entrada de profundidad a 392 para juegos
+
+- En Ajustes → Pantalla y 3D → En los juegos, «Probar profundidad a 392 × 392» reduce la resolución interna al volver a abrir el visor. Conserva el tamaño de salida y el ajuste de relieve. Los objetos finos pueden perder profundidad. La opción empieza apagada. Las redes de entrada fija conservan su tamaño y el modo automático de CPU conserva su reducción habitual.
+
 ## Versión 3.2.70 · Calidad del renderizado neuronal en el visor
 
 - En «Más» del renderizado neuronal del visor, «Reutilizar la edición en movimiento» permite que la red procese un cuadro de cada dos. El visor intenta llevar la edición al cuadro intermedio siguiendo el movimiento. Puede dejar una estela al descubrir el fondo. La opción empieza apagada y se guarda con los ajustes del visor.

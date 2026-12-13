@@ -768,6 +768,7 @@ Valores leer() {
   v.desenfoqueSiempre = de("desenfoque") == "siempre";
   v.desenfoque = v.desenfoqueSiempre || si(de("desenfoque"), true);
   v.enBandeja = si(de("bandeja"), true);
+  v.reducedGameInput = de("game_depth_input") == "392";
   v.expRed = de("exp_red");
   if (v.expRed != "518" && v.expRed != "770") v.expRed = "cuadrado";   /* 1022 does not open on CUDA */
   v.expMapa = std::atoi(de("exp_mapa").c_str());
@@ -12192,7 +12193,15 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     pd.opciones = {idioma::tr("Nativa"), "DLSS", idioma::tr("Neural")};
     pd.elegido = v.depthSource;
     pd.ayuda = idioma::tr("Con ODYSSEYVK=1 en las opciones de lanzamiento del juego, el 3D toma la profundidad exacta del propio juego (su búfer de profundidad) en vez de calcularla con la red. No hace falta DLSS ni una tarjeta NVIDIA. Se aplica al momento.");
-    if (con3D) pon(pd, "fuente_profundidad");
+    if (con3D) {
+      pon(pd, "fuente_profundidad");
+      Hud::ItemPanel input;
+      input.tipo = Hud::ItemPanel::Interruptor;
+      input.rotulo = idioma::tr("Probar profundidad a 392 × 392");
+      input.ayuda = idioma::tr("Desde el próximo inicio del visor de juego. Reduce el detalle de los bordes finos. Las redes de tamaño fijo usan su resolución propia.");
+      input.valor = v.reducedGameInput;
+      pon(input, "game_depth_input");
+    }
     Hud::ItemPanel hp;
     hp.tipo = Hud::ItemPanel::Interruptor, hp.rotulo = idioma::tr("HUD del juego en el plano de la pantalla");
     hp.valor = v.hudPlano;
@@ -14732,6 +14741,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     avisarVisor({}, {{id, v.oemPill ? "no" : "si"}});   /* at once */
     return true;
   }
+  if (id == "game_depth_input") return fija(id, v.reducedGameInput ? "auto" : "392");
   if (id == "hud_plano") {
     if (!fija(id, v.hudPlano ? "no" : "si")) return false;
     avisarVisor({}, {{id, v.hudPlano ? "no" : "si"}});

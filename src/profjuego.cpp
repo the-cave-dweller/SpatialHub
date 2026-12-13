@@ -273,7 +273,8 @@ void ProfundidadJuego::tracePair(double now, uint64_t seq, bool tried, int match
 }
 
 bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *fine, const std::vector<float> *guide,
-                            game_depth::GuideCapture capture, bool imageChanged) {
+                            game_depth::GuideCapture capture, bool imageChanged, int guideSide) {
+  if (guideSide == 0) guideSide = lado;
   const int lastLag = history_.confirmed;
   history_.confirmed = -1;
   history_.localized = false;
@@ -401,7 +402,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   const bool knownDepth = bpp == 2 ? formato == 124 || formato == 128 :
                           formato == 125 || formato == 126 || formato == 129 || formato == 130;
   const bool associate = kPair < 0 && gameDepthMode() == GameDepth::kNow && !engine_ && source != 0 && knownDepth &&
-                         capture.size.valid() && capture.source == source && guide && guide->size() == size_t(lado) * lado && lado >= 64 &&
+                         capture.size.valid() && capture.source == source && guide && guideSide >= 64 && guide->size() == size_t(guideSide) * guideSide &&
                          w >= 64 && h >= 64 && huecos == ODVK_PROF_HUECOS;
   /* (2.6.19) BETWEEN TWO SURE PAIRINGS, THE LEAD THE LAST ONE MEASURED. The depth leaves the game before the image of its
      frame arrives (the rest of the frame, Neural Forge's pass, the frame generation's hold, the compositor, the capture),
@@ -426,7 +427,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   bool tried = false, held = false;
   std::optional<game_depth::EdgeGuide> edges;
   if (associate) {
-    const std::array<uint64_t, 11> layout = {uint32_t(pid), origin, w, h, bpp, formato, tamHueco, uint32_t(lado),
+    const std::array<uint64_t, 11> layout = {uint32_t(pid), origin, w, h, bpp, formato, tamHueco, uint32_t(guideSide),
                                              uint32_t(capture.size.width), uint32_t(capture.size.height), capture.profile};
     // v6 publishes origin on the CPU before the GPU can publish its depth. It
     // labels no individual slot. Quarantine the entire ring at this boundary.
@@ -440,7 +441,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     history_.latest = seq;
     if (capture.received > history_.lastGuide && capture.fresh()) {
       if (historyReady() && imageChanged) {
-        edges.emplace(guide->data(), lado, w, h, capture.size);
+        edges.emplace(guide->data(), guideSide, w, h, capture.size);
         match = matchSlots(seq, bpp, tamHueco, formato, *edges);
         tried = true;
       }
@@ -461,7 +462,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     resetAlignment();
     if (kPair >= 0) back = kPair;
     else if (guide && gameDepthMode() == GameDepth::kNew && seq > 2)
-      back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, lado, *guide);
+      back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, guideSide, *guide);
   }
   size_t malos = 0;
   if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos) || ((match > 0 || held) && malos > n / 1000)) {

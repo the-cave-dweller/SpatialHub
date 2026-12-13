@@ -348,6 +348,7 @@ private:
   bool bVistas_ = false;   /* there already was a valid frame (the first one takes them without waiting) */
   void detectarBandas();
   bool enBanda(int x, int y) const { return y < bArr_ || y >= sz_ - bAb_ || x < bIz_ || x >= sz_ - bDe_; }
+  bool reducedGameInput_ = false;
   ProfundidadJuego *juego_ = nullptr;   /* created on first use and deleted in ~DepthNet (depth.cpp) */
   std::atomic<bool> permitirJuego_{false}, usandoJuego_{false};
   std::atomic<int> usarJuego_{-1};   /* -1 = what the environment says at start-up; 0/1, the order `profundidad_dlss` */

@@ -8385,8 +8385,11 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   applyDuePluginUpdates("the viewer");   /* (3.0.2) before it loads viewer.so */
   const bool detectar = modoPedido == "detectar";
   g_modoVisor = detectar ? std::string("conv") : modoPedido;
+  bool reducedGameDepth = false;
   if (pila) {
     const std::map<std::string, std::string> conf = ajuste::leerServeConf();
+    const auto input = conf.find("game_depth_input");
+    reducedGameDepth = !escritorio && overGame && input != conf.end() && input->second == "392";
     if (const auto it = conf.find("legado"); it != conf.end()) {
       const std::string v = strLower(it->second);
       pila->legado = (v == "si" || v == "on" || v == "1" || v == "encendido" || v == "puesto");
@@ -8636,6 +8639,8 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   std::vector<char *> av;
   for (std::string &a : args) av.push_back(const_cast<char *>(a.c_str()));
   av.push_back(nullptr);
+  if (reducedGameDepth) ::setenv("SPATIALHUB_GAME_DEPTH_INPUT", "392", 1);
+  else ::unsetenv("SPATIALHUB_GAME_DEPTH_INPUT");
   ::setenv("ODYSSEYVK_SERVE_VIEWER", "1", 1);
   if (useMainHub) ::setenv("ODYSSEYVK_MAIN_HUB_GUIDE", "1", 1);
   else ::unsetenv("ODYSSEYVK_MAIN_HUB_GUIDE");

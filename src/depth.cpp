@@ -948,6 +948,9 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       inH_ = (h / 14) * 14;
     }
   }
+  const char *gameInput = std::getenv("SPATIALHUB_GAME_DEPTH_INPUT");
+  reducedGameInput_ = gameInput && std::strcmp(gameInput, "392") == 0;
+  if (reducedGameInput_ && !esRedDeVideo(path)) inW_ = inH_ = 392;
   if (const char *t = entornoOdyssey("ODYSSEYVK_TOPE_ARRASTRE")) topeArrastre_ = t[0] == '1' || t[0] == 's';
   sinRed_ = 0;
   if (imageOnly_) {
@@ -1883,8 +1886,14 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
                 std::memcmp(guiaAntes_.data(), guia_.data(), guia_.size() * sizeof(float)) == 0;
     if (!associate || guideCut || prev_.empty()) invalidateGameAlignment();
     const bool tracking = juego_->trackingAlignment();
-    delJuego = juego_->leer(dJuego, sz_, kFine && still && mode == GameDepth::kNew ? &fineDepth : nullptr,
-                            associate || mode == GameDepth::kNew ? &guia_ : nullptr, capture, !sameImage);
+    const int inputSide = reducedGameInput_ ? std::min(sz_, 392) : sz_;
+    delJuego = juego_->leer(dJuego, inputSide, kFine && still && mode == GameDepth::kNew ? &fineDepth : nullptr,
+                            associate || mode == GameDepth::kNew ? &guia_ : nullptr, capture, !sameImage, sz_);
+    if (delJuego && inputSide != sz_) {
+      dRe.resize(plane);
+      remuestrea(dJuego.data(), inputSide, inputSide, dRe.data(), sz_, sz_);
+      dJuego.swap(dRe);
+    }
     if (tracking && !juego_->trackingAlignment()) heldSource_ = -1;
     if (!delJuego) fineDepth = FineDepth{};
   } else invalidateGameAlignment();

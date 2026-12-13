@@ -148,6 +148,10 @@ void exerciseSource(Fixture &f, int source) {
     for (int i = 0; i < back; ++i) f.ring.advance();
     f.check(color, back, true, source == 1 ? "DLSS lag" : "native lag");
     require(f.map == reference && f.reader.localized(), "selected pixels and localized edges");
+    constexpr int smaller = 140;
+    require(f.reader.leer(f.map, smaller, nullptr, &color, f.capture(), true, f.side), "reduced depth with a full guide");
+    require(f.map.size() == smaller * smaller && f.reader.aligned() && f.reader.framesBack() == back,
+            "smaller output preserves the color guide and selected frame");
   }
 }
 

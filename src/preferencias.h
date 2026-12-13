@@ -121,6 +121,7 @@ struct Valores {
   std::vector<std::pair<std::string, std::string>> recordadas;   /* application -> mode */
   /* the experimental branch (Experimental tab) */
   std::string expRed = "cuadrado";   /* `exp_red`: cuadrado | 518 | 770 | 1022 */
+  bool reducedGameInput = false;
   int expMapa = 518;                 /* `exp_mapa`: 518 | 770 | 1022 */
   bool expTope = false;              /* `exp_tope_arrastre = si` */
   bool weftMotionGuard = true;       /* (3.1.4) `weft_motion_guard = no`: Weft keeps its count through fast turns (game_motion.h, Guard) */
