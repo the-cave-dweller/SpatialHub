@@ -2051,6 +2051,14 @@ int main() {
               neuralviewer::read("desktop").preset == 1 && std::fabs(neuralviewer::read("desktop").modelResolution - 0.5f) < 1e-6f,
           "switched on, from the desktop's own start: " + error);
     check(!neuralviewer::read("video").enabled && !neuralviewer::read("viewer").enabled && neuralown::read("730390").style == 2, "and nothing else moved");
+    check(apply("efx:nf:nv_resolution:desktop", 1, 0, true) && apply("efx:tab", 0, 0, true) &&
+              has("efx:nf:nv_enabled:desktop") && row("efx:nf:nv_enabled:desktop").valor,
+          "the desktop switch is also available on the shader tab");
+    check(apply("efx:nf:nv_enabled:desktop", 0, 0, true) && !neuralviewer::read("desktop").enabled &&
+              apply("efx:nf:nv_enabled:desktop", 0, 0, true) && neuralviewer::read("desktop").enabled &&
+              std::fabs(neuralviewer::read("desktop").modelResolution - neuralown::kResolutions[1]) < 1e-6f,
+          "turning the desktop pass off and on keeps the chosen resolution");
+    check(apply("efx:tab", 1, 0, true), "return to desktop neural settings");
     setenv("SPATIALHUB_NEURAL_VIEWER_PASSES", "1", 1);
     fill();
     const int previousPasses = neuralviewer::read("desktop").passes;

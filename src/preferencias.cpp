@@ -6526,6 +6526,17 @@ template <class Pon> static void gameNeuralSwitch(Pon &&add, const std::string &
   add(item, std::string(viewer ? "efx:nf:game_render_viewer:" : "efx:nf:game_render_ours:") + app);
 }
 
+static Hud::ItemPanel viewerNeuralSwitch(int content, bool enabled) {
+  Hud::ItemPanel sw;
+  sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Renderizado neuronal en el visor"), sw.valor = enabled;
+  sw.ayuda = idioma::tr(content == neuralviewer::Desktop
+                            ? "La red pasa por el escritorio en Full 3D cada vez que algo cambia en él; quieto, no cuesta nada. Tiene sus propios ajustes, aparte de los juegos y de los vídeos."
+                            : "La red pasa por cada fotograma del vídeo antes del 3D; los que genera Weft llevan el retoque consigo. Tiene sus propios ajustes, aparte de los juegos y del escritorio.");
+  const std::string cannot = neuralViewerCannot();
+  if (!cannot.empty()) sw.nota = cannot;
+  return sw;
+}
+
 template <class Pon, class Side> static void filasNeuralVisor(const std::string &section, bool narrow, bool withSwitch, Pon &&ponPage, Side &&side, const std::string &gameSwitch = {}) {
   /* (3.1.2) the rows put while `more.on` go under «Más», at the foot (ponMas) */
   NeuralMore more;
@@ -6604,16 +6615,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     }
     more.diag.push_back({i, ""});
   }
-  if (withSwitch) {
-    Hud::ItemPanel sw;
-    sw.tipo = Hud::ItemPanel::Interruptor, sw.rotulo = idioma::tr("Renderizado neuronal en el visor"), sw.valor = s.enabled;
-    sw.ayuda = idioma::tr(content == neuralviewer::Desktop
-                              ? "La red pasa por el escritorio en Full 3D cada vez que algo cambia en él; quieto, no cuesta nada. Tiene sus propios ajustes, aparte de los juegos y de los vídeos."
-                              : "La red pasa por cada fotograma del vídeo antes del 3D; los que genera Weft llevan el retoque consigo. Tiene sus propios ajustes, aparte de los juegos y del escritorio.");
-    const std::string cannot = neuralViewerCannot();
-    if (!cannot.empty()) sw.nota = cannot;
-    pon(sw, "efx:nf:nv_enabled" + tail);
-  }
+  if (withSwitch) pon(viewerNeuralSwitch(content, s.enabled), "efx:nf:nv_enabled" + tail);
   filasPerfilesNeural(pon, fit, "@" + section);
   heading(idioma::tr("ASPECTO"));
   {
@@ -8349,6 +8351,9 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
     tabs.elegido = tab;
     pon(tabs, "efx:tab");
+  }
+  if (desktopPage && viewerPage && tab == 0) {
+    pon(viewerNeuralSwitch(neuralviewer::Desktop, neuralViewerChosen(app)), "efx:nf:nv_enabled:desktop");
   }
   /* with the panel over a game, whether its preview line divides the model too: the signs at the line's foot say so */
   if (!desktopPage) st.vistaNeural = kinds && neuralLineActs();
@@ -12893,6 +12898,11 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
     on.tipo = Hud::ItemPanel::Interruptor, on.lado = 2, on.rotulo = "Full 3D", on.valor = true;
     on.ayuda = idioma::tr("Todo el escritorio en 3D en este monitor: la ventana que usas, en la pantalla; las demás, detrás, y tu cabeza las mueve");
     pon(on, "full3d");
+    if (neuralViewerInstalled()) {
+      Hud::ItemPanel neural = viewerNeuralSwitch(neuralviewer::Desktop, neuralViewerChosen(efectos::kDesktop));
+      neural.lado = 2;
+      pon(neural, "efx:nf:nv_enabled:desktop");
+    }
     Hud::ItemPanel desktopEffects;
     desktopEffects.tipo = Hud::ItemPanel::Boton, desktopEffects.lado = 2;
     desktopEffects.rotulo = idioma::tr("Escritorio");
