@@ -6681,6 +6681,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
      en los vídeos»). Only with a module that runs them (plugin 0.3.1); an older one would show one pass and say nothing */
   const bool passesHere = neuralViewerPasses();
   const int passes = passesHere ? std::max(1, std::min(3, s.passes)) : 1;
+  if (!passesHere && !gameSwitch.empty()) gameNeuralSwitch(ponPage, gameSwitch, true, s.enabled);
   if (passesHere) {
     Hud::ItemPanel pa;
     pa.tipo = Hud::ItemPanel::Opciones, pa.rotulo = idioma::tr("Pases del modelo"), pa.opciones = {"1", "2", "3"};
