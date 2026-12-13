@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.58 · Cantos finos y modelo en la tarjeta del monitor
+
+- El visor usa pasos especializados para los cantos finos y para tramar una imagen completa con profundidad refinada. Conserva el relieve, los dos ojos y la salida HDR. Las demás vistas siguen usando el tramado general.
+- Al elegir «La muestra ella», el visor reserva tiempo para aplicar el modelo a los originales recientes en la tarjeta del monitor. Comprueba el coste antes de mostrar el efecto y vuelve a los originales si la tarjeta se queda atrás. El modo Automática mantiene su presupuesto por refresco.
+
 ## Versión 3.2.56 · Pestañas arriba, abajo y al lado
 
 - Arrastra una pestaña desde la barra lateral hasta el borde superior o inferior del panel. Puedes reordenarla en su fila o devolverla a la barra. El panel recuerda la posición de cada pestaña.
