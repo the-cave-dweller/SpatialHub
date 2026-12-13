@@ -292,9 +292,9 @@ public:
     /* (v1.16) the tabs that are seen but cannot be opened (Integraciones inside a game): in grey */
     std::vector<bool> pestanaGris;
     int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
-    int tabsSide = 2;   /* (3.1) the panel's edge the tab row goes on (pinnedtabs::Side): dragged there; the factory one, a column on the left */
+    int tabsSide = 3;   /* (3.1) the panel's edge the tab row goes on (pinnedtabs::Side): dragged there; the factory column is on the right */
     bool splitTabBands = false;
-    std::vector<int> topTabs, bottomTabs;
+    std::vector<int> topTabs, bottomTabs, leftTabs;
     std::vector<int> ordenPestanas;   /* (v1.18) in which order they are seen (empty: that of their numbers) */
     /* (v1.18) the effects preview (Rodolfo: «show a preview square for the game with the effect applied on the half of the
        screen shown», «can you find a way to make the preview fast?, maybe not cpu based», «distribuyelo como en la vista de
@@ -1080,7 +1080,7 @@ public:
      the row goes before (-1: the end), the row's edge, whether a point is on the row's ground, and taking a tile or the row */
   int tabDrop() const { return dropNow_; }
   int dropBefore() const { return dropBefore_; }
-  int tileDropBand() const { return tileDropBand_; }
+  int dropBand() const { return dropBand_; }
   int tabSide() const { return tabSide_; }
   bool tabBox(int i, float *x, float *y) const {   /* a tab's middle, in the window's pixels (false: not in sight) */
     if (i < 0 || (size_t)i >= panelPestanas_.size() || panelPestanas_[(size_t)i].w <= 0.0f) return false;
@@ -1640,7 +1640,8 @@ private:
   Rect tabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect upperTabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect lowerTabRow_{-10.0f, -10.0f, 0.0f, 0.0f};
-  Rect tabBandTargets_[2]{};
+  Rect leftTabColumn_{-10.0f, -10.0f, 0.0f, 0.0f};
+  Rect tabBandTargets_[3]{};
   Rect gutter_{-10.0f, -10.0f, 0.0f, 0.0f};
   /* (3.1) the tab row's drag in progress, drawn last: the chip in the hand (a tile, or a tab out of the row), the edge the row would go to
      and what letting go would do */
@@ -1652,7 +1653,7 @@ private:
     float s = 1.0f;
   } ghost_;
   void drawDragGhost();   /* (3.1) the strip's gutter inside the card */
-  int tabSide_ = 2, dropNow_ = 0, tabFall_ = -1, dropBefore_ = -1, tileDropBand_ = -1;
+  int tabSide_ = 3, dropNow_ = 0, tabFall_ = -1, dropBefore_ = -1, dropBand_ = -1;
   float tabScale_ = 1.0f;
   std::vector<int> tabsSeen_;   /* (v1.86) the tabs' numbers as they are seen */
   std::unordered_map<int, std::string> split_;

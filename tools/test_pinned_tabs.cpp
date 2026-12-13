@@ -20,13 +20,13 @@ static void checkBands() {
                                     {3, "ajustes"}, {81, "plugin:test:lights"}, {7, "gamepad"}};
   const auto factory = P::defaults(true);
   P::Layout layout = P::parseLayout("3d juegos\tintegraciones ajustes\n");
-  Ids all, top, bottom;
-  auto project = [&](S primary) { layout.project(tabs, primary, all, top, bottom); };
+  Ids all, top, bottom, left;
+  auto project = [&](S primary) { layout.project(tabs, primary, all, top, bottom, left); };
   project(S::Right);
   check(!layout.split() && P::normal(layout.pins) == factory && all == Ids{display, 1, 2, 3, 81, 7} && top.empty() && bottom.empty(),
         "old pin files leave the original row intact");
   check(!layout.moveTab(tabs, 1, int(S::Right), -1, S::Right) && !layout.moveTab(tabs, -2, int(S::Bottom), -1, S::Right) && !layout.split(),
-        "only a horizontal drop of an existing tab can start a split");
+        "reordering the original column does not create a split");
   for (S primary : {S::Left, S::Right, S::Top, S::Bottom}) {
     layout.order.clear();
     check(layout.moveTab(tabs, 1, int(S::Bottom), -1, primary), "first drop onto the bottom");
@@ -40,8 +40,16 @@ static void checkBands() {
   project(S::Right);
   check(all == Ids{81, 3, display, 2, 7, 1} && top == Ids{81, 3} && bottom == Ids{7, 1},
         "plugins and the controller can be inserted before another tab on either band");
-  check(!layout.moveTab(tabs, 3, int(S::Left), -1, S::Right) && !layout.moveTab(tabs, 3, 99, -1, S::Right),
-        "an individual tab cannot create another side column");
+  P::Layout leftOnly;
+  check(P::sideNamed("") == S::Right && leftOnly.moveTab(tabs, 1, int(S::Left), -1, S::Right),
+        "a new profile starts on the right and a single tab can move left");
+  leftOnly = P::parseLayout(P::formatLayout(leftOnly, factory));
+  leftOnly.project(tabs, S::Right, all, top, bottom, left);
+  check(left == Ids{1} && leftOnly.bandOf("integraciones") == P::Band::Primary && leftOnly.pins.empty(),
+        "reopening keeps only the explicitly moved tab on the left");
+  check(leftOnly.moveTab(tabs, 1, int(S::Right), 2, S::Right) && leftOnly.bandOf("juegos") == P::Band::Primary,
+        "returning a left tab to the right restores its original placement");
+  check(!layout.moveTab(tabs, 3, 99, -1, S::Right), "invalid edge is rejected");
   layout.moveTab(tabs, 7, int(S::Right), 2, S::Right);
   project(S::Right);
   check(all == Ids{81, 3, display, 7, 2, 1} && bottom == Ids{1}, "returning to the current column restores inheritance at the anchor");
@@ -63,19 +71,19 @@ static void checkBands() {
   check(P::formatLayout(layout, factory) == saved && P::normal(layout.pins) == factory, "reload preserves both band order and the legacy pin list");
   const std::vector<P::Tab> other = {{1, "juegos"}, {2, "integraciones"}, {3, "ajustes"}, {81, "plugin:new:page"}};
   layout.moveTab(other, 2, int(S::Top), 3, S::Right);
-  layout.project(other, S::Right, all, top, bottom);
+  layout.project(other, S::Right, all, top, bottom, left);
   check(all == Ids{2, 3, 81, 1} && top == Ids{2, 3} && bottom == Ids{1},
         "an unavailable section, controller and plugin are omitted; a reused plugin number inherits its own placement");
   auto back = tabs;
   back[4].id = 95;
-  layout.project(back, S::Right, all, top, bottom);
+  layout.project(back, S::Right, all, top, bottom, left);
   check(all == Ids{95, 2, 3, 7, display, 1} && top == Ids{95, 2, 3},
         "returning tabs keep their order after edits on another screen, even if a plugin changed number");
 
   layout.remove("juegos");
   layout.place("juegos", P::Band::Top, "ajustes", S::Right);
   layout.place("juegos", P::Band::Top, "juegos", S::Right);
-  layout.project(back, S::Right, all, top, bottom);
+  layout.project(back, S::Right, all, top, bottom, left);
   check(std::count(all.begin(), all.end(), 1) == 1 && top == Ids{95, 2, 1, 3} && bottom.empty(),
         "repinning and dropping on oneself keep a single entry");
   auto implicit = P::parseLayout("juegos ajustes\n[tab-bands] factory\ntop \"3d\"\nbottom \"ajustes:display\"\n"

@@ -134,6 +134,10 @@ int main() {
     check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + path);
   };
   fill();
+  if (has("plegar:offload-model")) {
+    check(has("offload_render") && !has("offload_neural"), "the main route is visible with the neural settings folded");
+    check(apply("plegar:offload-model", 0) && has("offload_neural"), "the neural card selector opens within Offload");
+  }
   const std::string areaConflict = idioma::tr("Para usar la ida y vuelta, desactiva «Detalle donde miras» en este juego.");
   check(!apply("offload_neural", 2) && error == areaConflict, "the default area explains why the round trip is unavailable");
   check(apply("efx:nf:fov_on:", 0), "turn the area off through the available control");

@@ -174,15 +174,16 @@ inline Side sideNamed(const std::string &w) {
 
 /* Only an individually moved tab gets an explicit edge. A single sequence orders entries that share a physical edge,
    including primary and explicit tabs when the primary row is horizontal. */
-enum class Band { Primary, Top, Bottom };
+enum class Band { Primary, Top, Bottom, Left };
 inline Side edgeOf(Band band, Side primary) {
   if (band == Band::Top) return Side::Top;
   if (band == Band::Bottom) return Side::Bottom;
+  if (band == Band::Left) return Side::Left;
   return primary;
 }
-inline Band bandAt(Side side) { return side == Side::Top ? Band::Top : side == Side::Bottom ? Band::Bottom : Band::Primary; }
+inline Band bandAt(Side side) { return side == Side::Top ? Band::Top : side == Side::Bottom ? Band::Bottom : side == Side::Left ? Band::Left : Band::Primary; }
 inline bool acceptsSide(int side, Side primary) {
-  return side == int(Side::Top) || side == int(Side::Bottom) || side == int(primary);
+  return side == int(Side::Top) || side == int(Side::Bottom) || side == int(Side::Left) || side == int(primary);
 }
 struct Tab {
   int id;
@@ -228,7 +229,7 @@ struct Layout {
     order.insert(anchor != order.end() && edgeOf(anchor->band, primary) == edgeOf(band, primary) ? anchor : order.end(), {key, band});
   }
   bool moveTab(const std::vector<Tab> &tabs, int id, int side, int before, Side primary) {
-    if (!acceptsSide(side, primary) || (!split() && upright(Side(side)))) return false;
+    if (!acceptsSide(side, primary) || (!split() && upright(primary) && side == int(primary))) return false;
     const std::string key = keyFor(tabs, id);
     if (key.empty()) return false;
     include(tabs);
@@ -239,16 +240,18 @@ struct Layout {
   /* Filter for this screen without editing the saved sequence. New pages inherit the primary edge.
      Explicit and inherited tabs on the same horizontal edge keep their interleaved order. */
   void project(const std::vector<Tab> &available, Side primary, std::vector<int> &all,
-               std::vector<int> &top, std::vector<int> &bottom) const {
+               std::vector<int> &top, std::vector<int> &bottom, std::vector<int> &left) const {
     all.clear();
     top.clear();
     bottom.clear();
+    left.clear();
     if (!split()) {
       for (const Tab &tab : available) all.push_back(tab.id);
       return;
     }
     std::vector<int> lateral, lower;
     auto add = [&](int id, Band band) {
+      if (band == Band::Left) left.push_back(id);
       if (band == Band::Top) top.push_back(id);
       if (band == Band::Bottom) bottom.push_back(id);
       const Side edge = edgeOf(band, primary);
@@ -276,7 +279,7 @@ inline std::string formatLayout(const Layout &layout, const std::vector<std::str
   if (layout.split()) {
     out << "[tab-bands] " << (factory ? "factory" : "pinned") << '\n';
     for (const Placement &p : layout.order)
-      out << (p.band == Band::Top ? "top" : p.band == Band::Bottom ? "bottom" : "primary") << ' ' << std::quoted(p.key) << '\n';
+      out << (p.band == Band::Top ? "top" : p.band == Band::Bottom ? "bottom" : p.band == Band::Left ? "left" : "primary") << ' ' << std::quoted(p.key) << '\n';
   }
   return out.str();
 }
@@ -288,10 +291,10 @@ inline Layout parseLayout(const std::string &text) {
   if (!(in >> membership) || (membership != "factory" && membership != "pinned")) return layout;
   std::string band;
   while (in >> band >> std::quoted(key)) {
-    if (band != "primary" && band != "top" && band != "bottom") continue;
+    if (band != "primary" && band != "top" && band != "bottom" && band != "left") continue;
     key = current(key);
     if (!key.empty() && layout.find(key) == layout.order.end())
-      layout.order.push_back({key, band == "top" ? Band::Top : band == "bottom" ? Band::Bottom : Band::Primary});
+      layout.order.push_back({key, band == "top" ? Band::Top : band == "bottom" ? Band::Bottom : band == "left" ? Band::Left : Band::Primary});
   }
   if (layout.split() && membership == "factory") layout.pins.clear();
   return layout;

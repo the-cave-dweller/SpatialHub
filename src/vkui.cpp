@@ -5101,13 +5101,14 @@ void Hud::dibujaPanel(int vw, int vh) {
     std::vector<int> rowPages;
     for (int i : {5, 6})
       if ((size_t)i < st_.pestanas.size() && !st_.pestanas[(size_t)i].empty() && std::find(vistas.begin(), vistas.end(), i) == vistas.end()) rowPages.push_back(i);
-    // The existing rail keeps its position. Tabs with individual placements use the horizontal bands.
+    // The existing rail keeps its position. Tabs with individual placements use their chosen edges.
     const bool splitBands = st_.splitTabBands;
     const pinnedtabs::Side tabSide = halves ? pinnedtabs::Side::Top : (pinnedtabs::Side)std::clamp(st_.tabsSide, 0, 3);
     const int primaryBand = (int)tabSide;
     const bool tabsColumn = pinnedtabs::upright(tabSide);
     const auto bandOf = [&](int tab) {
       if (splitBands) {
+        if (std::find(st_.leftTabs.begin(), st_.leftTabs.end(), tab) != st_.leftTabs.end()) return 2;
         if (std::find(st_.topTabs.begin(), st_.topTabs.end(), tab) != st_.topTabs.end()) return 0;
         if (std::find(st_.bottomTabs.begin(), st_.bottomTabs.end(), tab) != st_.bottomTabs.end()) return 1;
       }
@@ -5118,9 +5119,9 @@ void Hud::dibujaPanel(int vw, int vh) {
              std::any_of(vistas.begin(), vistas.end(), [&](int tab) { return bandOf(tab) == band; });
     };
     const bool tabsAbove = bandUsed(0), tabsBelow = bandUsed(1);
-    tabRow_ = upperTabRow_ = lowerTabRow_ = fuera;
-    tabBandTargets_[0] = tabBandTargets_[1] = fuera;
-    dropNow_ = tabFall_ = dropBefore_ = tileDropBand_ = -1;
+    tabRow_ = upperTabRow_ = lowerTabRow_ = leftTabColumn_ = fuera;
+    tabBandTargets_[0] = tabBandTargets_[1] = tabBandTargets_[2] = fuera;
+    dropNow_ = tabFall_ = dropBefore_ = dropBand_ = -1;
     ghost_ = DragGhost{};
     /* (3.1) the tabs grow and shrink with the interface: its width and its height (Rodolfo: «las pestañas son muy compactas, debe depender
        de la escala de la ventana»); a big full card on the 4K monitor carries them bigger, a small window smaller, down to icons alone */
@@ -5536,30 +5537,36 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     fuente_ = hayBarlow_ ? 1 : 0;
     /* the column: as wide as its widest name, or icons alone when that would take too much of the card */
-    const bool colNames = tabsColumn && widestT <= std::min(250.0f * s * ts, anchoC * s * 0.24f);
-    const float colW = !tabsColumn ? 0.0f : colNames ? widestT : iconOnly, colGap = tabsColumn ? 12.0f * s : 0.0f;
-    const float cardX = izqC + (tabSide == pinnedtabs::Side::Left ? colW + colGap : 0.0f), cardW = anchoC * s - colW - colGap;
+    const bool leftColumn = bandUsed(2), rightColumn = bandUsed(3);
+    const int columns = int(leftColumn) + int(rightColumn);
+    const float gapWidth = 12.0f * s;
+    const float columnBudget = std::min(250.0f * s * ts, anchoC * s * (columns == 2 ? 0.17f : 0.24f));
+    const bool colNames = widestT <= columnBudget;
+    const float colW = colNames ? widestT : iconOnly;
+    const float cardX = izqC + (leftColumn ? colW + gapWidth : 0.0f);
+    const float cardW = anchoC * s - columns * (colW + gapWidth);
     const float cardY = F.y + arribaC * s, cardHh = cardH;
-    contentW_ = cardW / s;   /* what the card has: the covers' columns, the two columns of sections */
-    const Rect rowBox = tabsColumn ? Rect{tabSide == pinnedtabs::Side::Left ? izqC : izqC + anchoC * s - colW, cardY, colW, cardHh}
-                                   : Rect{izqC, arriba, anchoC * s, tabsH};
+    contentW_ = cardW / s;
     const Rect topBand{cardX, topY, cardW, tabsH};
     const Rect bottomBand{cardX, tabsBelow ? bottomY : F.y + F.h - tabsH - 16.0f * s, cardW, tabsH};
-    tabRow_ = tabsColumn || bandUsed(primaryBand) ? rowBox : fuera;
-    upperTabRow_ = splitBands && tabsAbove && primaryBand != 0 ? topBand : fuera;
-    lowerTabRow_ = splitBands && tabsBelow && primaryBand != 1 ? bottomBand : fuera;
+    const Rect bandBoxes[4] = {topBand, bottomBand, {izqC, cardY, colW, cardHh}, {izqC + anchoC * s - colW, cardY, colW, cardHh}};
+    const Rect &rowBox = bandBoxes[primaryBand];
+    tabRow_ = bandUsed(primaryBand) ? rowBox : fuera;
+    upperTabRow_ = tabsAbove && primaryBand != 0 ? topBand : fuera;
+    lowerTabRow_ = tabsBelow && primaryBand != 1 ? bottomBand : fuera;
+    leftTabColumn_ = leftColumn && primaryBand != 2 ? bandBoxes[2] : fuera;
     tabBandTargets_[0] = topBand, tabBandTargets_[1] = bottomBand;
-    tabSide_ = (int)tabSide;
-    /* A tab uses individual horizontal destinations. Dragging the ground still moves the whole navigation. */
+    tabBandTargets_[2] = bandBoxes[2];
+    if (!leftColumn) tabBandTargets_[2].w = iconOnly;
+    tabSide_ = primaryBand;
     pinnedtabs::DragPlace place{mx_, my_, rowBox.x, rowBox.y, rowBox.w, rowBox.h, F.x, F.y, F.x + F.w, F.y + F.h, tabSide};
-    const auto horizontalTarget = [&] {
+    const auto individualTarget = [&] {
       if (mx_ < izqC || mx_ > izqC + anchoC * s || my_ < F.y || my_ > F.y + F.h) return -1;
-      const auto near = [&](const Rect &r) { return my_ >= r.y - 10.0f * s && my_ <= r.y + r.h + 10.0f * s; };
+      if (tabBandTargets_[2].inside(mx_, my_)) return 2;
       if (mx_ < cardX || mx_ > cardX + cardW) return -1;
-      if (near(topBand)) return 0;
-      if (near(bottomBand)) return 1;
-      if (my_ <= F.y + 60.0f * s) return 0;
-      if (my_ >= F.y + F.h - 60.0f * s) return 1;
+      const auto near = [&](const Rect &r) { return my_ >= r.y - 10.0f * s && my_ <= r.y + r.h + 10.0f * s; };
+      if (near(topBand) || my_ <= F.y + 60.0f * s) return 0;
+      if (near(bottomBand) || my_ >= F.y + F.h - 60.0f * s) return 1;
       return -1;
     };
     pinnedtabs::Drop dropNow = pinnedtabs::Drop::None;
@@ -5567,24 +5574,27 @@ void Hud::dibujaPanel(int vw, int vh) {
                                     ? &st_.items[(size_t)st_.movingCard] : nullptr;
     int targetBand = -1;
     if (heldT >= 0) {
-      targetBand = tabsColumn && rowBox.inside(mx_, my_) ? -1 : horizontalTarget();
+      targetBand = tabsColumn && rowBox.inside(mx_, my_) ? -1 : individualTarget();
       if (splitBands && tabsColumn && pinnedtabs::onRow(place) && targetBand < 0) {
         targetBand = primaryBand;
         dropNow = pinnedtabs::Drop::TabToSide;
       } else if (targetBand >= 0 && (splitBands || targetBand != primaryBand)) {
-        dropNow = targetBand == 1 ? pinnedtabs::Drop::TabToBottom : pinnedtabs::Drop::TabToTop;
+        dropNow = targetBand == 2 ? pinnedtabs::Drop::TabToSide : targetBand == 1 ? pinnedtabs::Drop::TabToBottom : pinnedtabs::Drop::TabToTop;
       } else {
         targetBand = -1;
         dropNow = pinnedtabs::drop(pinnedtabs::Drag::Tab, place, pinnedtabs::keyOf(vistas[(size_t)heldT]), {});
         if (dropNow == pinnedtabs::Drop::ToTop || dropNow == pinnedtabs::Drop::ToBottom) {
           targetBand = dropNow == pinnedtabs::Drop::ToBottom ? 1 : 0;
           dropNow = targetBand == 1 ? pinnedtabs::Drop::TabToBottom : pinnedtabs::Drop::TabToTop;
-        } else if (dropNow == pinnedtabs::Drop::ToLeft || dropNow == pinnedtabs::Drop::ToRight) dropNow = pinnedtabs::Drop::None;
+        } else if (dropNow == pinnedtabs::Drop::ToLeft) {
+          targetBand = 2;
+          dropNow = pinnedtabs::Drop::TabToSide;
+        } else if (dropNow == pinnedtabs::Drop::ToRight) dropNow = pinnedtabs::Drop::None;
       }
     } else if (st_.movingRow) {
       dropNow = pinnedtabs::drop(pinnedtabs::Drag::Row, place, "", {});
     } else if (tileHeld) {
-      targetBand = splitBands ? horizontalTarget() : -1;
+      targetBand = splitBands ? individualTarget() : -1;
       if ((targetBand >= 0 || pinnedtabs::onRow(place)) && tileHeld->pin != 2 && !tileHeld->pinKey.empty())
         dropNow = tileHeld->pin == 3 ? pinnedtabs::Drop::Full : pinnedtabs::Drop::Pin;
     }
@@ -5611,7 +5621,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     tabFall_ = fallsT;
     dropNow_ = (int)dropNow;
     dropBefore_ = (tabBandDrop || pinDrop) && slot < (int)others.size() ? others[(size_t)slot] : -1;
-    tileDropBand_ = pinDrop ? targetBand : -1;
+    dropBand_ = tabBandDrop || pinDrop ? targetBand : -1;
 
     std::vector<int> orders[4];
     for (int k = 0; k < nT; k++)
@@ -5626,23 +5636,23 @@ void Hud::dibujaPanel(int vw, int vh) {
     std::vector<Rect> places((size_t)nT, fuera);
     std::vector<bool> named((size_t)nT, false);
     Rect phantomAt = fuera;
-    const Rect bandBoxes[4] = {topBand, bottomBand, rowBox, rowBox};
     float groupLeft[4] = {}, groupRight[4] = {};
     float sideTabH = tabsH;
-    if (tabsColumn) {
-      const bool footSettings = !orderT.empty() && orderT.back() >= 0 && vistas[(size_t)orderT.back()] == 3;
-      if (splitBands && !orderT.empty()) {
-        const float chipRoom = rowPages.empty() ? 0.0f : chipSide + tabGap + (footSettings ? 4.0f * s : 0.0f);
-        const float available = cardHh - 12.0f * s - chipRoom - (float)(orderT.size() - 1) * tabGap;
-        sideTabH = std::clamp(available / (float)orderT.size(), 1.0f, tabsH);
-      }
+    for (int band = 2; band < 4; ++band) {
+      const auto &order = orders[band];
+      if (order.empty()) continue;
+      const bool footSettings = order.back() >= 0 && vistas[(size_t)order.back()] == 3;
+      const float chipRoom = band != primaryBand || rowPages.empty() ? 0.0f : chipSide + tabGap + (footSettings ? 4.0f * s : 0.0f);
+      const float available = cardHh - 12.0f * s - chipRoom - (float)(order.size() - 1) * tabGap;
+      const float height = splitBands ? std::clamp(available / (float)order.size(), 1.0f, tabsH) : tabsH;
+      if (band == primaryBand) sideTabH = height;
       float y = cardY + 6.0f * s;
-      for (size_t j = 0; j < orderT.size(); j++) {
-        const int k = orderT[j];
-        const Rect r{rowBox.x, (footSettings && j + 1 == orderT.size()) ? cardY + cardHh - sideTabH - 6.0f * s : y, colW, sideTabH};
+      for (size_t j = 0; j < order.size(); j++) {
+        const int k = order[j];
+        const Rect r{bandBoxes[band].x, (footSettings && j + 1 == order.size()) ? cardY + cardHh - height - 6.0f * s : y, colW, height};
         if (k == -2) phantomAt = r;
         else places[(size_t)k] = r, named[(size_t)k] = colNames;
-        y += sideTabH + tabGap;
+        y += height + tabGap;
       }
     }
     for (int band = 0; band < 2; ++band) {
@@ -5706,7 +5716,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       const bool rowHeld = st_.movingRow;
       const bool vertical = band >= 2;
       const float y = bandBoxes[band].y;
-      const Rect ground = vertical ? Rect{rowBox.x - 4.0f * s, rowBox.y, rowBox.w + 8.0f * s, rowBox.h}
+      const Rect ground = vertical ? Rect{bandBoxes[band].x - 4.0f * s, cardY, colW + 8.0f * s, cardHh}
                                      : Rect{groupLeft[band] - 4.0f * s, y - 4.0f * s, groupRight[band] - groupLeft[band] + 8.0f * s, tabsH + 8.0f * s};
       mask9(ground, 1, 10.0f * s, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), rowHeld ? 0.85f : vertical ? 0.55f : 0.32f);
       if (rowHeld)
@@ -5734,7 +5744,10 @@ void Hud::dibujaPanel(int vw, int vh) {
     auto tab = [&](int k) {
       const int i = vistas[(size_t)k];
       const bool moving = k == heldT;
-      const bool vertical = bandOf(i) >= 2;
+      const int band = bandOf(i);
+      const bool vertical = band >= 2;
+      const Rect &rail = bandBoxes[band];
+      const unsigned layout = unsigned(band) + (ventana ? 4u : 0u);
       const Rect t = places[(size_t)k];   /* where it is clicked */
       panelPestanas_[(size_t)i] = moving && heldOut ? fuera : t;
       const bool gris = ((size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0);
@@ -5751,10 +5764,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         else d.x = std::clamp(mx_ - movingGrab_, izqC, izqC + anchoC * s - t.w);
       }
       const bool snap = moving;
-      d.x = F.x + anima(clv(100, (uint64_t)i), d.x - F.x, snap ? 0.001f : still, 240.0f * s);
-      d.y = F.y + anima(clv(130, (uint64_t)i), d.y - F.y, snap ? 0.001f : still, 240.0f * s);
-      d.w = anima(clv(101, (uint64_t)i), t.w, still, 160.0f * s);
-      d.h = anima(clv(131, (uint64_t)i), t.h, still, 160.0f * s);
+      d.x = rail.x + anima(clv(220, (uint64_t)i, layout), d.x - rail.x, snap ? 0.001f : still, 240.0f * s);
+      d.y = rail.y + anima(clv(221, (uint64_t)i, layout), d.y - rail.y, snap ? 0.001f : still, 240.0f * s);
+      d.w = anima(clv(222, (uint64_t)i, layout), t.w, still, 160.0f * s);
+      d.h = anima(clv(223, (uint64_t)i, layout), t.h, still, 160.0f * s);
       const float open = anima(clv(102, (uint64_t)i), named[(size_t)k] ? 1.0f : 0.0f, 0.060f);
       if ((!named[(size_t)k] || (splitBands && d.w < fullW[(size_t)k])) && over && heldT < 0) chipHelp = nombrePest(i);
       const std::string nota = gris ? std::string(idioma::tr(st_.sin3D && i == 0 ? "Monitor 2D" : (i == 4 || i == 5) ? "Con un juego o un vídeo" : "En el escritorio"))
@@ -5782,7 +5795,7 @@ void Hud::dibujaPanel(int vw, int vh) {
             mask9({d.x + (4.0f + 4.0f * (float)fx) * s * ts, d.y + d.h * 0.5f + (-6.0f + 5.5f * (float)fy) * s * ts, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2],
                   (moving ? 0.90f : 0.40f) * rd);
       if (i == lineTab_ && !(moving && heldOut))
-        rayaPuesta = vertical ? Rect{tabSide == pinnedtabs::Side::Left ? d.x : d.x + d.w - 3.0f * s, d.y, 3.0f * s, d.h}
+        rayaPuesta = vertical ? Rect{band == 2 ? d.x : d.x + d.w - 3.0f * s, d.y, 3.0f * s, d.h}
                                 : Rect{d.x + 0.18f * d.w, d.y + d.h - 2.0f * s, 0.64f * d.w, 2.0f * s};   /* (3.1) a thinner, shorter line in a row */
       /* (3.1) an Ajustes section pinned as a tab: its icon */
       /* (3.1) «Pantalla y 3D» pinned is the 3D tab: the cube, as the old one, and its full name on hovering */
@@ -5825,9 +5838,18 @@ void Hud::dibujaPanel(int vw, int vh) {
     for (int k = 0; k < nT; k++)
       if (k != heldT) tab(k);
     if (rayaPuesta.w > 0.0f) {
-      const float rx = anima(clv(46), rayaPuesta.x - F.x, still, 240.0f * s), rw = anima(clv(47), rayaPuesta.w, still, 240.0f * s);
-      const float ry = anima(clv(132), rayaPuesta.y - F.y, still, 240.0f * s), rhh = anima(clv(133), rayaPuesta.h, still, 240.0f * s);
-      relleno({F.x + rx, F.y + ry, rw, rhh}, 0.0f, pal_.acento, 1.0f);
+      const int band = bandOf(lineTab_);
+      const unsigned layout = unsigned(band) + (ventana ? 4u : 0u);
+      const Rect &rail = bandBoxes[band];
+      // Only animate along this rail. Across the panel the accent belongs to a different coordinate space.
+      if (band >= 2) {
+        rayaPuesta.y = rail.y + anima(clv(224, layout), rayaPuesta.y - rail.y, still, 240.0f * s);
+        rayaPuesta.h = anima(clv(225, layout), rayaPuesta.h, still, 240.0f * s);
+      } else {
+        rayaPuesta.x = rail.x + anima(clv(224, layout), rayaPuesta.x - rail.x, still, 240.0f * s);
+        rayaPuesta.w = anima(clv(225, layout), rayaPuesta.w, still, 240.0f * s);
+      }
+      relleno(rayaPuesta, 0.0f, pal_.acento, 1.0f);
     }
     /* (3.1) what a drag would do, said where it would happen: the room a tile takes in the row, the edge the row would go to, or that a tab
        leaves the row */
@@ -5842,7 +5864,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     ghost_.s = s;
     if (tabBandDrop) {
       ghost_.edge = bandBoxes[targetBand];
-      if (targetBand < 2)
+      if (targetBand >= 2) ghost_.says = idioma::tr("Suelta para fijarla aquí");
+      else
         ghost_.says = targetBand == 1 ? idioma::tr("Suelta para colocar esta pestaña abajo") : idioma::tr("Suelta para colocar esta pestaña arriba");
     } else if (dropNow == pinnedtabs::Drop::ToTop || dropNow == pinnedtabs::Drop::ToBottom || dropNow == pinnedtabs::Drop::ToLeft || dropNow == pinnedtabs::Drop::ToRight) {
       const float thick = std::max(iconOnly, 60.0f * s);
@@ -8589,8 +8612,9 @@ void Hud::carryStep(int dx, int dy, float *x, float *y) const {
   using pinnedtabs::Side;
   const auto primary = (Side)tabSide_;
   const bool upper = upperTabRow_.inside(*x, *y), lower = lowerTabRow_.inside(*x, *y);
-  const Side side = upper ? Side::Top : lower ? Side::Bottom : primary;
-  const Rect &row = upper ? upperTabRow_ : lower ? lowerTabRow_ : tabRow_;
+  const bool left = leftTabColumn_.inside(*x, *y);
+  const Side side = upper ? Side::Top : lower ? Side::Bottom : left ? Side::Left : primary;
+  const Rect &row = upper ? upperTabRow_ : lower ? lowerTabRow_ : left ? leftTabColumn_ : tabRow_;
   const bool col = pinnedtabs::upright(side);
   const float thick = col ? row.w : row.h;
   pinnedtabs::DragPlace p{*x, *y, row.x, row.y, row.w, row.h, panelCaja_.x, panelCaja_.y, panelCaja_.x + panelCaja_.w, panelCaja_.y + panelCaja_.h, side};
@@ -8611,12 +8635,21 @@ void Hud::carryStep(int dx, int dy, float *x, float *y) const {
       return;
     }
   }
-  if (st_.movingTab >= 0 && !col && pinnedtabs::upright(primary) && (upper || lower) &&
+  if (st_.movingTab >= 0 && pinnedtabs::upright(primary) && (upper || lower || left) &&
       dx == (primary == Side::Left ? -1 : 1)) {
     const Rect &first = tabRow_.w > 0.0f ? tabRow_ : row;
     if (first.x != row.x && first.h > 8.0f) {
       *x = first.x + first.w * 0.5f;
       *y = std::clamp(*y, first.y + 4.0f, first.y + first.h - 4.0f);
+      return;
+    }
+  }
+  if (st_.movingTab >= 0 && dx < 0 && side != Side::Left &&
+      (!on || col || *x <= row.x + 5.0f)) {
+    const Rect &target = tabBandTargets_[2];
+    if (target.h > 8.0f) {
+      *x = target.x + target.w * 0.5f;
+      *y = std::clamp(*y, target.y + 4.0f, target.y + target.h - 4.0f);
       return;
     }
   }
@@ -8909,7 +8942,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
         return HitPanelTesela;
       }
   /* (v1.79) the interface's edges; with a list hanging open, the click only closes it */
-  if (st_.marco && !st_.menuIdioma && st_.teselaMenu < 0 && st_.desplegado < 0)
+  if (st_.marco && !st_.windowLayout() && !st_.menuIdioma && st_.teselaMenu < 0 && st_.desplegado < 0)
     for (int g = 0; g < 2; g++)
       if (panelGrip_[g].w > 0.0f && panelGrip_[g].inside(mx, my)) {
         if (sub) *sub = g;

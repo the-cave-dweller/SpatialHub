@@ -1704,6 +1704,14 @@ struct Overlay::Impl {
        the whole screen from the corner */
     const int mode = !esPanel ? -1 : fullPanel ? 1 : 0;
     if (layer && mode >= 0 && panelMode >= 0 && mode != panelMode) {
+      // Width grips and window edges use different coordinate spaces and never share a drag or a cached frame.
+      hud.state().resizingWidth = false;
+      edgeMoved = redimensionando = moviendo = false;
+      edgeClick = -1.0;
+      resizeEdges = cursorEdges = cursorShape = 0;
+      cursorEsquina = cursorBarra = false;
+      if (pointerIn && !ratonEnVelo) ponCursor(serialPuntero);
+      lienzoPuesto = false;
       panelMode = mode;
       if (mode == 0) {   /* (3.1) the size first (the hud's box), then the place this monitor remembers */
         const panelwindow::Box b = leeVentana();
@@ -2322,10 +2330,7 @@ struct Overlay::Impl {
         if (const int i = hud.state().movingTab; i >= 0) {
           if (drop == pinnedtabs::Drop::Reorder) golpes.push_back({(int)Hud::HitPanelTabMoved, i, hud.tabSlot(), 0.0f, true});
           else if (drop == pinnedtabs::Drop::TabToTop || drop == pinnedtabs::Drop::TabToBottom || drop == pinnedtabs::Drop::TabToSide) {
-            int band = (int)pinnedtabs::Side::Top;
-            if (drop == pinnedtabs::Drop::TabToBottom) band = (int)pinnedtabs::Side::Bottom;
-            if (drop == pinnedtabs::Drop::TabToSide) band = hud.tabSide();
-            golpes.push_back({(int)Hud::HitPanelTabBand, i, hud.dropBefore(), (float)band, true});
+            golpes.push_back({(int)Hud::HitPanelTabBand, i, hud.dropBefore(), (float)hud.dropBand(), true});
           } else if (drop == pinnedtabs::Drop::Unpin || drop == pinnedtabs::Drop::KeepSettings)
             golpes.push_back({(int)Hud::HitPanelUnpin, -1, i, 0.0f, true});
           hud.state().movingTab = -1;
@@ -2341,7 +2346,7 @@ struct Overlay::Impl {
         cardPressed = -1;
         if (hud.state().movingCard == item) {
           if (drop == pinnedtabs::Drop::Pin || drop == pinnedtabs::Drop::Full)
-            golpes.push_back({(int)Hud::HitPanelTileDrop, item, drop == pinnedtabs::Drop::Full ? -2 : hud.dropBefore(), (float)hud.tileDropBand(), true});
+            golpes.push_back({(int)Hud::HitPanelTileDrop, item, drop == pinnedtabs::Drop::Full ? -2 : hud.dropBefore(), (float)hud.dropBand(), true});
         } else {
           golpes.push_back({(int)Hud::HitPanelItem, item, 0, 0.0f, true});   /* not moved: the tile's click */
         }

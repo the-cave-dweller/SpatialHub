@@ -4,6 +4,12 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## 3.2.98
+
+- Las nuevas instalaciones abren las pestañas a la derecha. Se puede arrastrar una pestaña al borde izquierdo y dejar las demás en su sitio. El acento sigue la pestaña activa dentro de su fila o columna al cambiar de página o de modo de ventana.
+- Al pasar a ventana se repinta el panel completo y se suelta el agarre que ajustaba el ancho en pantalla completa. En ventana se usan sus bordes para redimensionar.
+- En YouTube, las opciones heredadas indican si usan el relieve o el reescalado general. En Offload, la ruta del próximo inicio aparece junto a la tarjeta predeterminada, con una indicación para cambiarla por juego. El selector neuronal se despliega por separado y las cifras siguen en Diagnóstico.
+
 ## 3.2.96
 
 - El menú Full 3D y Efectos del escritorio incluyen un interruptor de renderizado neuronal. Empieza apagado en Rendimiento y recuerda la resolución elegida al volver a encenderlo.
