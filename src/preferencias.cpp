@@ -12198,7 +12198,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       Hud::ItemPanel input;
       input.tipo = Hud::ItemPanel::Interruptor;
       input.rotulo = idioma::tr("Malla 3D de alto rendimiento");
-      input.ayuda = idioma::tr("Usa profundidad interna de 392 × 392 desde el próximo inicio del visor de juego. Los bordes finos pueden perder detalle. Las redes de tamaño fijo conservan su resolución.");
+      input.ayuda = idioma::tr("Reduce la resolución interna de la malla 3D a 392 × 392 para mejorar el rendimiento. La diferencia visual puede pasar desapercibida, aunque los bordes finos pueden perder algo de detalle. Se aplica al volver a abrir el visor en juegos compatibles.");
       input.valor = v.reducedGameInput;
       pon(input, "game_depth_input");
     }
