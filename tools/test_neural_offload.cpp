@@ -134,6 +134,9 @@ int main() {
     check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + path);
   };
   fill();
+  const std::string areaConflict = idioma::tr("Para usar la ida y vuelta, desactiva «Detalle donde miras» en este juego.");
+  check(!apply("offload_neural", 2) && error == areaConflict, "the default area explains why the round trip is unavailable");
+  check(apply("efx:nf:fov_on:", 0), "turn the area off through the available control");
   if (!has("offload_neural")) {
     std::printf("test_neural_offload: this machine shows no Offload section with the plugin (one card, or the plugin not found): arithmetic only\n");
     return 0;
@@ -190,6 +193,9 @@ int main() {
   }
   // (3.0.6) the round trip carries one pass, one model and no faces (option_conflicts.h): with it chosen, the second and third passes in
   // grey with the reason under them; with two passes, the round trip refused
+  check(apply("efx:nf:fov_on:app:730390", 0) && !apply("efx:nf:tarjeta:730390", 2) && error == areaConflict,
+        "the game's own active area blocks round-trip independently");
+  check(apply("efx:nf:fov_on:app:730390", 0), "the game can turn its area off again");
   check(apply("efx:nf:tarjeta:730390", 2), "the round trip for Raji");
   {
     const std::string why = idioma::tr("Dos o tres pases no funcionan con la ida y vuelta, que lleva uno solo: elige otra tarjeta");
