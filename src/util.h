@@ -3,6 +3,7 @@
 #define ODYSSEY_UTIL_H
 
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -168,9 +169,12 @@ std::vector<std::string> optionsOrder();
 std::vector<std::string> tabsOrder();
 void setTabsOrder(const std::vector<std::string> &names);
 /* (3.1) the pinned tabs (pinned_tabs.h), in their order; empty: the factory ones. And the panel's edge the row goes on
-   (pinnedtabs::Side as a number: 0 top, 1 bottom, 2 left, the factory column, 3 right) */
+   (pinnedtabs::Side as a number: 0 top, 1 bottom, 2 left, 3 right, the factory column) */
 std::vector<std::string> pinnedTabsSaved();
-void setPinnedTabs(const std::vector<std::string> &keys);
+namespace pinnedtabs { struct Layout; }
+pinnedtabs::Layout savedTabLayout();
+bool updateTabLayout(const std::vector<std::string> &factoryPins, const std::function<bool(pinnedtabs::Layout &)> &edit,
+                     std::string *error = nullptr);
 int tabsSide();
 void setTabsSide(int side);
 /* (3.1) the panel in a window (true) or as the full card, as the user chose in the title bar's pill (panel_window.h: never a window

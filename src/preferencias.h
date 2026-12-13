@@ -268,7 +268,10 @@ bool answersCame();
 /* (3.1) a pinned tab dragged out of the row, and one moved to another's place in it (pinned_tabs.h) */
 void unpinTab(int tab, std::string *aviso);
 void movePinnedTab(int fromTab, int toTab);
-bool pinTabAt(const std::string &key, int beforeTab, std::string *aviso);   /* (3.1) a tile dragged onto the row */
+/* A tab can go to either horizontal edge or back to the current side column. -1 appends at that edge. */
+bool moveTabToBand(int tab, int side, int beforeTab);
+/* A tile only joins a band after a tab has enabled splitting. With band = -1 it follows the anchor or the primary row. */
+bool pinTabAt(const std::string &key, int beforeTab, std::string *aviso, int band = -1);
 void settingsSection(const std::string &key);
 const std::string &settingsSection();
 /* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.

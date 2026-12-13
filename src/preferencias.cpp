@@ -1167,14 +1167,15 @@ int g_onlySection = -1;       /* (3.1) settingsRows for one section alone: that 
 unsigned g_sectionsShown = ~0u;   /* (3.1) the sections that applied in the last fill of Ajustes, for the pinned ones' tabs */
 /* (3.1) the tab row in its order (pinned_tabs.h): what the user pinned, or the factory one (3D only with a lens monitor) */
 bool g_lensSeen = true;   /* a lens monitor among those of the last fill */
-std::vector<std::string> pinnedNow() {
-  const std::vector<std::string> saved = pinnedTabsSaved();
-  return saved.empty() ? pinnedtabs::defaults(g_lensSeen, tabsOrder()) : pinnedtabs::normal(saved);
+std::vector<std::string> factoryTabPins() { return pinnedtabs::defaults(g_lensSeen, tabsOrder()); }
+std::vector<std::string> pinsOf(const pinnedtabs::Layout &layout, bool includeHidden = false) {
+  if (!layout.pins.empty()) return pinnedtabs::normal(layout.pins);
+  /* An edit on a screen without a lens must keep a factory display tab the user has already placed. */
+  const bool hadDisplay = includeHidden && layout.find(pinnedtabs::kDisplayKey) != layout.order.end();
+  return pinnedtabs::defaults(g_lensSeen || hadDisplay, tabsOrder());
 }
-std::vector<std::string> pinnedNow(const Hud::State &st) {
-  g_lensSeen = false;
-  for (const Hud::State::PantallaVista &p : st.pantallas) g_lensSeen = g_lensSeen || p.lens;
-  return pinnedNow();
+std::vector<std::string> pinnedNow() {
+  return pinsOf(savedTabLayout());
 }
 struct SettingsMarks {
   bool on = false;
@@ -2129,10 +2130,16 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
   }
   /* (v1.16) the depth network is no longer repeated here: it goes in the 3D tab, with its checkboxes */
   markSection(st, settingssections::Offload);   /* (3.0.30) the cards, with what Offload moves between them */
-  s.rotulo = idioma::tr("TARJETAS GRÁFICAS");
-  pon(s, "");
   kwinCardRows(pon);   /* (2.6.20) KWin on the other card: only when it is */
-  bool alguna = false;
+}
+
+static void offloadCardFigures(std::vector<Hud::ItemPanel> &rows) {
+  auto add = [&](const std::string &name, const std::string &value) {
+    Hud::ItemPanel row;
+    row.tipo = Hud::ItemPanel::Fila, row.rotulo = name, row.valorTexto = value;
+    rows.push_back(std::move(row));
+  };
+  const size_t start = rows.size();
   /* (3.0.56) nvidia-smi's figures, asked on a thread of its own (it took ~24 ms, and Ajustes' list fills again every 1–5 s) */
   bool cardsReady = false;
   for (const std::vector<std::string> &c : nvidiaCards(&cardsReady)) {
@@ -2143,8 +2150,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
                   std::atof(c[3].c_str()) / 1024.0, std::atof(c[4].c_str()));
     std::string t = txt;
     for (char &ch : t) if (ch == '.') ch = idioma::decimal();
-    fila(nombre, t);
-    alguna = true;
+    add(nombre, t);
   }
   /* (v1.16) and AMD's, from what amdgpu tells in sysfs (with ROCm the network can go on them too) */
   for (const TarjetaAmd &t : tarjetasAmd()) {
@@ -2160,13 +2166,12 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
       txt += b;
     }
     for (char &ch : txt) if (ch == '.') ch = idioma::decimal();
-    fila(t.nombre, txt);
-    alguna = true;
+    add(t.nombre, txt);
   }
-  if (!alguna && cardsReady) {   /* (3.0.56) not before nvidia-smi has answered once */
+  if (rows.size() == start && cardsReady) {
     Hud::ItemPanel n;
     n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("Ni nvidia-smi ni amdgpu dieron datos de las tarjetas.");
-    pon(n, "");
+    rows.push_back(std::move(n));
   }
 }
 }  // namespace
@@ -9374,10 +9379,9 @@ static std::string offloadRefusal(const OffloadView &o, offload::Stage stage, of
   const optconflict::Opt opt = offloadOpt(stage, w);
   return opt == optconflict::kCount ? std::string() : conflictWhy(offloadConflicts(o), opt);
 }
-static void offloadStageRow(const OffloadView &o, offload::Stage stage, const optconflict::State &cs, Hud::ItemPanel &r, Hud::ItemPanel &figures) {
+static void offloadStageRow(const OffloadView &o, offload::Stage stage, const optconflict::State &cs, Hud::ItemPanel &r, Hud::ItemPanel *figures) {
   const offload::Layout &l = o.layout;
   const offload::Decision &d = o.plan.decision;
-  r = Hud::ItemPanel{}, figures = Hud::ItemPanel{};
   r.tipo = Hud::ItemPanel::Desplegable;
   r.rotulo = stage == offload::kViewer     ? idioma::tr("Visor completo")
              : stage == offload::kAnalysis ? idioma::tr("Weft: análisis")
@@ -9392,8 +9396,13 @@ static void offloadStageRow(const OffloadView &o, offload::Stage stage, const op
   r.opciones = {idioma::trf("Automático: {}", {offloadRole(l, now)}), offloadRole(l, offload::kOutput), offloadRole(l, offload::kOther)};
   r.elegido = (int)o.choice[stage];
   r.estadosOpc = {0, 0, 0};
-  for (int w = 1; w <= 2; w++)
-    if (const optconflict::Opt opt = offloadOpt(stage, (offload::Where)w); opt != optconflict::kCount && !optconflict::check(cs, opt).allowed) r.estadosOpc[(size_t)w] = 2;
+  r.ayudas.resize(r.opciones.size());
+  for (int w = 1; w <= 2; w++) {
+    const auto opt = offloadOpt(stage, (offload::Where)w);
+    if (opt == optconflict::kCount || optconflict::check(cs, opt).allowed) continue;
+    r.estadosOpc[(size_t)w] = 2;
+    r.ayudas[(size_t)w] = conflictWhy(cs, opt);
+  }
   r.valorTexto = r.rotulo + ": " + r.opciones[(size_t)r.elegido];
   if (stage == offload::kViewer)
     r.ayuda = idioma::tr("El visor entero (la trama, ShaderBeam, los efectos y Weft) en una tarjeta: cada cuadro real cruza a ella y, si no es la de salida, cada imagen terminada cruza de vuelta en cada refresco. Vale desde la siguiente sesión.");
@@ -9405,27 +9414,25 @@ static void offloadStageRow(const OffloadView &o, offload::Stage stage, const op
     r.ayuda = idioma::tr("La cadena de ReShade dibuja sobre la imagen y la profundidad del visor: va donde va el visor.");
   else
     r.ayuda = idioma::tr("ShaderBeam es el último paso de la trama y va en cada refresco: corre donde trama el visor. En la otra tarjeta, lleva allí el visor entero mientras ShaderBeam está encendido.");
-  /* first what this row costs on the other card (a long row is cut at its end), then what Automatic chose and why, then what
-     cannot be chosen now and why */
+  if (!figures) return;
+  /* The diagnostics show what each stage would cost on the other card and what Automatic chose. */
   std::string note = offloadRowTraffic(o, offload::rowTraffic(l, stage, o.load), offload::baseTraffic(l, o.load));
   if (stage == offload::kCompose && o.load.weft)
     note += " · " + idioma::trf("aquí se componen {} cuadros/s; allí, solo los {} que se muestran",
                                 {conDecimal(offload::composedPerSecond(o.load), 0), conDecimal(offload::generatedBackPerSecond(o.load), 0)});
   note += " · " + std::string(idioma::tr("ida y vuelta, más caro"));
   note += " · " + (d.automatic[stage] ? idioma::trf("Automático: {}", {offloadReason(d.why[stage])}) : offloadReason(d.why[stage]));
-  for (int w = 1; w <= 2; w++)
-    if (r.estadosOpc[(size_t)w] == 2) note += " · " + offloadRefusal(o, stage, (offload::Where)w);
   if (stage == offload::kCompose && !o.liveCompose.empty()) note = o.liveCompose + " · " + note;
   if (stage == offload::kAnalysis && !o.liveWeft.empty() && o.liveCompose.empty()) note = o.liveWeft + " · " + note;
   if (stage == offload::kViewer && !o.liveViewer.empty()) note = idioma::trf("Ahora: el visor corre en la {}", {o.liveViewer}) + " · " + note;
-  figures.tipo = Hud::ItemPanel::Info, figures.rotulo = idioma::trf("En la {}", {l.other.name}), figures.nota = note;
-  figures.ayuda = idioma::tr("Lo que elige Automático y por qué, y lo que cruzaría el enlace PCIe con esta fila en la otra tarjeta: cuadros por segundo en cada sentido y la parte del enlace más cargado, ahora y con las dos tarjetas en x8. Con el monitor en la tarjeta de render, todo lo que va a la otra vuelve.");
+  figures->tipo = Hud::ItemPanel::Info, figures->rotulo = r.rotulo + " · " + idioma::trf("En la {}", {l.other.name}), figures->nota = note;
+  figures->ayuda = idioma::tr("Lo que elige Automático y por qué, y lo que cruzaría el enlace PCIe con esta fila en la otra tarjeta: cuadros por segundo en cada sentido y la parte del enlace más cargado, ahora y con las dos tarjetas en x8. Con el monitor en la tarjeta de render, todo lo que va a la otra vuelve.");
 }
 
 /* (3.0) «Renderizado neuronal: tarjeta» (neural_offload.h): which card runs our own network, with Neural Forge's four ways and
    their help, the figures of the round trip at the network's size on this screen (now, and with both cards at x8), and what
    the plugin in a running game says it does. In the Offload section for the monitor; on a game's page as its own choice */
-static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const neuraloffload::Selection &choice, const std::string &app) {
+static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const neuraloffload::Selection &choice, const std::string &app, bool includeFigures = true) {
   Hud::ItemPanel r;
   r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Renderizado neuronal: tarjeta"), r.propio = choice.own;
   const offload::Card *game = offload::byPci(o.cards, o.drawingPci);
@@ -9450,6 +9457,7 @@ static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const neuraloffload
     r.nota = idioma::tr("Una sola tarjeta: corre en la del juego");
     return r;
   }
+  if (!includeFigures) return r;
   /* the figures: the network at DLSS Quality's input on this screen, at the frame rate of its refresh up to 120 */
   const int sw = o.width > 0 ? o.width : 3840, sh = o.height > 0 ? o.height : 2160;
   const int fw = sw * 2 / 3, fh = sh * 2 / 3;
@@ -12257,6 +12265,9 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     markSection(st, settingssections::Offload);
     const OffloadView o = offloadView(conectorDePantalla(st.pantalla), keyOfScreen(st.pantalla));
     const bool left = o.choice.any(offload::kOther);
+    const bool diagnosticsOpen = !homeOnly && seccionesAbiertas().count("offload-diagnostics");
+    std::vector<Hud::ItemPanel> diagnostics;
+    if (diagnosticsOpen) offloadCardFigures(diagnostics);
     if (o.second || left) {
       Hud::ItemPanel so;
       so.tipo = Hud::ItemPanel::Seccion, so.rotulo = "OFFLOAD", so.talCual = true;
@@ -12266,16 +12277,21 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       auto ms = [](double v) { return conDecimal(v, 1); };
       const offload::Card *display = offload::byPci(o.cards, o.displayPci);
       const int w = o.width > 0 ? o.width : 3840, h = o.height > 0 ? o.height : 2160;
-      /* a link of x4 or narrower on the way: said in the row, where it is seen without hovering */
-      auto warned = [&](const offload::Card &slow) {
-        return idioma::trf("No recomendado: la {} va por un enlace estrecho ({})", {slow.name, offload::measuredText(slow)});
-      };
+      const auto *drawing = offload::byPci(o.cards, o.drawingPci);
+      const auto traffic = offload::trafficOf(o.layout, o.plan.decision, o.load);
+      if (o.plan.decision.roundTrip && traffic.any()) {
+        Hud::ItemPanel warning;
+        warning.tipo = Hud::ItemPanel::Nota, warning.rotulo = idioma::tr("ida y vuelta, más caro");
+        pon(warning, "");
+      }
       /* MEASURED on 5 Dec in the separate KWin bench: with the desktop already drawn on the card with the x4 link, a
          3840x2160 frame took 18 to 20 ms to cross it, not the 5 ms of the link's own arithmetic. Said where a link is narrow */
-      if (o.second && display && (offload::narrow(*display) || offload::narrow(o.plan.card))) {
+      if (o.second && display && (offload::narrow(*display) || offload::narrow(o.plan.card) || (drawing && offload::narrow(*drawing)))) {
+        const auto &slow = offload::narrow(*display) ? *display : drawing && offload::narrow(*drawing) ? *drawing : o.plan.card;
         Hud::ItemPanel busy;
         busy.tipo = Hud::ItemPanel::Nota;
-        busy.rotulo = idioma::tr("Tiempos con el enlace libre. Con el escritorio usándolo ya, un cuadro de 3840x2160 tardó de 18 a 20 ms en cruzar un enlace x4 (medido).");
+        busy.rotulo = idioma::trf("No recomendado: la {} va por un enlace estrecho ({})", {slow.name, offload::linkText(slow)});
+        busy.ayuda = idioma::tr("Tiempos con el enlace libre. Con el escritorio usándolo ya, un cuadro de 3840x2160 tardó de 18 a 20 ms en cruzar un enlace x4 (medido).");
         pon(busy, "");
       }
       if (o.second && display) {
@@ -12290,20 +12306,23 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
                                      : idioma::trf("Los juegos se dibujan en la {} y el visor entero (la trama, ShaderBeam y Weft) corre en la {}, la del monitor: cada cuadro del juego cruza una vez hasta ella y nada vuelve. Es el reparto con menos cruces. Vale desde que se vuelve a abrir cada juego, y al elegir otra vez la del monitor se deshace. Algunos juegos fallan si no los dibuja la tarjeta que los muestra: a ese se le deja la del monitor en su página de Integraciones.",
                                                    {c.name, display->name}));
         }
-        if (const offload::Card *drawing = offload::byPci(o.cards, o.drawingPci); drawing && drawing->pci != display->pci) {
+        if (drawing && drawing->pci != display->pci) tr.nota = idioma::tr("Se aplica al volver a abrir el juego");
+        if (diagnosticsOpen && drawing && drawing->pci != display->pci) {
           /* (3.0) MEASURED (the plugin's tests/offload_bench, 6 Dec 2026): two NVIDIA cards share no memory, not even a dma-buf
              of one imported into the other, so the frame goes through the computer's memory. With both cards at x8, for comparison */
           offload::Card d8 = *drawing, s8 = *display;
           d8.width = s8.width = 8;
-          tr.nota = idioma::trf("Cada cuadro del juego cruza una vez por la memoria del equipo (dos NVIDIA no comparten imágenes): {} MB, unos {} ms ({} y {}); con x8, unos {} ms. Vale al volver a abrir el juego.",
+          Hud::ItemPanel cost;
+          cost.tipo = Hud::ItemPanel::Info, cost.rotulo = tr.rotulo;
+          cost.nota = idioma::trf("Cada cuadro del juego cruza una vez por la memoria del equipo (dos NVIDIA no comparten imágenes): {} MB, unos {} ms ({} y {}); con x8, unos {} ms. Vale al volver a abrir el juego.",
                                 {megas(offload::pictureBytes(w, h)), ms(offload::pictureCrossingMs(w, h, *drawing, *display)), offload::linkText(*drawing),
                                  offload::linkText(*display), ms(offload::pictureCrossingMs(w, h, d8, s8))});
-          if (offload::narrow(*drawing) || offload::narrow(*display)) tr.nota = warned(offload::narrow(*drawing) ? *drawing : *display) + " · " + tr.nota;
+          diagnostics.push_back(std::move(cost));
         }
         pon(tr, "offload_render");
       }
       /* (3.0.28) the layout, and what crosses with what is chosen now */
-      if (o.second && display) {
+      if (diagnosticsOpen && o.second && display) {
         const offload::Layout &l = o.layout;
         Hud::ItemPanel lay;
         lay.tipo = Hud::ItemPanel::Info, lay.rotulo = idioma::tr("Disposición");
@@ -12313,14 +12332,13 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
                                           {l.render.name, l.output.name})
                             : idioma::trf("El monitor cuelga de la tarjeta que dibuja el juego ({}). Lo que se lleve a la {} va y vuelve: el cuadro cruza a ella y lo que hace vuelve. Conectar el monitor a la {} da el camino de ida: el juego se dibuja en la {}, cada cuadro cruza una vez a la {} y todo lo demás corre allí, sin que vuelva ningún cuadro.",
                                           {l.output.name, l.other.name, l.other.name, l.output.name, l.other.name});
-        pon(lay, "");
-        const offload::Traffic t = offload::trafficOf(l, o.plan.decision, o.load);
+        diagnostics.push_back(std::move(lay));
         Hud::ItemPanel now;
         now.tipo = Hud::ItemPanel::Info, now.rotulo = idioma::tr("Cruzan ahora");
-        now.nota = offloadTrafficText(o, t, o.plan.decision.roundTrip);
+        now.nota = offloadTrafficText(o, traffic, o.plan.decision.roundTrip);
         now.ayuda = idioma::trf("Con lo elegido en esta pantalla, a {}x{} y {} Hz con {} cuadros reales por segundo y x{}: los cuadros enteros que cruzan cada segundo en cada sentido, y la parte del enlace PCIe de cada tarjeta que se llevan (medida con un banco de copias: el 84 % de lo que da el enlace hacia la tarjeta y el 81 % desde ella). «con x8»: las dos tarjetas en enlaces de ocho carriles.",
                                 {std::to_string(o.load.w), std::to_string(o.load.h), conDecimal(o.load.hz, 0), conDecimal(o.load.fps, 0), std::to_string(o.load.mult)});
-        pon(now, "");
+        diagnostics.push_back(std::move(now));
       }
       /* (3.0.28) every stage, on the output card or the other one; (3.0.40) in Offload's «Avanzado»: Automático picks for each */
       markSection(st, settingssections::Offload, true);
@@ -12330,15 +12348,21 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
           const offload::Stage stage = (offload::Stage)k;
           if (stage == offload::kBeam && !o.beamApplies && o.choice[stage] == offload::kAuto) continue;   /* a real CRT has its own beam */
           Hud::ItemPanel row, figures;
-          offloadStageRow(o, stage, cs, row, figures);
+          offloadStageRow(o, stage, cs, row, diagnosticsOpen ? &figures : nullptr);
           pon(row, std::string("offload_stage_") + offload::stageWord(k));
-          if (!figures.nota.empty()) pon(figures, "");
+          for (const auto &reason : row.ayudas) {
+            if (reason.empty()) continue;
+            Hud::ItemPanel warning;
+            warning.tipo = Hud::ItemPanel::Nota, warning.rotulo = reason;
+            pon(warning, "");
+          }
+          if (!figures.nota.empty()) diagnostics.push_back(std::move(figures));
         }
       }
       /* (3.0) our own neural rendering, this monitor's choice (a game's own is on its page) */
       if (o.second && !neuralown::installedLibrary().empty()) {
         const auto choice = neuraloffload::read({}, keyOfScreen(st.pantalla), o.choice.neural, o.neuralSplit);
-        Hud::ItemPanel nr = neuralOffloadRow(o, choice, {}), figures;
+        Hud::ItemPanel nr = neuralOffloadRow(o, choice, {}, diagnosticsOpen), figures;
         dropDownWithFigures(nr, figures);
         if (o.neuralSplit) nr.ayudas[neuraloffload::GameCard] = neuralGameCardHint();
         /* (3.0.6) everybody's round trip and what it does not carry (option_conflicts.h) */
@@ -12352,17 +12376,19 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
           n.tipo = Hud::ItemPanel::Nota, n.rotulo = off.empty() ? why : off;
           pon(n, "");
         }
-        if (!figures.nota.empty()) pon(figures, "");
+        if (diagnosticsOpen && !figures.nota.empty()) {
+          figures.rotulo = nr.rotulo + " · " + figures.rotulo;
+          diagnostics.push_back(std::move(figures));
+        }
       }
       /* (3.0) where the games draw now: «Tarjeta de render», or without one the card the monitor hangs from */
       markSection(st, settingssections::Offload);
-      if (o.second && display) {
+      if (diagnosticsOpen && o.second && display) {
         Hud::ItemPanel dw;
         dw.tipo = Hud::ItemPanel::Info, dw.rotulo = idioma::tr("Los juegos se dibujan en");
-        const offload::Card *drawing = offload::byPci(o.cards, o.drawingPci);
         dw.nota = drawing ? drawing->name + " · " + offload::linkText(*drawing) : std::string("?");
         dw.ayuda = idioma::tr("La tarjeta en la que se abrirá cada juego, según «Tarjeta de render» (o la que muestra la pantalla, si no se eligió otra). Un juego con una tarjeta propia en su página de Integraciones va a esa.");
-        pon(dw, "");
+        diagnostics.push_back(std::move(dw));
       }
       /* Neural Forge's own offloading stays where it is: it is a launch parameter of each game, not something of the viewer */
       if (o.second && integ::instalado("neural_forge")) {
@@ -12373,6 +12399,16 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
         /* (2.6.25) and its ways of using that card, as that row has them */
         nf.ayuda = idioma::tr("Automática deja que Neural Forge compare las dos tarjetas. A mano hay dos modos: «ida y vuelta» (antes o después de DLSS su retoque va un cuadro tarde; en el fotograma terminado el cuadro se muestra un cuadro más tarde) y «la muestra ella» (solo ida, en la tarjeta que dibuja el escritorio).");
         pon(nf, "");
+      }
+    }
+    if (!homeOnly) {
+      Hud::ItemPanel fold;
+      fold.tipo = Hud::ItemPanel::Seccion, fold.plegable = true, fold.talCual = true;
+      fold.rotulo = idioma::tr("Diagnóstico de Offload"), fold.valor = diagnosticsOpen;
+      pon(fold, "plegar:offload-diagnostics");
+      for (auto &row : diagnostics) {
+        row.nested = true;
+        pon(std::move(row), "");
       }
     }
   }
@@ -12626,10 +12662,10 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     pon(gh, "juegos_mitad");
   }
   /* (3.1) the tab row is placed by dragging it (pinned_tabs.h); here only the way back to the factory one */
-  if (st.marco && (!pinnedTabsSaved().empty() || tabsSide() != (int)pinnedtabs::kFactorySide)) {
+  if (st.marco && (st.splitTabBands || !pinnedTabsSaved().empty() || st.tabsSide != (int)pinnedtabs::kFactorySide)) {
     Hud::ItemPanel tf;
     tf.tipo = Hud::ItemPanel::Boton, tf.rotulo = idioma::tr("Volver a las pestañas de fábrica");
-    tf.nota = idioma::tr("3D (con un monitor con lente), Juegos, Integraciones y Ajustes, en una columna a la izquierda");
+    tf.nota = idioma::tr("3D (con un monitor con lente), Juegos, Integraciones y Ajustes, en la columna derecha");
     tf.valorTexto = idioma::tr("Volver"), tf.valor = true;
     pon(tf, "ajustes:pestanas_fabrica");
   }
@@ -13373,12 +13409,13 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     /* (3.1) how the tab row is chosen, said once over the tiles */
     {
       Hud::ItemPanel hint;
-      hint.tipo = Hud::ItemPanel::Nota, hint.rotulo = idioma::tr(st.padTabShown ? "Arrastra una categoría a las pestañas para fijarla; saca una pestaña para quitarla o llévala a otro borde. Con el mando: mantén A para tomarla, muévela con la cruceta, A la suelta y B cancela."
-                                                       : "Arrastra una categoría a las pestañas para fijarla; saca una pestaña para quitarla, o llévala a otro borde del panel para mover la barra.");
+      hint.tipo = Hud::ItemPanel::Nota;
+      hint.rotulo = idioma::tr("Arrastra una categoría a la barra para fijarla. Lleva una pestaña arriba o abajo para moverla, o suéltala en el contenido para quitarla. Arrastra el fondo para mover la barra principal.");
+      if (st.padTabShown) hint.rotulo += " " + std::string(idioma::tr("Con el mando, mantén A para tomarla, muévela con la cruceta, pulsa A para soltarla o B para cancelar."));
       st.items.push_back(std::move(hint));
       ids.push_back("");
     }
-    const std::vector<std::string> homePins = pinnedNow(st);
+    const std::vector<std::string> homePins = pinnedNow();
     auto pinState = [&](const std::string &key) { return key.empty() ? 0 : pinnedtabs::pinned(homePins, key) ? 2 : pinnedtabs::full(homePins) ? 3 : 1; };
     /* (3.1) the list's categories first; those that open a page of their own (Efectos, neural rendering, Juegos e integraciones, and the hub's
        pages out of the row) in their own group below, under «Páginas propias», each with its corner saying so (Rodolfo: separate them, as
@@ -13446,7 +13483,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
      the index are shortcuts into it): its heading (the index's stop: its icon, name, state and notices), its rows, and those marked
      advanced folded at its end. Efectos, neural rendering and Juegos e integraciones have their own pages: a button to them. The notices
      stay on each section's heading and its icon in the index */
-  const std::vector<std::string> pins = pinnedNow(st);
+  const std::vector<std::string> pins = pinnedNow();
   auto pinOf = [](int sec) {   /* (3.1) the tab a section can be pinned as: its own; Efectos's and Juegos e integraciones' pages */
     return S::ownPage(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos") : sec == S::Games ? std::string("integraciones") : std::string();
   };
@@ -13562,42 +13599,67 @@ static bool settingsOpenAndJump(int sec) {
   return settingsOpenSection(sec);
 }
 
-/* (3.1) pins `key` as a tab, or takes it out; what happened, said */
-static bool togglePinned(const std::string &key, std::string *aviso) {
-  std::vector<std::string> pins = pinnedNow();
-  const bool was = pinnedtabs::pinned(pins, key);
-  if (!pinnedtabs::toggle(pins, key)) {
-    if (aviso) *aviso = idioma::tr(pinnedtabs::full(pins) ? "No caben más pestañas: quita una antes" : "Esa no se puede quitar");
-    return false;
-  }
-  setPinnedTabs(pins);
-  if (aviso) *aviso = idioma::tr(was ? "Quitada de las pestañas: sigue en Ajustes" : "Fijada como pestaña");
-  return true;
+static std::vector<pinnedtabs::Tab> layoutTabs(const std::vector<std::string> &pins);
+
+static bool editTabs(const std::function<bool(pinnedtabs::Layout &)> &edit, std::string *notice = nullptr) {
+  std::string error;
+  const bool saved = updateTabLayout(factoryTabPins(), edit, &error);
+  if (notice && !error.empty()) *notice = idioma::trf("No se pudo guardar: {}", {error});
+  return saved;
 }
 void unpinTab(int tab, std::string *aviso) {
   const std::string key = pinnedtabs::keyOf(tab);
-  if (!key.empty()) togglePinned(key, aviso);
+  if (key.empty()) return;  /* plugin pages and the controller are never pins */
+  const bool saved = editTabs([&](pinnedtabs::Layout &layout) {
+    auto pins = pinsOf(layout, true);
+    if (!pinnedtabs::pinned(pins, key) || !pinnedtabs::toggle(pins, key)) {
+      if (aviso) *aviso = idioma::tr("Esa no se puede quitar");
+      return false;
+    }
+    layout.pins = std::move(pins);
+    layout.remove(key);
+    return true;
+  }, aviso);
+  if (saved && aviso) *aviso = idioma::tr("Quitada de las pestañas: sigue en Ajustes");
 }
-/* (3.1) a tile dragged onto the row: pinned before the tab `beforeTab` (-1: at the end) */
-bool pinTabAt(const std::string &key, int beforeTab, std::string *aviso) {
-  std::vector<std::string> pins = pinnedNow();
-  int at = (int)pins.size();
-  if (beforeTab >= 0)
-    if (const auto f = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(beforeTab)); f != pins.end()) at = (int)(f - pins.begin());
-  if (!pinnedtabs::pinAt(pins, key, at)) {
-    if (aviso) *aviso = idioma::tr(pinnedtabs::full(pins) ? "No caben más pestañas: quita una antes" : "Esa ya está en las pestañas");
-    return false;
-  }
-  setPinnedTabs(pins);
-  if (aviso) *aviso = idioma::tr("Fijada como pestaña");
-  return true;
+bool pinTabAt(const std::string &keyAsSaved, int beforeTab, std::string *aviso, int band) {
+  const std::string key = pinnedtabs::current(keyAsSaved);
+  const bool saved = editTabs([&](pinnedtabs::Layout &layout) {
+    auto pins = pinsOf(layout, true);
+    const auto tabs = layoutTabs(pins);
+    const auto before = pinnedtabs::keyFor(tabs, beforeTab);
+    const auto at = std::find(pins.begin(), pins.end(), before);
+    if (!pinnedtabs::pinAt(pins, key, int(at - pins.begin()))) {
+      if (aviso) *aviso = idioma::tr(pinnedtabs::full(pins) ? "No caben más pestañas: quita una antes" : "Esa ya está en las pestañas");
+      return false;
+    }
+    if (layout.split()) {
+      const auto primary = pinnedtabs::Side(tabsSide());
+      if (band != -1 && !pinnedtabs::acceptsSide(band, primary)) return false;
+      layout.include(tabs);
+      layout.place(key, band == -1 ? layout.bandOf(before) : pinnedtabs::bandAt(pinnedtabs::Side(band)), before, primary);
+    }
+    layout.pins = std::move(pins);
+    return true;
+  }, aviso);
+  if (saved && aviso) *aviso = idioma::tr("Fijada como pestaña");
+  return saved;
+}
+bool moveTabToBand(int tab, int side, int beforeTab) {
+  return editTabs([&](pinnedtabs::Layout &layout) {
+    return layout.moveTab(layoutTabs(pinsOf(layout)), tab, side, beforeTab, pinnedtabs::Side(tabsSide()));
+  });
 }
 void movePinnedTab(int fromTab, int toTab) {
-  std::vector<std::string> pins = pinnedNow();
-  const auto f = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(fromTab)), t = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(toTab));
-  if (f == pins.end() || t == pins.end()) return;
-  pinnedtabs::move(pins, (int)(f - pins.begin()), (int)(t - pins.begin()));
-  setPinnedTabs(pins);
+  editTabs([&](pinnedtabs::Layout &layout) {
+    if (layout.split()) return false;
+    auto pins = pinsOf(layout);
+    const auto f = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(fromTab)), t = std::find(pins.begin(), pins.end(), pinnedtabs::keyOf(toTab));
+    if (f == pins.end() || t == pins.end() || f == t) return false;
+    pinnedtabs::move(pins, int(f - pins.begin()), int(t - pins.begin()));
+    layout.pins = std::move(pins);
+    return true;
+  });
 }
 
 static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso, bool *cerrar) {
@@ -13619,7 +13681,7 @@ static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Ju
     return true;
   }
   if (que == "pestanas_fabrica") {   /* (3.1) */
-    setPinnedTabs({});
+    if (!editTabs([](pinnedtabs::Layout &layout) { layout = {}; return true; }, aviso)) return false;
     setTabsSide((int)pinnedtabs::kFactorySide);
     if (aviso) *aviso = idioma::tr("Las pestañas vuelven a ser las de fábrica");
     return true;
@@ -13737,6 +13799,17 @@ static hubpages::Registry<HubCtx> &hubPages() {
   return reg;
 }
 
+/* Use the complete membership for edits, including pins hidden on this monitor. Plugin numbers depend on discovery
+   order, so the file identifies a page by its plugin and page ID. The controller is independent of pin membership. */
+static std::vector<pinnedtabs::Tab> layoutTabs(const std::vector<std::string> &pins) {
+  std::vector<pinnedtabs::Tab> tabs;
+  for (const std::string &key : pins) tabs.push_back({pinnedtabs::tabOf(key), key});
+  for (const auto &page : hubPages().pages())
+    if (!page.plugin.empty()) tabs.push_back({page.tab, "plugin:" + page.key});
+  tabs.push_back({panellayout::kGamepadTab, panellayout::tabName(panellayout::kGamepadTab)});
+  return tabs;
+}
+
 /* (2.8.0) what the hub knows of where it is, for plugins: their manifests' `requires` and `display`, and their pages' `applies` */
 static plugins::Facts pluginFacts(const Hud::State &st) {
   plugins::Facts f;
@@ -13760,7 +13833,8 @@ static void pluginPages(const Hud::State &st) {
       pluginpanel::Loaded *mod = p.get();
       const ShpPage page = p->module->pages[k];
       hubpages::Page<HubCtx> pg;
-      pg.tab = hubPages().nextTab(panellayout::kTabsThereAre), pg.key = p->id + ":" + pluginpanel::str(page.id), pg.plugin = p->id;
+      pg.tab = hubPages().nextTab(panellayout::kTabsThereAre), pg.plugin = p->id;
+      pg.key = page.id && *page.id ? p->id + ":" + page.id : p->id + "#" + std::to_string(k);
       pg.title = [mod, k, page](const HubCtx &c) {
         ShpPlace place{};
         place.struct_size = sizeof place, place.monitor_3d = !c.st.sin3D, place.on_desktop = c.st.onDesktop;
@@ -13801,18 +13875,6 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   /* (v1.15) 2, the Rendimiento one no longer shown, is now Integraciones: it stays between Juegos and Ajustes */
   HubCtx ctx{st, v, juegos, ids};
   st.pestanas = hubPages().titles(ctx);   /* (2.8.0) from the page registry (hubPages) */
-  /* (3.1) the row: the pinned tabs in their order (pinned_tabs.h; a section that does not apply here stays out), then the plugins' and
-     the controller's, which are not pinned */
-  st.ordenPestanas.clear();
-  for (const std::string &key : pinnedNow(st)) {
-    const int tab = pinnedtabs::tabOf(key);
-    if (tab >= pinnedtabs::kSectionTab && !(g_sectionsShown & (1u << (tab - pinnedtabs::kSectionTab)))) continue;
-    if (tab >= 0) st.ordenPestanas.push_back(tab);
-  }
-  for (const auto &pg : hubPages().pages())   /* (2.8.0) plugins' tabs, after the built-in ones */
-    if (pg.tab >= panellayout::kTabsThereAre && pinnedtabs::keyOf(pg.tab).empty()) st.ordenPestanas.push_back(pg.tab);
-  st.ordenPestanas.push_back(panellayout::kGamepadTab);
-  st.tabsSide = tabsSide();   /* (v1.18) Efectos next to Juegos (Rodolfo: «beside games, call it effects»); (v1.86) as the user left them */
   /* (2.2) Efectos and Fondos are pages opened by a button beside a tab's title, not tabs (Hud::State::pageButtons): Efectos from Juegos, and
      over a video, where Juegos is in grey, from 3D and from Reescalado; Fondos, where it can be, from 3D and from Ajustes */
   st.pageButtons.clear();
@@ -13983,6 +14045,10 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
   /* (v1.77) */
   if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
+  g_lensSeen = std::any_of(st.pantallas.begin(), st.pantallas.end(), [](const auto &p) { return p.lens; });
+  const pinnedtabs::Layout layout = savedTabLayout();
+  st.splitTabBands = layout.split();
+  st.tabsSide = tabsSide();
   /* (3.0.56) the FG tab is Ajustes › Fluidez now: `--tab 4`, a remembered start tab, `ODYSSEYVK_HUD_PANEL=4`, all open its list there */
   if (st.pestana == 4) {
     st.pestana = 3;
@@ -14020,6 +14086,15 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
     st.games.swap(st.items);
     st.items.swap(others);
   }
+  /* Settings has now updated its section mask and the plugins have registered their pages. Filtering this projection
+     leaves hidden sections and unplugged plugins at their saved positions for the next screen or session. */
+  auto available = layoutTabs(pinsOf(layout));
+  available.erase(std::remove_if(available.begin(), available.end(), [&](const pinnedtabs::Tab &tab) {
+    const int section = tab.id - pinnedtabs::kSectionTab;
+    if (section >= 0 && section < S::kCount && !(g_sectionsShown & (1u << section))) return true;
+    return layout.split() && (size_t(tab.id) >= st.pestanas.size() || st.pestanas[size_t(tab.id)].empty());
+  }), available.end());
+  layout.project(available, pinnedtabs::Side(st.tabsSide), st.ordenPestanas, st.topTabs, st.bottomTabs);
   if (idArrastre.empty()) return;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++)
     if (ids[k] == idArrastre && st.items[k].tipo == Hud::ItemPanel::Deslizador) {

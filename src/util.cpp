@@ -9,14 +9,17 @@
 
 #include <array>
 #include <algorithm>
+#include <cerrno>
 #include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <fcntl.h>
 #include <unistd.h>
 #include <signal.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <ctime>
@@ -794,10 +797,53 @@ std::vector<std::string> optionsOrder() { return wordsOf("panel-opciones"); }
 void setOptionsOrder(const std::vector<std::string> &ids) { setWordsOf("panel-opciones", ids); }
 std::vector<std::string> tabsOrder() { return wordsOf("panel-pestanas"); }
 void setTabsOrder(const std::vector<std::string> &names) { setWordsOf("panel-pestanas", names); }
-std::vector<std::string> pinnedTabsSaved() { return wordsOf("pestanas-fijadas"); }
-void setPinnedTabs(const std::vector<std::string> &keys) {
-  if (keys.empty()) ::unlink(rutaConfigOdyssey("pestanas-fijadas").c_str());   /* the factory ones */
-  else setWordsOf("pestanas-fijadas", keys);
+static constexpr char kPinnedTabsFile[] = "pestanas-fijadas";
+pinnedtabs::Layout savedTabLayout() { return pinnedtabs::parseLayout(readFileText(rutaConfigOdyssey(kPinnedTabsFile))); }
+std::vector<std::string> pinnedTabsSaved() { return savedTabLayout().pins; }
+
+static bool replaceTabLayout(const std::string &path, const std::string &text) {
+  if (text.empty()) return ::unlink(path.c_str()) == 0 || errno == ENOENT;
+  std::string tmp = path + ".XXXXXX";
+  const int fd = ::mkostemp(tmp.data(), O_CLOEXEC);
+  if (fd < 0) return false;
+  int error = 0;
+  if (FILE *f = ::fdopen(fd, "w")) {
+    if (std::fwrite(text.data(), 1, text.size(), f) != text.size()) error = errno;
+    if (std::fclose(f) != 0) error = errno;
+  } else {
+    error = errno;
+    ::close(fd);
+  }
+  if (!error && ::rename(tmp.c_str(), path.c_str()) == 0) return true;
+  if (!error) error = errno;
+  ::unlink(tmp.c_str());
+  errno = error;
+  return false;
+}
+
+/* Lock the stable directory inode through the whole read/edit/rename. Panel windows on different screens can edit
+   different tabs at the same time. Readers always see the pin membership and the band order from the same edit. */
+bool updateTabLayout(const std::vector<std::string> &factoryPins, const std::function<bool(pinnedtabs::Layout &)> &edit, std::string *error) {
+  const std::string path = rutaConfigOdyssey(kPinnedTabsFile);
+  const auto dir = std::filesystem::path(path).parent_path();
+  std::error_code ec;
+  std::filesystem::create_directories(dir, ec);
+  const int fd = ec ? -1 : ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  bool saved = false;
+  if (fd >= 0 && ::flock(fd, LOCK_EX) == 0) {
+    std::string previous;
+    if (readSmallFile(path, previous) || errno == ENOENT) {
+      pinnedtabs::Layout layout = pinnedtabs::parseLayout(previous);
+      if (edit(layout)) {
+        const auto next = pinnedtabs::formatLayout(layout, factoryPins);
+        saved = next == previous || replaceTabLayout(path, next);
+        if (!saved) ec.assign(errno, std::generic_category());
+      }
+    } else ec.assign(errno, std::generic_category());
+  } else if (!ec) ec.assign(errno, std::generic_category());
+  if (fd >= 0) ::close(fd);
+  if (error && ec) *error = ec.message();
+  return saved;
 }
 /* (3.1) per monitor (panel_window.h parseModes): the old single word stays as what a monitor with no line of its own gets */
 bool panelInWindow(const std::string &monitor) {

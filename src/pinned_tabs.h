@@ -8,6 +8,8 @@
 #pragma once
 
 #include <algorithm>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -128,7 +130,7 @@ enum class Side { Top = 0, Bottom = 1, Left = 2, Right = 3 };
 constexpr Side kFactorySide = Side::Right;   /* (3.2.4) Rodolfo: «que las tabs estén a la derecha por default» */
 inline bool upright(Side s) { return s == Side::Left || s == Side::Right; }
 enum class Drag { Tab, Tile, Row };
-enum class Drop { None, Reorder, Unpin, Pin, Full, ToTop, ToBottom, ToLeft, ToRight, KeepSettings };
+enum class Drop { None, Reorder, Unpin, Pin, Full, ToTop, ToBottom, ToLeft, ToRight, KeepSettings, TabToTop, TabToBottom, TabToSide };
 struct DragPlace {
   float x = 0.0f, y = 0.0f;                                    /* the pointer */
   float rowX = 0.0f, rowY = 0.0f, rowW = 0.0f, rowH = 0.0f;    /* the row (or column) as it is */
@@ -168,6 +170,131 @@ inline Side sideOf(Drop d, Side was) {
 inline const char *sideWord(Side s) { return s == Side::Top ? "arriba" : s == Side::Bottom ? "abajo" : s == Side::Right ? "derecha" : "izquierda"; }
 inline Side sideNamed(const std::string &w) {
   return w == "arriba" ? Side::Top : w == "abajo" ? Side::Bottom : w == "derecha" ? Side::Right : w == "izquierda" ? Side::Left : kFactorySide;
+}
+
+/* Only an individually moved tab gets an explicit edge. A single sequence orders entries that share a physical edge,
+   including primary and explicit tabs when the primary row is horizontal. */
+enum class Band { Primary, Top, Bottom };
+inline Side edgeOf(Band band, Side primary) {
+  if (band == Band::Top) return Side::Top;
+  if (band == Band::Bottom) return Side::Bottom;
+  return primary;
+}
+inline Band bandAt(Side side) { return side == Side::Top ? Band::Top : side == Side::Bottom ? Band::Bottom : Band::Primary; }
+inline bool acceptsSide(int side, Side primary) {
+  return side == int(Side::Top) || side == int(Side::Bottom) || side == int(primary);
+}
+struct Tab {
+  int id;
+  std::string key;
+};
+struct Placement {
+  std::string key;
+  Band band = Band::Primary;
+};
+inline std::string keyFor(const std::vector<Tab> &tabs, int id) {
+  for (const Tab &tab : tabs)
+    if (tab.id == id) return tab.key;
+  return {};
+}
+struct Layout {
+  std::vector<std::string> pins;  /* the original single row's pin membership/order; empty uses the current screen's defaults */
+  std::vector<Placement> order;   /* empty until the first horizontal tab drop */
+
+  bool split() const { return !order.empty(); }
+  auto find(const std::string &key) const {
+    return std::find_if(order.begin(), order.end(), [&](const Placement &entry) { return entry.key == key; });
+  }
+  Band bandOf(const std::string &key) const {
+    const auto at = find(key);
+    return at == order.end() ? Band::Primary : at->band;
+  }
+  void include(const std::vector<Tab> &tabs) {
+    for (const Tab &tab : tabs)
+      if (find(tab.key) == order.end()) order.push_back({tab.key, Band::Primary});
+  }
+  void remove(const std::string &key) {
+    const auto at = find(key);
+    if (at != order.end()) order.erase(at);
+  }
+  void place(const std::string &key, Band band, const std::string &before, Side primary) {
+    const auto at = find(key);
+    if (key == before && at != order.end() && edgeOf(at->band, primary) == edgeOf(band, primary)) {
+      order[size_t(at - order.begin())].band = band;
+      return;
+    }
+    remove(key);
+    const auto anchor = find(before);
+    order.insert(anchor != order.end() && edgeOf(anchor->band, primary) == edgeOf(band, primary) ? anchor : order.end(), {key, band});
+  }
+  bool moveTab(const std::vector<Tab> &tabs, int id, int side, int before, Side primary) {
+    if (!acceptsSide(side, primary) || (!split() && upright(Side(side)))) return false;
+    const std::string key = keyFor(tabs, id);
+    if (key.empty()) return false;
+    include(tabs);
+    place(key, bandAt(Side(side)), keyFor(tabs, before), primary);
+    return true;
+  }
+
+  /* Filter for this screen without editing the saved sequence. New pages inherit the primary edge.
+     Explicit and inherited tabs on the same horizontal edge keep their interleaved order. */
+  void project(const std::vector<Tab> &available, Side primary, std::vector<int> &all,
+               std::vector<int> &top, std::vector<int> &bottom) const {
+    all.clear();
+    top.clear();
+    bottom.clear();
+    if (!split()) {
+      for (const Tab &tab : available) all.push_back(tab.id);
+      return;
+    }
+    std::vector<int> lateral, lower;
+    auto add = [&](int id, Band band) {
+      if (band == Band::Top) top.push_back(id);
+      if (band == Band::Bottom) bottom.push_back(id);
+      const Side edge = edgeOf(band, primary);
+      auto &row = edge == Side::Top ? all : edge == Side::Bottom ? lower : lateral;
+      row.push_back(id);
+    };
+    for (const Placement &entry : order) {
+      const auto at = std::find_if(available.begin(), available.end(), [&](const Tab &tab) { return tab.key == entry.key; });
+      if (at != available.end()) add(at->id, entry.band);
+    }
+    for (const Tab &tab : available)
+      if (find(tab.key) == order.end()) add(tab.id, Band::Primary);
+    all.insert(all.end(), lateral.begin(), lateral.end());
+    all.insert(all.end(), lower.begin(), lower.end());
+  }
+};
+
+/* The unquoted pin list at the front is still readable by older panels. With factory membership it is a snapshot
+   for those readers; this panel keeps deriving the defaults from the available displays and the old tab order. */
+inline std::string formatLayout(const Layout &layout, const std::vector<std::string> &factoryPins) {
+  std::ostringstream out;
+  const bool factory = layout.pins.empty();
+  if (!factory || layout.split())
+    for (const std::string &key : factory ? factoryPins : layout.pins) out << key << '\n';
+  if (layout.split()) {
+    out << "[tab-bands] " << (factory ? "factory" : "pinned") << '\n';
+    for (const Placement &p : layout.order)
+      out << (p.band == Band::Top ? "top" : p.band == Band::Bottom ? "bottom" : "primary") << ' ' << std::quoted(p.key) << '\n';
+  }
+  return out.str();
+}
+inline Layout parseLayout(const std::string &text) {
+  Layout layout;
+  std::istringstream in(text);
+  std::string key, membership;
+  while (in >> key && key != "[tab-bands]") layout.pins.push_back(key);
+  if (!(in >> membership) || (membership != "factory" && membership != "pinned")) return layout;
+  std::string band;
+  while (in >> band >> std::quoted(key)) {
+    if (band != "primary" && band != "top" && band != "bottom") continue;
+    key = current(key);
+    if (!key.empty() && layout.find(key) == layout.order.end())
+      layout.order.push_back({key, band == "top" ? Band::Top : band == "bottom" ? Band::Bottom : Band::Primary});
+  }
+  if (layout.split() && membership == "factory") layout.pins.clear();
+  return layout;
 }
 /* LB / RB: the tab after (dir > 0) or before `current` among those seen, in the row's order, skipping those that do not open (grey); round
    past the ends. One press is always one tab: from a page not in the row, the first (RB) or the last (LB). -1 with none that opens */

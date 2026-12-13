@@ -11,6 +11,82 @@ static void check(bool ok, const char *what) {
   if (!ok) failures++;
 }
 
+static void checkBands() {
+  namespace P = pinnedtabs;
+  using S = P::Side;
+  using Ids = std::vector<int>;
+  const int display = P::tabOf("3d");
+  const std::vector<P::Tab> tabs = {{display, P::kDisplayKey}, {1, "juegos"}, {2, "integraciones"},
+                                    {3, "ajustes"}, {81, "plugin:test:lights"}, {7, "gamepad"}};
+  const auto factory = P::defaults(true);
+  P::Layout layout = P::parseLayout("3d juegos\tintegraciones ajustes\n");
+  Ids all, top, bottom;
+  auto project = [&](S primary) { layout.project(tabs, primary, all, top, bottom); };
+  project(S::Right);
+  check(!layout.split() && P::normal(layout.pins) == factory && all == Ids{display, 1, 2, 3, 81, 7} && top.empty() && bottom.empty(),
+        "old pin files leave the original row intact");
+  check(!layout.moveTab(tabs, 1, int(S::Right), -1, S::Right) && !layout.moveTab(tabs, -2, int(S::Bottom), -1, S::Right) && !layout.split(),
+        "only a horizontal drop of an existing tab can start a split");
+  for (S primary : {S::Left, S::Right, S::Top, S::Bottom}) {
+    layout.order.clear();
+    check(layout.moveTab(tabs, 1, int(S::Bottom), -1, primary), "first drop onto the bottom");
+    project(primary);
+    check(top.empty() && bottom == Ids{1} && all == Ids{display, 2, 3, 81, 7, 1} && layout.bandOf("integraciones") == P::Band::Primary,
+          "untouched tabs inherit each of the four original edges");
+  }
+  layout.moveTab(tabs, 3, int(S::Top), -1, S::Right);
+  layout.moveTab(tabs, 7, int(S::Bottom), 1, S::Right);
+  layout.moveTab(tabs, 81, int(S::Top), 3, S::Right);
+  project(S::Right);
+  check(all == Ids{81, 3, display, 2, 7, 1} && top == Ids{81, 3} && bottom == Ids{7, 1},
+        "plugins and the controller can be inserted before another tab on either band");
+  check(!layout.moveTab(tabs, 3, int(S::Left), -1, S::Right) && !layout.moveTab(tabs, 3, 99, -1, S::Right),
+        "an individual tab cannot create another side column");
+  layout.moveTab(tabs, 7, int(S::Right), 2, S::Right);
+  project(S::Right);
+  check(all == Ids{81, 3, display, 7, 2, 1} && bottom == Ids{1}, "returning to the current column restores inheritance at the anchor");
+  layout.moveTab(tabs, display, int(S::Right), -1, S::Right);
+  project(S::Right);
+  check(all == Ids{81, 3, 7, 2, display, 1}, "reordering within the inherited column");
+  project(S::Top);
+  layout.moveTab(tabs, 81, int(S::Top), 2, S::Top);
+  project(S::Top);
+  check(all == Ids{7, 81, 2, 3, display, 1} && top == Ids{81, 3} && bottom == Ids{1},
+        "moving the primary row to the top interleaves inherited and explicit tabs");
+  layout.moveTab(tabs, 1, int(S::Bottom), 2, S::Bottom);
+  project(S::Bottom);
+  check(all == Ids{81, 3, 7, 1, 2, display} && top == Ids{81, 3} && bottom == Ids{1},
+        "moving the primary row to the bottom keeps explicit top tabs docked and accepts inherited anchors");
+
+  const auto saved = P::formatLayout(layout, factory);
+  layout = P::parseLayout(saved);
+  check(P::formatLayout(layout, factory) == saved && P::normal(layout.pins) == factory, "reload preserves both band order and the legacy pin list");
+  const std::vector<P::Tab> other = {{1, "juegos"}, {2, "integraciones"}, {3, "ajustes"}, {81, "plugin:new:page"}};
+  layout.moveTab(other, 2, int(S::Top), 3, S::Right);
+  layout.project(other, S::Right, all, top, bottom);
+  check(all == Ids{2, 3, 81, 1} && top == Ids{2, 3} && bottom == Ids{1},
+        "an unavailable section, controller and plugin are omitted; a reused plugin number inherits its own placement");
+  auto back = tabs;
+  back[4].id = 95;
+  layout.project(back, S::Right, all, top, bottom);
+  check(all == Ids{95, 2, 3, 7, display, 1} && top == Ids{95, 2, 3},
+        "returning tabs keep their order after edits on another screen, even if a plugin changed number");
+
+  layout.remove("juegos");
+  layout.place("juegos", P::Band::Top, "ajustes", S::Right);
+  layout.place("juegos", P::Band::Top, "juegos", S::Right);
+  layout.project(back, S::Right, all, top, bottom);
+  check(std::count(all.begin(), all.end(), 1) == 1 && top == Ids{95, 2, 1, 3} && bottom.empty(),
+        "repinning and dropping on oneself keep a single entry");
+  auto implicit = P::parseLayout("juegos ajustes\n[tab-bands] factory\ntop \"3d\"\nbottom \"ajustes:display\"\n"
+                                 "primary \"ajustes\"\nbottom \"plugin:my:two words\"\n");
+  check(implicit.split() && implicit.pins.empty() && implicit.order.size() == 3 && implicit.bandOf(P::kDisplayKey) == P::Band::Top,
+        "factory membership stays dynamic and duplicate legacy aliases have a single placement");
+  check(P::parseLayout(P::formatLayout(implicit, factory)).bandOf("plugin:my:two words") == P::Band::Bottom,
+        "a stable plugin key can contain spaces");
+  check(P::formatLayout({}, factory).empty(), "reset removes both stored pins and placements");
+}
+
 int main() {
   namespace P = pinnedtabs;
   namespace S = settingssections;
@@ -61,6 +137,7 @@ int main() {
   V many = P::defaults(true);
   for (const char *k : {"ajustes:camera", "ajustes:smoothness", "ajustes:offload", "ajustes:plugins", "ajustes:smoke"}) P::toggle(many, k);
   check(P::full(many) && (int)many.size() == P::kMost && !P::toggle(many, "ajustes:interface"), "the row full: no more");
+  checkBands();
   std::printf("%s\n", failures ? "FAILED" : "all right");
   return failures ? 1 : 0;
 }
