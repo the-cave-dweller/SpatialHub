@@ -3688,7 +3688,20 @@ int cmdAjustes(int argc, char **argv) {
                           &generated, &inGame, &on, &mult, &adaptive, &screen, &pill2D, &scale) == 13) {
             live.scale = scale;
             const auto confirmed = viewer.find("fps_screen_confirmed");
-            live.fg.screenConfirmed = confirmed != viewer.end() && confirmed->second == "1";
+            if (confirmed != viewer.end() && confirmed->second == "1") {
+              live.fg.screenTotal = screen;
+              const auto classified = viewer.find("fps_screen_classified");
+              live.fg.screenConfirmed = classified == viewer.end() || classified->second == "1";
+            }
+            const auto simulation = viewer.find("game_simulation_fps");
+            if (simulation != viewer.end())
+              std::sscanf(simulation->second.c_str(), "%f", &live.fg.gameSimulationFps);
+            const auto gameOutput = viewer.find("game_output_fps");
+            if (gameOutput != viewer.end())
+              std::sscanf(gameOutput->second.c_str(), "%f", &live.fg.gameOutputFps);
+            const auto gameGenerated = viewer.find("game_generated_fps");
+            if (gameGenerated != viewer.end())
+              std::sscanf(gameGenerated->second.c_str(), "%f", &live.fg.gameGeneratedFps);
             const auto latency = viewer.find("viewer_latency_ms");
             if (live.fg.screenConfirmed && latency != viewer.end())
               std::sscanf(latency->second.c_str(), "%f", &live.fg.viewerLatencyMs);

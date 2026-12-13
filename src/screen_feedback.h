@@ -1,4 +1,4 @@
-// Count distinct Weft pictures in compositor-confirmed refreshes.
+// Count confirmed viewer presentations, and classify distinct Weft pictures when their identity is known.
 #pragma once
 
 #include "frame_trace.h"
@@ -69,7 +69,8 @@ class ScreenFeedback {
     while (!pending_.empty()) cancel(pending_.begin()->first);
     stamp_ = start_ = 0;
     lastPicture_ = {};
-    real_ = made_ = 0;
+    total_ = real_ = made_ = 0;
+    totalRate_ = -1.0f;
     realRate_ = madeRate_ = 0.0f;
     resetLatency();
   }
@@ -81,6 +82,7 @@ class ScreenFeedback {
     monotonic_ = false;
   }
 
+  float total() const { return recent() ? totalRate_ : -1.0f; }
   float real() const { return recent() ? realRate_ : 0.0f; }
   float latencyMs() const { return recent() ? latencyMs_ : -1.0f; }
   float generated() const { return recent() ? madeRate_ : 0.0f; }
@@ -114,7 +116,8 @@ class ScreenFeedback {
       if (next.order >= latest_.order) latest_ = next;
       return;
     }
-    if (stamp_ && stamp - stamp_ < 5000000000ULL) {
+    if (stamp_ && stamp - stamp_ < 2000000000ULL) {
+      ++total_;
       if (!latest_.sameImage(lastPicture_)) {
         if (latest_.generated) ++made_;
         else ++real_;
@@ -128,17 +131,19 @@ class ScreenFeedback {
       }
       const double seconds = double(stamp - start_) * 1e-9;
       if (seconds >= 1.0) {
+        totalRate_ = float(total_ / seconds);
         realRate_ = float(real_ / seconds);
         madeRate_ = float(made_ / seconds);
         latencyMs_ = latencySamples_ ? float(latencyTotalMs_ / latencySamples_) : -1.0f;
         latencyTotalMs_ = 0;
         latencySamples_ = 0;
         start_ = stamp;
-        real_ = made_ = 0;
+        total_ = real_ = made_ = 0;
       }
     } else {
       start_ = stamp;
-      real_ = made_ = 0;
+      total_ = real_ = made_ = 0;
+      totalRate_ = -1.0f;
       realRate_ = madeRate_ = 0.0f;
       lastPicture_ = {};
       resetLatency();
@@ -154,7 +159,8 @@ class ScreenFeedback {
   Picture latest_{}, lastPicture_{};
   uint64_t requestOrder_ = 0;
   uint64_t stamp_ = 0, start_ = 0;
-  unsigned real_ = 0, made_ = 0;
+  unsigned total_ = 0, real_ = 0, made_ = 0;
+  float totalRate_ = -1.0f;
   float realRate_ = 0.0f, madeRate_ = 0.0f;
   bool monotonic_ = false;
   double latencyTotalMs_ = 0.0;

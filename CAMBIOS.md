@@ -4,6 +4,12 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## 3.2.92
+
+- «Profundidad» muestra cuántos mapas se copian por segundo. Con la generación nativa de Cyberpunk verificada, el contador también distingue los cuadros generados dentro del juego y la salida del juego.
+
+- El visor normal muestra «Total en pantalla» cuando el compositor confirma los cuadros presentados, también con la generación de DLSS dentro del juego. El contador compacto usa este total como cifra principal.
+
 ## 3.2.90
 
 - Al iniciar Cyberpunk 2077 con el juego y el visor en tarjetas distintas, aparece un único consejo si Reflex está activo y el juego tiene apagada su generación de cuadros.

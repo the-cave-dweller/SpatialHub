@@ -1302,7 +1302,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   {
     char num[64];
     const auto &fg = ui.hud.state().fg;
-    std::snprintf(num, sizeof num, "%.1f", fg.screenConfirmed ? fg.enPantalla : g_fpsVisto);
+    std::snprintf(num, sizeof num, "%.1f", fg.screenTotal >= 0.0f ? fg.screenTotal : g_fpsVisto);
     s += std::string("fps = ") + num + "\n";
     std::snprintf(num, sizeof num, "%.3f", g_hzPanel);
     s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) how far ShaderBeam's Hz slider goes */
@@ -1376,10 +1376,12 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     char line[160];
     std::snprintf(line, sizeof line, "%d %.1f %.1f %d %.1f %.1f %d %d %d %d %.1f %d %.3f", hb.fpsModo, hb.fpsJuego, hb.fpsCapa,
                   hb.fg.medida ? 1 : 0, hb.fg.reales, hb.fg.generados, hb.fg.enJuego ? 1 : 0, hb.fg.puesta ? 1 : 0,
-                  hb.fg.multiplicador, hb.fg.adaptativa ? 1 : 0, hb.fg.enPantalla, hb.pastilla2D ? 1 : 0, ui.hud.scale());
+                  hb.fg.multiplicador, hb.fg.adaptativa ? 1 : 0, hb.fg.screenTotal >= 0.0f ? hb.fg.screenTotal : hb.fg.enPantalla, hb.pastilla2D ? 1 : 0, ui.hud.scale());
     if (hb.fg.screenConfirmed && hb.fg.viewerLatencyMs >= 0.0f)
       s += "viewer_latency_ms = " + std::to_string(hb.fg.viewerLatencyMs) + "\n";
-    s += hb.fg.screenConfirmed ? "fps_screen_confirmed = 1\n" : "fps_screen_confirmed = 0\n";
+    s += hb.fg.screenConfirmed ? "fps_screen_classified = 1\n" : "fps_screen_classified = 0\n";
+    s += hb.fg.screenTotal >= 0.0f ? "fps_screen_confirmed = 1\n" : "fps_screen_confirmed = 0\n";
+    if (hb.fg.screenTotal >= 0.0f) s += "fps_screen_total = " + std::to_string(hb.fg.screenTotal) + "\n";
     s += std::string("cuadro_fps = ") + line + "\n";
   }
   /* (v1.13) DLSS's depth: what is read, the FPS of the game and of the layer, and the game's HUD */
@@ -6736,7 +6738,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
   ScreenFeedback screenFeedback;
   if (ui.region.surf) screenFeedback.open(glfwGetWaylandDisplay(), ui.region.surf);
-  bool trackingWeft = false;
+  bool trackingOutput = false, trackingWeft = false;
 #endif
   bool desktopWaitBeforeCapture = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
@@ -8159,7 +8161,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             char b[512];
             std::snprintf(b, sizeof b, "%s: juego %.0f fps%s · %.1f mapas/s de %.1f ms%s · %.1f refrescos perdidos/s",
                           capaTxt.c_str(), dlss ? (double)red.fpsJuego() : ev.fuente / dur,
-                          dlss ? (" · capa " + std::to_string((int)std::lround(red.fpsCapa())) + " copias/s").c_str() : "",
+                          dlss ? (" · profundidad " + std::to_string((int)std::lround(red.fpsCapa())) + " mapas copiados/s").c_str() : "",
                           (double)(g_mapasHechos - ev.mapas0) / dur, mediana(ev.mapaMs),
                           dlss ? " (en la CPU)" : (" (red " + std::to_string((int)std::lround(mediana(ev.redMs))) + " ms)").c_str(),
                           ev.lentos / dur);
@@ -11704,7 +11706,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          pictures that reach the screen, real and generated */
       hs.fg.enPantalla = (deVideo || (fgOverGame && fgVideo.abierto())) && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
-      hs.fg.screenConfirmed = trackingWeft;
+      const float total = trackingOutput ? screenFeedback.total() : -1.0f;
+      hs.fg.screenConfirmed = trackingWeft && total >= 0.0f;
+      const float screenTotal = hs.fg.screenConfirmed ? screenFeedback.real() + screenFeedback.generated() : total;
+      if (std::lround(screenTotal) != std::lround(hs.fg.screenTotal)) ui.inputChanged = true;
+      hs.fg.screenTotal = screenTotal;
       hs.fg.viewerLatencyMs = trackingWeft ? screenFeedback.latencyMs() : -1.0f;
       if (trackingWeft) {
         hs.fg.reales = screenFeedback.real();
@@ -13187,13 +13193,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     frame_trace::Presented presented;
     neuralLook();   /* (2.7.5) a picture that stands still follows its settings and the hand-off too */
 #ifdef HAVE_PRESENTATION_FEEDBACK
-    const bool measureOutput = screenFeedback.available() && fgOverGame && fgVideo.abierto() &&
+    const bool classifyWeft = screenFeedback.available() && fgOverGame && fgVideo.abierto() &&
                                fgVideo.engine() == FgVideo::Engine::Weft && g_turnFg;
-    if (trackingWeft && !measureOutput) screenFeedback.reset();
-    trackingWeft = measureOutput;
+    const auto &hud = ui.hud.state();
+    const bool measureOutput = screenFeedback.available() && (classifyWeft || (hud.fpsCuadro && hud.fpsModo != 0));
+    if (measureOutput != trackingOutput || classifyWeft != trackingWeft) screenFeedback.reset();
+    trackingOutput = measureOutput;
+    trackingWeft = classifyWeft;
     struct wp_presentation_feedback *feedback = nullptr;
     VkWeave::BeforePresent beforePresent;
-    if (trackingWeft) {
+    if (trackingOutput) {
       beforePresent = [&](const frame_trace::Presented &frame) {
         auto fallback = g_pictures;
         fallback.turn(g_turnView, g_turnNew, g_turnHeld);
@@ -13463,7 +13472,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         {
           const Hud::State &hsF = ui.hud.state();
           if (hsF.fpsModo == 1)
-            std::printf("[cuadrito] DLSS · juego %.0f fps · capa %.0f fps · llegan %.0f%s\n", hsF.fpsJuego, hsF.fpsCapa, hsF.fg.enPantalla,
+            std::printf("[fps] DLSS · game %.0f fps · depth %.0f maps/s · incoming %.0f%s\n", hsF.fpsJuego, hsF.fpsCapa, hsF.fg.enPantalla,
                         hsF.fpsCuadro ? "" : " (oculto en los ajustes)");
           else if (hsF.fpsModo == 2)
             std::printf("[cuadrito] %s · %.0f fps arrive%s%s\n", hsF.pastilla2D ? "ShaderHub" : "stock model", hsF.fpsJuego,

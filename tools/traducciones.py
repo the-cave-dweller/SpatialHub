@@ -6,6 +6,7 @@ T = {
 "No volver a preguntar": ("Don't ask again", "Ne plus demander", "Nicht mehr fragen", "不再询问", "今後確認しない"),
 "Plano de apoyo": ("Screen plane", "Plan d'appui", "Bildebene", "支撑平面", "基準面"),
 "Profundidad": ("Depth", "Profondeur", "Tiefe", "深度", "奥行き"),
+"mapas/s": ("maps/s", "cartes/s", "Karten/s", "张/秒", "枚/秒"),
 "Salida": ("Pop-out", "Jaillissement", "Pop-out", "出屏", "飛び出し"),
 "Ctrl+Shift+  1 el 3D · 3/4 {} · 5/6 salida · F1 oculta · Esc sale": ("Ctrl+Shift+  1 3D · 3/4 {} · 5/6 pop-out · F1 hides · Esc exits", "Ctrl+Maj+  1 la 3D · 3/4 {} · 5/6 jaillissement · F1 masque · Échap quitte", "Strg+Umschalt+  1 3D · 3/4 {} · 5/6 Pop-out · F1 ausblenden · Esc beendet", "Ctrl+Shift+  1 开关3D · 3/4 {} · 5/6 出屏 · F1 隐藏 · Esc 退出", "Ctrl+Shift+  1 3D · 3/4 {} · 5/6 飛び出し · F1 隠す · Esc 終了"),
 "plano": ("plane", "plan", "Ebene", "平面", "基準面"),

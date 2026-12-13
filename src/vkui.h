@@ -788,6 +788,7 @@ public:
          Weft makes, what each one costs the card (milliseconds; 0 = not measured), and, presenting just in time, the margin it
          keeps (milliseconds) and the refreshes it had to repeat. `weftLive`: it is generating now */
       float viewerLatencyMs = -1.0f;  /* source timestamp to confirmed presentation */
+      float screenTotal = -1.0f;   /* Confirmed viewer FPS, including when the input has native frame generation. */
       bool screenConfirmed = false;   /* measured from compositor presentation feedback */
       bool weftLive = false, weftJit = false;
       float weftReal = 0.0f, weftMade = 0.0f, weftCost = 0.0f, weftMargin = 0.0f;

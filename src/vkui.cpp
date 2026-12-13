@@ -2316,21 +2316,23 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
   const bool generando = cuenta && cGenerados > 0.5f;
   /* (2.6.17) what is on screen: with MAKO, its real and generated ones together; with Weft, the pictures the viewer showed, as
      filling to the refresh shows only some of the real ones (a game at 30 on a CRT at 75: 30 real, 60 generated, 75 on screen) */
-  const float onScreen = st_.fg.screenConfirmed ? st_.fg.enPantalla : st_.fg.weftLive && !deVideo && st_.fg.enPantalla > 0.5f ? st_.fg.enPantalla : cReales + cGenerados;
+  const bool hasScreenTotal = st_.fg.screenTotal >= 0.0f;
+  const float onScreen = hasScreenTotal ? st_.fg.screenTotal : st_.fg.screenConfirmed ? st_.fg.enPantalla : st_.fg.weftLive && !deVideo && st_.fg.enPantalla > 0.5f ? st_.fg.enPantalla : cReales + cGenerados;
   if (estilo >= 1 && estilo <= 3) {
     if (st_.fpsModo == 0 && !cuenta) return;
     char nP[16], nR[16], nG[16];
-    std::snprintf(nP, sizeof nP, "%d", (int)std::lround(deVideo && generando ? st_.fg.enPantalla : cuenta ? onScreen : st_.fpsJuego));
+    std::snprintf(nP, sizeof nP, "%d", (int)std::lround(hasScreenTotal ? onScreen : deVideo && generando ? st_.fg.enPantalla : cuenta ? onScreen : st_.fpsJuego));
     std::snprintf(nR, sizeof nR, "%d", (int)std::lround(cReales));
     std::snprintf(nG, sizeof nG, "%d", (int)std::lround(cGenerados));
     const float fr = Hud::canal(pal_.barra, 0), fg = Hud::canal(pal_.barra, 1), fb = Hud::canal(pal_.barra, 2);
     const float extra = orilla ? 8.0f : 0.0f;
     /* (v1.40) lighter than the mode's accent; the blue was forced to 1, and the amber and the red came out pink */
     const float light[3] = {std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.25f), std::min(1.0f, accent[2] + 0.22f)};
+    const char *headlineLabel = hasScreenTotal ? idioma::tr("Total en pantalla") : "fps";
     if (estilo == 3) {   /* compact: one line against the top */
-      const std::string det = generando ? std::string(nR) + " + " + nG : (dlss ? std::string(idioma::tr("Capa")) + " " + nc : std::string());
+      const std::string det = generando ? std::string(nR) + " + " + nG : (dlss ? std::string(idioma::tr("Profundidad")) + " " + nc + " " + idioma::tr("mapas/s") : std::string());
       const float tam = 13.0f, chico = 10.5f, alto = 26.0f;
-      const float w = 10.0f + textWidth(nP, tam) + 4.0f + textWidth("fps", chico) + (det.empty() ? 0.0f : 10.0f + textWidth(det, chico)) + 10.0f;
+      const float w = 10.0f + textWidth(nP, tam) + 4.0f + textWidth(headlineLabel, chico) + (det.empty() ? 0.0f : 10.0f + textWidth(det, chico)) + 10.0f;
       const float bx = xDer - w;
       if (bx < 8.0f) return;
       mask9({bx, y0 - top, w + extra, alto + top}, 1, 8.0f, fr, fg, fb, 0.94f);
@@ -2338,8 +2340,8 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       float x = bx + 10.0f;
       text(nP, x, y0 + 6.0f, tam, ink[0], ink[1], ink[2], ink[3]);
       x += textWidth(nP, tam) + 4.0f;
-      text("fps", x, y0 + 8.5f, chico, dim[0], dim[1], dim[2], dim[3]);
-      x += textWidth("fps", chico) + 10.0f;
+      text(headlineLabel, x, y0 + 8.5f, chico, dim[0], dim[1], dim[2], dim[3]);
+      x += textWidth(headlineLabel, chico) + 10.0f;
       if (!det.empty()) text(det, x, y0 + 8.5f, chico, light[0], light[1], light[2], 0.95f);
       drawFpsHint(orilla);
       return;
@@ -2351,7 +2353,8 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       mask9({bx, y0 - top, lado + extra, lado + top}, 1, 8.0f, fr, fg, fb, 0.94f);
       cuadroFps_ = {bx, y0, lado + extra, lado};
       text(nP, cx, y0 + (det.empty() ? 16.0f : 9.0f), 28.0f, ink[0], ink[1], ink[2], ink[3], true);
-      text("fps", cx, y0 + (det.empty() ? 50.0f : 42.0f), 11.0f, dim[0], dim[1], dim[2], dim[3], true);
+      const float labelSize = 11.0f * std::min(1.0f, (lado - 8.0f) / std::max(1.0f, textWidth(headlineLabel, 11.0f)));
+      text(headlineLabel, cx, y0 + (det.empty() ? 50.0f : 42.0f), labelSize, dim[0], dim[1], dim[2], dim[3], true);
       if (!det.empty()) text(det, cx, y0 + 59.0f, 10.5f, light[0], light[1], light[2], 0.95f, true);
       drawFpsHint(orilla);
       return;
@@ -2360,13 +2363,13 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
        in dark tiles (like the drop-down's) */
     struct Tesela { std::string num, rot; bool acento; };
     std::vector<Tesela> ts;
-    ts.push_back({nP, "fps", true});
+    ts.push_back({nP, headlineLabel, true});
     /* (3.0.12) and the generated frames' share of what is shown (lsfg-vk-experimental's policy matrix reports it: the more of them,
        the more any artifact is on screen) */
     const int shareNow = (int)std::lround(100.0f * cGenerados / std::max(1.0f, cReales + cGenerados));
     if (generando)
       ts.push_back({nR, idioma::tr(deVideo ? "Vídeo" : "Reales"), false}), ts.push_back({nG, idioma::trf("Generados · {} %", {std::to_string(shareNow)}), false});
-    else if (dlss) ts.push_back({nc, idioma::tr("Capa"), false});
+    else if (dlss) ts.push_back({nc, std::string(idioma::tr("Profundidad")) + " · " + idioma::tr("mapas/s"), false});
     const float tamN2 = 15.0f, tamR2 = 11.0f, tAlto = 32.0f, margen = 12.0f, entre = 8.0f;
     std::vector<float> anchos;
     float w = margen;
@@ -2402,7 +2405,7 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       /* (Rodolfo: «recuerda los cuadros totales en pantalla tambien, no solo video y generados») */
       char nt[16];
       std::snprintf(nt, sizeof nt, "%d", (int)std::lround(st_.fg.enPantalla));
-      filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
+      if (!hasScreenTotal) filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
     }
   } else if (basico && cuenta && !generando && !st_.fg.screenConfirmed) {
     char nb[16];
@@ -2410,16 +2413,23 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     filas.push_back({idioma::tr("Juego"), {{nb, "fps"}}});
   } else if (st_.fpsModo != 0 && !cuenta) {
     filas.push_back({idioma::tr("Juego"), {{nj, "fps"}}});
-    if (dlss && !basico) filas.push_back({idioma::tr("Capa"), {{nc, "fps"}}});
     /* (v1.18) with MAKO's frame generation in the game: what reaches the screen. MEASURED with the Vulkan loader: MAKO goes
        below SpatialHub's layer, so «Juego» (the frames the layer sees) are the real ones and the generated ones are only
        seen here, in those that reach the viewer through the capture */
-    if (dlss && st_.fg.enJuego && st_.fg.puesta && st_.fg.enPantalla > 0.5f && st_.fg.reales <= 0.5f) {
+    if (!hasScreenTotal && dlss && st_.fg.enJuego && st_.fg.puesta && st_.fg.enPantalla > 0.5f && st_.fg.reales <= 0.5f) {
       char np[16];
       std::snprintf(np, sizeof np, "%d", (int)std::lround(st_.fg.enPantalla));
       filas.push_back({idioma::tr("En pantalla"), {{np, "fps"}}});
     }
   }
+  if (dlss && !basico)
+    filas.push_back({idioma::tr("Profundidad"), {{nc, idioma::tr("mapas/s")}}});
+  const bool nativeGeneration = st_.fg.gameGeneratedFps > 0.5f;
+  if (!deVideo && nativeGeneration)
+    filas.push_back({idioma::tr("Generados en el juego"), {{std::to_string(std::lround(st_.fg.gameGeneratedFps)), "fps"}}});
+  if (!deVideo && st_.fg.gameOutputFps >= 0.0f &&
+      (nativeGeneration || (st_.fg.gameSimulationFps >= 0.0f && st_.fg.gameOutputFps > st_.fg.gameSimulationFps + 2.0f)))
+    filas.push_back({idioma::tr("Salida del juego"), {{std::to_string(std::lround(st_.fg.gameOutputFps)), "fps"}}});
   /* (v1.18) with MAKO's counter (the layer above MAKO and the counter below, like vkDaedalus's): the game's frames and
      those MAKO generates, each second */
   if (!deVideo && cuenta && (st_.fg.screenConfirmed || !(basico && !generando))) {
@@ -2433,12 +2443,16 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
        real and two generated */
     char nt[16];
     std::snprintf(nt, sizeof nt, "%d", (int)std::lround(onScreen));
-    filas.push_back({st_.fg.screenConfirmed ? idioma::tr("Total en pantalla") : idioma::tr("En pantalla"), {{nt, "fps"}}});
+    if (!hasScreenTotal) filas.push_back({st_.fg.screenConfirmed ? idioma::tr("Total en pantalla") : idioma::tr("En pantalla"), {{nt, "fps"}}});
     if (st_.fg.screenConfirmed && st_.fg.viewerLatencyMs >= 0.0f) {
       char latency[24];
       std::snprintf(latency, sizeof latency, "%.1f", st_.fg.viewerLatencyMs);
       filas.push_back({idioma::tr("Latencia del visor"), {{latency, "ms"}}});
     }
+  }
+  if (hasScreenTotal) {
+    const auto fps = std::to_string(std::lround(onScreen));
+    filas.push_back({idioma::tr("Total en pantalla"), {{fps, "fps"}}});
   }
   if (!basico && !deVideo)
     for (const State::FilaMonitor &m : st_.monitor) {
