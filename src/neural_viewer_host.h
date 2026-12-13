@@ -219,8 +219,7 @@ inline const char *moduleIntervalLine(bool reuseEdits) { return reuseEdits ? "mo
 
 /* Resolve the exact stream sent to the module, including a game's look handed to the viewer.
    The plugin decides whether the current frame can use the depth-selective pass. */
-inline const char *moduleContrastLine(const neuralown::Lines &lines, bool enabled) {
-  if (!enabled) return "";
+inline bool usesDepthFoveation(const neuralown::Lines &lines) {
   bool foveated = false;
   int follow = neuralfovea::Depth;   /* the viewer module's default */
   for (const auto &[k, v] : lines) {
@@ -229,12 +228,12 @@ inline const char *moduleContrastLine(const neuralown::Lines &lines, bool enable
     else if (k == "foveated_near" && v == "1") follow = neuralfovea::Depth;
     else if (k == "foveated_near" && v == "0" && follow == neuralfovea::Depth) follow = neuralfovea::Motion;
   }
-  return foveated && follow == neuralfovea::Depth ? "foveated_contrast = 1\n" : "";
+  return foveated && follow == neuralfovea::Depth;
 }
 
 /* The viewer owns the cache and contrast preferences. */
 inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string(),
-                               bool contrastSupported = false) {
+                               bool contrastSupported = false, bool *depthFoveation = nullptr) {
   const neuralown::Lines lines = linesOf(text, section);
   std::string out;
   bool reuseEdits = false, contrast = false;
@@ -244,14 +243,16 @@ inline std::string moduleLines(const std::string &text, const std::string &secti
     else if (!moduleIntervalKey(k) && k != "aside" && !neuralcompare::oldLookKey(k)) out += k + " = " + v + "\n";
   }
   out += moduleIntervalLine(reuseEdits);
-  out += moduleContrastLine(lines, contrastSupported && contrast && viewerSection(section));
+  const bool needsDepth = usesDepthFoveation(lines);
+  if (depthFoveation) *depthFoveation = needsDepth;
+  if (needsDepth && contrastSupported && contrast && viewerSection(section)) out += "foveated_contrast = 1\n";
   if (!aside.empty()) out += "aside = " + aside + "\n";
   return out;
 }
 
 /* A game hands the viewer its effective look and gets flow history. Quality preferences still come from the viewer page. */
 inline std::string handoffModuleLines(const std::string &text, const std::string &app, const std::string &monitor,
-                                      const Settings &viewer, const std::string &aside, bool contrastSupported) {
+                                      const Settings &viewer, const std::string &aside, bool contrastSupported, bool *depthFoveation = nullptr) {
   const auto all = neuralown::sections(text);
   neuralown::Lines look;
   std::string out = "enabled = 1\nhistory = flow\n";
@@ -265,7 +266,9 @@ inline std::string handoffModuleLines(const std::string &text, const std::string
             out += k + " = " + v + "\n";
           }
   out += moduleIntervalLine(viewer.reuseEdits);
-  out += moduleContrastLine(look, contrastSupported && viewer.contrast);
+  const bool needsDepth = usesDepthFoveation(look);
+  if (depthFoveation) *depthFoveation = needsDepth;
+  if (needsDepth && contrastSupported && viewer.contrast) out += "foveated_contrast = 1\n";
   if (!aside.empty()) out += "aside = " + aside + "\n";
   return out;
 }

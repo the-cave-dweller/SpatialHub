@@ -64,6 +64,7 @@ public:
   }
   const std::string &output() const { return output_; }
   /* this content's pass would record now: on, and not standing aside */
+  bool wantsDepth(int content) const { return wants(content) && depthFoveation_[content]; }
   bool wants(int content) const { return running() && content >= 0 && content < 3 && enabled_[content] && aside_.empty(); }
   /* the settings or the aside changed since the caller last asked: a picture that stands still is to be made again */
   uint64_t settingsSerial() const { return settingsSerial_; }
@@ -118,6 +119,7 @@ private:
   bool pairFresh_ = true, havePrevious_ = false, flowBroken_ = false;
 
   /* the settings */
+  bool depthFoveation_[3] = {};
   bool enabled_[3] = {false, false, false}, history_[3] = {false, false, false};
   std::string aside_, gameKey_, configText_;
   double lookedAt_ = -10.0;

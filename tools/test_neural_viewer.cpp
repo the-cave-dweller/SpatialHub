@@ -166,6 +166,13 @@ int main() {
       const std::string handed = "[default]\nfoveated = 1\nfoveated_follow = motion\nfoveated_contrast = 1\n"
                                  "[1091500@CRT]\nfoveated_follow = depth\nfoveated_faces = 0\n";
       const Settings viewerChoice = parse(optedIn, monitor);
+      bool depthDemand = false;
+      moduleLines(optedIn, monitor, "", true, &depthDemand);
+      require(depthDemand, "a flat viewer supplies the same depth foveation as a stereo viewer");
+      handoffModuleLines(handed, "1091500", "other", viewerChoice, "", true, &depthDemand);
+      require(!depthDemand, "motion foveation keeps the flat depth pipeline idle");
+      handoffModuleLines(handed, "1091500", "CRT", viewerChoice, "", false, &depthDemand);
+      require(depthDemand, "a handed-off depth look requests a map even without contrast");
       Settings restyled = viewerChoice;
       wear(restyled, {{"style", "cinematic"}});
       require(restyled.contrast && restyled.style == 2 && parse(withSection(optedIn, monitor, restyled), monitor).contrast,

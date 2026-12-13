@@ -3,6 +3,10 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.76 · Foveado en 2D y 3D normal
+
+- El visor 2D también prepara la profundidad cuando el perfil neuronal usa «Profundidad y caras», incluso si los efectos de color no la piden. Así puede usar el foveado por profundidad y el contraste con el mismo perfil que el visor 3D. La reutilización temporal sigue su ajuste propio en ambos modos.
+
 ## Versión 3.2.74 · Vista previa neuronal en juegos
 
 - Al abrir el panel de efectos, el visor mantiene el renderizado neuronal activo y permite deslizar la división entre el original y el modelo. Si una pasada tarda más, la vista previa espera al siguiente cuadro procesado. Al cerrar el panel, el juego recupera su ajuste de latencia.

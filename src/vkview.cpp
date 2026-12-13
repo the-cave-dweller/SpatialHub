@@ -10567,6 +10567,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     bool redHaceFalta = true;
     if (esShaderHub) {
       redHaceFalta = wv.efectosConProfundidad() || ui.verProfundidad || ui.compactDepth;
+#ifdef HAVE_CAPTURE
+      if (!redHaceFalta) redHaceFalta = neuralStage.wantsDepth(neuralContent());
+#endif
       if (redHaceFalta && convPendiente) {   /* the first time it is needed: it is loaded now */
         convPendiente = false;
         std::string e;

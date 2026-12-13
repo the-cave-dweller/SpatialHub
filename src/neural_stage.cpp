@@ -225,13 +225,16 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     const std::string section = neuralviewer::sectionOf(c, c == neuralviewer::Game ? gameKey : std::string(), c == neuralviewer::Desktop ? std::string() : screen_);
     const neuralviewer::Settings s = neuralviewer::parse(configText_, section);
     enabled_[c] = s.enabled, history_[c] = s.history != 0;
+    bool needsDepth = false;
+    std::string lines;
     if (c == neuralviewer::Game && handed_ && !s.enabled) {
-      const std::string lines = neuralviewer::handoffModuleLines(configText_, gameKey, monitorKey_, s, aside, contrastSupported);
+      lines = neuralviewer::handoffModuleLines(configText_, gameKey, monitorKey_, s, aside, contrastSupported, &needsDepth);
       enabled_[c] = true, history_[c] = true;
-      plugin_->configure(self_, (uint32_t)c, lines.c_str());
-      continue;
+    } else {
+      lines = neuralviewer::moduleLines(configText_, section, aside, contrastSupported, &needsDepth);
     }
-    plugin_->configure(self_, (uint32_t)c, neuralviewer::moduleLines(configText_, section, aside, contrastSupported).c_str());
+    depthFoveation_[c] = needsDepth && plugin_->version && neuralviewer::versionAtLeast(plugin_->version, 0, 5, 19);
+    plugin_->configure(self_, (uint32_t)c, lines.c_str());
   }
 }
 
