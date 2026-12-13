@@ -1421,8 +1421,12 @@ void VkWeave::neuralDropAll() {
   lastWeaveMs_ = 0.0;
 }
 
+bool VkWeave::gameNeuralPreview() const {
+  return effectsPanelPreview_ && neuralContent_ == neuralviewer::Game && neural_ && neural_->wants(neuralContent_);
+}
+
 bool VkWeave::explicitNeural() const {
-  return directHz_ >= 0.0 && neuralContent_ == neuralviewer::Game && neural_ && neural_->gameHandoff() == neuraloffload::ViewerHandoff::Explicit;
+  return directHz_ >= 0.0 && !gameNeuralPreview() && neuralContent_ == neuralviewer::Game && neural_ && neural_->gameHandoff() == neuraloffload::ViewerHandoff::Explicit;
 }
 
 void VkWeave::setNeuralContent(int content, double directHz) {
@@ -1432,6 +1436,9 @@ void VkWeave::setNeuralContent(int content, double directHz) {
 }
 
 bool VkWeave::neuralAcceptCapture(frame_trace::Time received) {
+  // Keep presenting the edited image while the preview pass is in flight.
+  // The capture transport retains the newest original until the viewer is ready.
+  if (gameNeuralPreview()) return neural_->finished(neural_->lastRun());
   if (!originalTimeline_.active()) return true;
   using namespace std::chrono;
   using neuralviewer::PassAction;
@@ -1487,7 +1494,7 @@ bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
     neuralRelease(false);   /* this frame goes as it came: no picture of the pass is the one shown any more */
     return false;
   }
-  const bool direct = directHz_ >= 0.0;
+  const bool direct = directHz_ >= 0.0 && !gameNeuralPreview();
   const float split = neuralLine(next_.w, next_.h);
   const neuralviewer::DirectPassKey key{neural_->settingsSerial(), next_.w, next_.h, split >= 0.0f, static_cast<int>(format)};
   const auto at = frame_trace::Clock::now();
@@ -1529,6 +1536,7 @@ bool VkWeave::neuralSource(int content, VkFormat format, bool cut) {
   }
   next_ = target->img, nextCapture_.neuralEdited = true, neuralShown_ = true;
   if (explicitMode) originalTimeline_.editedAt = now;
+  if (gameNeuralPreview()) passAction_ = neuralviewer::PassAction::Edit;
   neuralSplit_ = split, neuralSerial_ = neural_->settingsSerial(), neuralRuns_++;
   return true;
 }
@@ -1537,7 +1545,7 @@ std::string VkWeave::neuralGameStatus() const {
   if (neuralContent_ != neuralviewer::Game) return {};
   using Handoff = neuraloffload::ViewerHandoff;
   const char *policy = !neural_ ? "off" : neural_->gameHandoff() == Handoff::Waiting ? "waiting-display" :
-      explicitNeural() ? "explicit-source" : directHz_ >= 0.0 ? "refresh" : "viewer";
+      gameNeuralPreview() ? "effects-preview" : explicitNeural() ? "explicit-source" : directHz_ >= 0.0 ? "refresh" : "viewer";
   char line[640];
   std::snprintf(line, sizeof line,
                 "neural_game_policy = %s\nneural_game_stream = %s\nneural_game_action = %s\n"
@@ -1556,7 +1564,10 @@ std::string VkWeave::neuralGameStatus() const {
 void VkWeave::neuralRefresh() {
   if (!neural_ || !neural_->running() || neuralContent_ < 0) return;
   /* Direct games spend spare time only on a new original. Still allow restoring the original when switched off. */
-  if (directHz_ >= 0.0 && (!neuralShown_ || neural_->wants(neuralContent_))) return;
+  if (gameNeuralPreview() && !neural_->finished(neural_->lastRun())) return;
+  // A paused game must also redraw when its comparison line moves or closes.
+  const bool removeSplit = neuralShown_ && neuralSplit_ >= 0.0f && !effectsPanelPreview_;
+  if (directHz_ >= 0.0 && !gameNeuralPreview() && !removeSplit && (!neuralShown_ || neural_->wants(neuralContent_))) return;
   if (!neuralShown_) {
     /* THE FRAME SHOWN CAME IN AS IT ARRIVED (the network was not ready, or the pass was off) and it is still the newest one:
        the pass on it now, if it may. Asked ten times a second at most */
@@ -1599,10 +1610,10 @@ void VkWeave::neuralRefresh() {
     neuralCame_ = last.img.img, neuralCameFormat_ = last.format;   /* and it is taken again if the pass comes back while it stands */
     return;
   }
-  neuralSerial_ = neural_->settingsSerial(), neuralSplit_ = split;   /* whether it runs or not: not asked again for the same reason */
   NeuralOut *target = neuralTarget(last.img.w, last.img.h, last.format);
   if (!target || !neural_->run(last.img, last.format, target->img, target->fresh, neuralContent_, split, false, neuralDepth())) return;
   target->fresh = false, target->writer = neural_->lastRun();
+  neuralSerial_ = neural_->settingsSerial(), neuralSplit_ = split;
   neuralRaws_.back().run = neural_->lastRun();
   next_ = target->img, nextMemoryFormat_ = VK_FORMAT_UNDEFINED, nextCapture_ = last.capture, nextPooled_ = true;
   nextCapture_.neuralEdited = true;

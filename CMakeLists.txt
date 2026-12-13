@@ -208,6 +208,13 @@ if(WAYLAND_CLIENT_FOUND)
     get_filename_component(PLASMA_PROTO_DIR ${PLASMA_WM_XML} DIRECTORY)
     set(PROTO_XML_plasma-window-management ${PLASMA_PROTO_DIR}/plasma-window-management.xml)
     set(PROTO_XML_zkde-screencast-unstable-v1 ${PLASMA_PROTO_DIR}/zkde-screencast-unstable-v1.xml)
+    find_file(PRESENTATION_TIME_XML NAMES presentation-time.xml
+              PATHS /usr/share/wayland-protocols/stable/presentation-time /usr/local/share/wayland-protocols/stable/presentation-time)
+    if(PRESENTATION_TIME_XML)
+      set(PROTO_XML_presentation-time ${PRESENTATION_TIME_XML})
+      list(APPEND PROTO_PROTOCOLS presentation-time)
+      add_compile_definitions(HAVE_PRESENTATION_FEEDBACK=1)
+    endif()
     # (2.0) Plasma's shell: the place of Full 3D mode's window, above what is at full screen too
     if(EXISTS ${PLASMA_PROTO_DIR}/plasma-shell.xml)
       set(PROTO_XML_plasma-shell ${PLASMA_PROTO_DIR}/plasma-shell.xml)

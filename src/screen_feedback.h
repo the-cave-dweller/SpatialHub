@@ -1,0 +1,121 @@
+// Count distinct Weft pictures in compositor-confirmed refreshes.
+#pragma once
+
+#include <chrono>
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include "presentation-time-client-protocol.h"
+
+class ScreenFeedback {
+ public:
+  void open(wl_display *display, wl_surface *surface) {
+    if (!display || !surface) return;
+    surface_ = surface;
+    wl_registry *registry = wl_display_get_registry(display);
+    if (!registry) return;
+    static constexpr wl_registry_listener registryListener{
+      [](void *data, wl_registry *reg, uint32_t name, const char *iface, uint32_t) {
+        if (std::strcmp(iface, wp_presentation_interface.name) != 0) return;
+        auto &self = *static_cast<ScreenFeedback *>(data);
+        self.manager_ = static_cast<wp_presentation *>(wl_registry_bind(reg, name, &wp_presentation_interface, 1));
+        static constexpr wp_presentation_listener listener{[](void *, wp_presentation *, uint32_t) {}};
+        if (self.manager_) wp_presentation_add_listener(self.manager_, &listener, nullptr);
+      },
+      [](void *, wl_registry *, uint32_t) {}
+    };
+    wl_registry_add_listener(registry, &registryListener, this);
+    wl_display_roundtrip(display);
+    wl_registry_destroy(registry);
+  }
+
+  bool available() const { return manager_ != nullptr; }
+
+  struct wp_presentation_feedback *request(long picture, bool generated) {
+    if (!manager_ || pending_.size() >= 64) return nullptr;
+    auto *feedback = wp_presentation_feedback(manager_, surface_);
+    if (!feedback) return nullptr;
+    pending_[feedback] = {picture, generated};
+    static constexpr wp_presentation_feedback_listener listener{
+      [](void *, struct wp_presentation_feedback *, wl_output *) {},
+      [](void *data, struct wp_presentation_feedback *id, uint32_t hi, uint32_t lo, uint32_t ns,
+         uint32_t, uint32_t, uint32_t, uint32_t) {
+        auto &self = *static_cast<ScreenFeedback *>(data);
+        const uint64_t stamp = ((uint64_t(hi) << 32) | lo) * 1000000000ULL + ns;
+        self.presented(stamp, self.pending_.at(id));
+        self.cancel(id);
+      },
+      [](void *data, struct wp_presentation_feedback *id) { static_cast<ScreenFeedback *>(data)->cancel(id); }
+    };
+    wp_presentation_feedback_add_listener(feedback, &listener, this);
+    return feedback;
+  }
+
+  void cancel(struct wp_presentation_feedback *id) {
+    if (id && pending_.erase(id)) wp_presentation_feedback_destroy(id);
+  }
+
+  void reset() {
+    while (!pending_.empty()) cancel(pending_.begin()->first);
+    stamp_ = start_ = 0;
+    lastPicture_ = -1;
+    real_ = made_ = 0;
+    realRate_ = madeRate_ = 0.0f;
+  }
+
+  void close() {
+    reset();
+    if (manager_) wp_presentation_destroy(manager_);
+    manager_ = nullptr;
+  }
+
+  float real() const { return recent() ? realRate_ : 0.0f; }
+  float generated() const { return recent() ? madeRate_ : 0.0f; }
+
+ private:
+  struct Picture { long number; bool generated; };
+  using Clock = std::chrono::steady_clock;
+  bool recent() const { return Clock::now() - heard_ < std::chrono::seconds(2); }
+
+  void presented(uint64_t stamp, Picture next) {
+    if (stamp < stamp_) return;
+    // Several requests can land on the same surface commit in Mailbox. Only
+    // the newest candidate at that refresh can contribute a picture.
+    if (stamp == stamp_) {
+      if (next.number >= latest_.number) latest_ = next;
+      return;
+    }
+    if (stamp_ && stamp - stamp_ < 5000000000ULL) {
+      if (latest_.number != lastPicture_) {
+        if (latest_.generated) ++made_;
+        else ++real_;
+        lastPicture_ = latest_.number;
+      }
+      const double seconds = double(stamp - start_) * 1e-9;
+      if (seconds >= 1.0) {
+        realRate_ = float(real_ / seconds);
+        madeRate_ = float(made_ / seconds);
+        start_ = stamp;
+        real_ = made_ = 0;
+      }
+    } else {
+      start_ = stamp;
+      real_ = made_ = 0;
+      realRate_ = madeRate_ = 0.0f;
+      lastPicture_ = -1;
+    }
+    stamp_ = stamp;
+    latest_ = next;
+    heard_ = Clock::now();
+  }
+
+  wl_surface *surface_ = nullptr;
+  wp_presentation *manager_ = nullptr;
+  std::map<struct wp_presentation_feedback *, Picture> pending_;
+  Picture latest_{-1, false};
+  long lastPicture_ = -1;
+  uint64_t stamp_ = 0, start_ = 0;
+  unsigned real_ = 0, made_ = 0;
+  float realRate_ = 0.0f, madeRate_ = 0.0f;
+  Clock::time_point heard_{};
+};

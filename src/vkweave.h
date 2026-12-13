@@ -89,10 +89,11 @@ public:
      stays: the depth view), and the weave is painted even if the hole covers the screen */
   /* (3.0.32) `efectosEnteros`: two neural models on the line (neural_compare.h): the effects on the whole game and the line only
      dividing the models (neuralLine), so that both sides carry the same effects */
-  void ponerVista(float x, float y, float w, float h, float corte, bool soloIzquierda = false, bool efectosEnteros = false) {
+  void ponerVista(float x, float y, float w, float h, float corte, bool soloIzquierda = false, bool efectosEnteros = false, bool effectsPanel = false) {
     vista_[0] = x, vista_[1] = y, vista_[2] = w, vista_[3] = h, vista_[4] = corte;
     vistaSoloIzq_ = soloIzquierda && corte > 0.0f;
     vistaEfectosEnteros_ = efectosEnteros && !vistaSoloIzq_;
+    effectsPanelPreview_ = effectsPanel && w > 0.0f && h > 0.0f;
   }
   /* the newest real source (the one that arrived and has not yet gone through frame(), or the last one that did) */
   const VkImg *fuenteReal() const;
@@ -543,6 +544,7 @@ private:
   double directHz_ = -1.0;     /* refresh budget for direct or handed-off game frames; negative outside these paths, zero if unknown */
   bool directPassAllowed(const neuralviewer::DirectPassKey &key, double now, double ageMs);
   bool explicitNeural() const;
+  bool gameNeuralPreview() const;
   neuralviewer::DirectPassCost directPass_;
   neuralviewer::DirectPassKey timedKey_;
   bool directTimingPending_ = false;
@@ -592,6 +594,7 @@ private:
   bool efectosEnPantalla_ = true;                  /* (v1.18) */
   /* (v1.18) the effects view: the panel's hole, whether the swapchain lets its images be copied to, and the line's target */
   float vista_[5] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  bool effectsPanelPreview_ = false;
   bool vistaSoloIzq_ = false;
   bool vistaEfectosEnteros_ = false;   /* (3.0.32) ponerVista: the effects on both sides of the line */
   haz::Ajustes haz_;                               /* (v1.18) ShaderBeam */

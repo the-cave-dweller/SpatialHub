@@ -125,6 +125,9 @@
 #define GLFW_EXPOSE_NATIVE_WAYLAND 1
 #include <GLFW/glfw3native.h>
 #include <wayland-client.h>
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+#include "screen_feedback.h"
+#endif
 #else
 struct wl_compositor;
 struct wl_surface;
@@ -6674,6 +6677,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   std::array<int, 5> tracedMode{};
 #endif
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+  ScreenFeedback screenFeedback;
+  if (ui.region.surf) screenFeedback.open(glfwGetWaylandDisplay(), ui.region.surf);
+  bool trackingWeft = false;
+#endif
   bool desktopWaitBeforeCapture = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
     wv.pollDirectHost();
@@ -7323,7 +7331,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (2.7.5) and the Full 3D viewer, for the desktop's page: the same line divides its neural pass (VkWeave::neuralLine), and
            left of it the desktop is painted as it is captured. Only the plain view: the depth and ShaderBeam views are a game's */
         bool hayVista = (mediaEffectsAllowed || opts.desktop) && efectos::vistaPedida(&vx, &vy, &vw, &vh, &vc, &vSoloIzq, &vModo);
-        if (hayVista && opts.desktop && !mediaEffectsAllowed && vModo != 0 && vModo != 3) hayVista = false, vSoloIzq = false, vModo = 0;
+        if (hayVista && opts.desktop && !mediaEffectsAllowed && vModo != 0 && vModo != 3 && vModo != efectos::kEffectsPanelWipe) hayVista = false, vSoloIzq = false, vModo = 0;
         /* ODYSSEYVK_VISTA_PRUEBA="x y ancho alto raya solo" (workshop, v1.23): the view as if the panel asked for it,
            without its file (which belongs to the real runtime folder): to try it in the separate compositor */
         if (static const char *vp = entornoOdyssey("ODYSSEYVK_VISTA_PRUEBA"); vp) {
@@ -7344,7 +7352,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           if (z != wv.zonaHaz()) wv.ponerZonaHaz(z), ui.inputChanged = true;
         }
-        if (hayVista) wv.ponerVista(vx, vy, vw, vh, vc, vSoloIzq, vModo == 3);   /* (3.0.32) 3: the effects on both sides */
+        if (hayVista) wv.ponerVista(vx, vy, vw, vh, vc, vSoloIzq, vModo == 3, vModo == efectos::kEffectsPanelWipe || vModo == 3);
         else wv.ponerVista(0.0f, 0.0f, 0.0f, 0.0f, 0.0f);
         /* (v1.18) said when it is set and removed: it is seen in the log whether the panel's view reached the viewer */
         static bool vistaDicha = false;
@@ -11273,7 +11281,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                is given (the capture's, which is what Weft works from) and the generated ones those that were shown, not the
                ones asked for; what is on screen is said apart (fg.enPantalla), as filling shows only some of the real ones */
             const bool weft = fgOverGame && fgVideoMult >= 2 && fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
-            if (weft) r = g_realPerSec, g = g_genVideoPorSeg;
+            if (weft) {
+              r = g_realPerSec, g = g_genVideoPorSeg;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+              if (trackingWeft) r = screenFeedback.real(), g = screenFeedback.generated();
+#endif
+            }
             const bool measured = weft || (hay && seen && (conSalida || generating));
             if (measured != fgC.medida) fgC.medida = measured, ui.inputChanged = true;
             fgC.reales = hay || weft ? r : 0.0f, fgC.generados = hay || weft ? g : 0.0f;
@@ -11610,6 +11623,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* (v1.18) with the frame generation, those that arrive (the generated ones too). (2.6.17) With Weft over a game too: the
          pictures that reach the screen, real and generated */
       hs.fg.enPantalla = (deVideo || (fgOverGame && fgVideo.abierto())) && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+      if (trackingWeft) hs.fg.enPantalla = screenFeedback.real() + screenFeedback.generated();
+#endif
       g_fpsJuego = fj, g_fpsCapa = fc, g_hudJuego = red.hudFrac();
       g_profJuego = red.descJuego();
       /* (v1.18) ShaderBeam's debug view (haz.h): the beam's arithmetic and whether it is working, twice per second. The
@@ -13083,7 +13099,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
     frame_trace::Presented presented;
     neuralLook();   /* (2.7.5) a picture that stands still follows its settings and the hand-off too */
+#ifdef HAVE_PRESENTATION_FEEDBACK
+    const bool measureOutput = screenFeedback.available() && fgOverGame && fgVideo.abierto() &&
+                               fgVideo.engine() == FgVideo::Engine::Weft && g_turnFg;
+    if (trackingWeft && !measureOutput) screenFeedback.reset();
+    trackingWeft = measureOutput;
+    struct wp_presentation_feedback *feedback = nullptr;
+    if (trackingWeft) {
+      auto picture = g_pictures;
+      picture.turn(g_turnView, g_turnNew, g_turnHeld);
+      feedback = screenFeedback.request(picture.shown, g_turnView && !g_turnHeld);
+    }
+#endif
     const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
+#ifdef HAVE_PRESENTATION_FEEDBACK
+    if (!frameBien) screenFeedback.cancel(feedback);
+#endif
     static uint64_t neuralTurns = 0;
     neuralStage.tick(++neuralTurns);
     if (traceFrames && frameBien) frameTrace.present(presented);
@@ -13467,6 +13498,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   if (opticsOff.joinable()) opticsOff.join();
   hdrWatch.stop();
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+  screenFeedback.close();
+#endif
   wv.destroy();
   neuralStage.stop();   /* (2.7.5) the device is idle: the module's side of it goes first */
   vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
