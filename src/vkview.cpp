@@ -2206,6 +2206,7 @@ static Reescalado g_reescala;
 /* (2.6.20) the game under the viewer was launched with its ReShade effects inside it (vkDaedalus's or vkBasalt's layer with
    SpatialHub's config, launch_decision.h): the viewer then applies none, or they would go twice. ShaderBeam stays here */
 static bool g_effectsInGame = false;
+static std::string g_renderEffects;
 /* (2.6.31) the game under the viewer runs inside gamescope and presents through its Xwayland (launch_decision.h, Launched): where
    its picture was measured to stop while the mouse moves over it */
 static bool g_gameThroughXwayland = false;
@@ -7224,14 +7225,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.18) ShaderHub's performance mode, which can be changed live (its button, or Ajustes) */
         static int rendEf = -1;
         static bool inGameEf = false;
+        static std::string renderEf;
         const bool rendAhora = esShaderHub && shaderhub::rendimiento();
         /* (3.2.38) not while the game's frames come straight from the game: the effects' layer sits under ours and sees no
            present then, so the viewer applies them; back in the game as soon as the frames go through its window again */
         const bool inGameNow = g_effectsInGame && !g_directOn && !forzado && !esVideoEf && !desktopEf;
         const int effectsSource = mediaEffectsAllowed ? 1 : desktopEf ? 2 : 0;
         if (effectsSource != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf ||
-            inGameNow != inGameEf) {
+            inGameNow != inGameEf || (inGameNow && g_renderEffects != renderEf)) {
           juegoEf = effectsSource, firmaEf = f, appEf = app, rendEf = rendAhora ? 1 : 0, firmaRsEf = g_reescala.firma, inGameEf = inGameNow;
+          renderEf = inGameNow ? g_renderEffects : std::string();
 #ifdef HAVE_ORT
           if (shRend != rendAhora) {
             hiloRed.esperar();
@@ -7250,8 +7253,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           efectos::Ajustes aj = mediaEffectsAllowed || desktopEf ? efectos::cargar(app) : efectos::Ajustes{};
           if (esShaderHub && !shaderhub::kDepthConverter) efectos::apagarLosDeProfundidad(aj);
           if (inGameNow) {
-            aj.puestos = false, aj.lista.clear();
-            std::printf("[efectos] the game runs its effects inside it (its layer): none here\n");
+            if (renderEf.empty()) {
+              aj.puestos = false, aj.lista.clear();
+              std::printf("[efectos] the game runs its effects inside it (its layer): none here\n");
+            } else {
+              const std::string names = ":" + renderEf + ":";
+              aj.lista.erase(std::remove_if(aj.lista.begin(), aj.lista.end(), [&](const efectos::Efecto &effect) {
+                return names.find(":" + effect.nombre + ":") != std::string::npos;
+              }), aj.lista.end());
+              std::printf("[effects] the game's launch keeps these on its render card: %s\n", renderEf.c_str());
+            }
           }
           ui.hud.state().efectosPuestos = (mediaEffectsAllowed || desktopEf) && aj.puestos;
           /* (v1.18) the videos' upscaling (if it has to be upscaled: with a signature), the first of the chain and apart
@@ -11172,6 +11183,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         ajenas::Estado e;
         pid_t pidVentana = 0;   /* (v1.27) that of the game's window, for what is further below too */
         g_effectsInGame = false, g_gameThroughXwayland = false, g_gameMakoIn = false;
+        g_renderEffects.clear();
         if (sobreJuego(ui)) {
           pid_t pid = 0;
 #ifdef HAVE_WAYLAND_WM
@@ -11182,6 +11194,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           e = ajenas::mirar(pid);
           pidVentana = pid;
           g_effectsInGame = e.launched.effectsInGame;
+          g_renderEffects = e.launched.renderEffects;
           g_gameThroughXwayland = e.launched.known && e.launched.insideGamescope && e.launched.path == launchdecision::Path::Xwayland;
           g_gameMakoIn = e.launched.known && !e.launched.makoOut;
           /* (v1.18) MAKO's real and generated frames, from the layer's counter */

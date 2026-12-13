@@ -221,12 +221,16 @@ inline const char *configVariable(EffectsLayer l) {
   return l == EffectsLayer::VkDaedalus ? "VKDAEDALUS_CONFIG_FILE" : l == EffectsLayer::VkBasalt ? "VKBASALT_CONFIG_FILE" : "";
 }
 /* the config files SpatialHub writes for the layer live in the effects folder: ~/.config/spatialhub/effects/layer/APPID.conf */
-inline bool isEffectsLayerConfig(const std::string &path) {
-  const std::string dir = "/effects/layer/";
-  const size_t at = path.rfind(dir);
-  return at != std::string::npos && path.size() > at + dir.size() + 5 && path.compare(path.size() - 5, 5, ".conf") == 0 &&
-         path.find('/', at + dir.size()) == std::string::npos;
+inline bool effectsConfigIn(const std::string &path, const std::string &folder) {
+  const size_t at = path.rfind(folder);
+  return at != std::string::npos && path.size() > at + folder.size() + 5 && path.compare(path.size() - 5, 5, ".conf") == 0 &&
+         path.find('/', at + folder.size()) == std::string::npos;
 }
+inline bool isRenderEffectsSnapshot(const std::string &path) { return effectsConfigIn(path, "/effects/render-launch/"); }
+inline bool isEffectsLayerConfig(const std::string &path) {
+  return effectsConfigIn(path, "/effects/layer/") || isRenderEffectsSnapshot(path);
+}
+inline constexpr const char *kRenderEffectsPlan = "SPATIALHUB_RENDER_EFFECTS_PLAN";
 
 /* ---- (2.6.25) Neural Forge's model on a second card ----
    Rodolfo: «¿Y consideraste que neuralforge tiene dos modos de offload?, uno a segunda tarjeta y uno yendo y volviendo».
@@ -366,6 +370,8 @@ struct Launched {
   bool makoOut = false;           /* DISABLE_MAKO, or no ENABLE_MAKO=1 */
   bool neuralForge = false;
   bool effectsInGame = false;     /* (2.6.20) launched with SpatialHub's effects in vkDaedalus's or vkBasalt's layer */
+  EffectsLayer splitEffectsLayer = EffectsLayer::None;
+  std::string renderEffects;     /* the effects chosen for this launch's game-side prefix, separated by colons */
 };
 /* from the game's environment (/proc/PID/environ, name → value). The layer's manifest: on with ENABLE_GAMESCOPE_WSI=1 (gamescope
    sets it for what it launches), off with DISABLE_GAMESCOPE_WSI=1, and off rules */
@@ -384,7 +390,14 @@ inline Launched launched(const std::map<std::string, std::string> &env) {
     if (it == env.end() || !isEffectsLayerConfig(it->second)) continue;
     const bool off = has(layer == EffectsLayer::VkDaedalus ? "DISABLE_VKDAEDALUS" : "DISABLE_VKBASALT");
     const bool on = is(enableVariable(layer), "1") || (layer == EffectsLayer::VkDaedalus && has("VKDAEDALUS_RUN"));
-    if (on && !off) l.effectsInGame = true;
+    if (!on || off) continue;
+    if (isRenderEffectsSnapshot(it->second)) {
+      const auto plan = env.find(kRenderEffectsPlan);
+      if (plan == env.end() || plan->second.empty()) continue;
+      l.splitEffectsLayer = layer;
+      l.renderEffects = plan->second;
+    }
+    l.effectsInGame = true;
   }
   return l;
 }

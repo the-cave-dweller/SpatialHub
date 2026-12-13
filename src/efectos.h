@@ -17,10 +17,12 @@
    The settings: ~/.config/spatialhub/effects/all.conf (General → Efectos: those of all the games) and
    ~/.config/spatialhub/effects/APPID.conf (the effects icon on the cover: those of that game). A game without its own uses
    everybody's. Inside, like vkBasalt's: `effects = A:B`, `disabledEffects = B`, `A.Valor = 1.5`, `A.Vector[1] = 0.2`,
-   `A@DEFINE = 1`; and `puestos = si|no` (all off at once). */
+   `A@DEFINE = 1` and `puestos = si|no` (all off at once). An optional `effectRoute[A] = game|viewer`
+   selects where to run A. Effects without a route inherit the game's setting. */
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -51,6 +53,8 @@ std::vector<std::string> carpetasTexturas();
 /* the .fx there are: name (without .fx) → path. If two have the same name, the one nearest to Shaders/ */
 std::map<std::string, std::string> disponibles();
 
+enum class EffectRoute { Inherit, Game, Viewer };
+
 struct Efecto {
   std::string nombre;   /* «CRT», like the file without .fx */
   bool activo = true;   /* its pill */
@@ -58,6 +62,7 @@ struct Efecto {
   std::vector<std::pair<std::string, std::string>> defs;      /* «PI» → «3.1415927» (the effect's #define) */
   const std::string *valor(const std::string &clave) const;
   void fijar(const std::string &clave, const std::string &v);
+  EffectRoute route = EffectRoute::Inherit;
 };
 struct Ajustes {
   bool puestos = false;          /* the switch for all */
@@ -67,6 +72,21 @@ struct Ajustes {
   Efecto *buscar(const std::string &nombre);
   bool algoQueAplicar() const;
 };
+
+enum class EffectRouteIssue { None, GameUnavailable, ViewerDepth, ChainOrder };
+struct EffectPartition {
+  std::vector<std::string> game, viewer;   // Planned active effects, in chain order.
+  EffectRouteIssue issue = EffectRouteIssue::None;
+  std::string effect;   // First rejected effect. Both lists are empty on rejection.
+  bool valid() const { return issue == EffectRouteIssue::None; }
+};
+// gameFiles contains the files the chosen game layer can run with these settings. depthEffects is the
+// set of names that need viewer depth. An inherited Game preference can use only the compatible prefix.
+// An explicit Game request must fit that prefix. An unresolved inherited route defaults to Viewer.
+// Plans ignore the master switch so the menu can edit a disabled chain. Replan when enabling an effect.
+EffectPartition partitionEffects(const std::vector<Efecto> &chain, EffectRoute inherited,
+                                 const std::map<std::string, std::string> &gameFiles, const std::set<std::string> &depthEffects);
+
 /* the defaults: Rodolfo's favourites (the vkdaedalus.conf of 27 Nov), with CRT and DPX off */
 Ajustes deFabrica();
 /* "" = all the games */
@@ -95,6 +115,8 @@ bool quitarPropios(const std::string &appid);
    ShaderBeam is not an effect of the layer: it stays in the viewer. Pure: `disp` is disponibles(), `folder` carpeta() */
 std::string textoCapa(const Ajustes &a, const std::map<std::string, std::string> &disp, const std::string &folder, bool vkDaedalus,
                       const std::string &appid);
+// Write a layer template from the caller's settings, including a partitioned launch snapshot.
+bool escribirCapa(const Ajustes &a, const std::string &appid, const std::string &ruta, bool vkDaedalus, std::string *err = nullptr);
 /* writes it, from cargar(appid), at `ruta` (integ::rutaCapaEfectos): at each launch with the effects in the game, so that
    the layer reads what the Efectos menu says now */
 bool escribirCapa(const std::string &appid, const std::string &ruta, bool vkDaedalus, std::string *err = nullptr);

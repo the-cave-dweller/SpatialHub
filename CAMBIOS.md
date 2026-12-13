@@ -3,6 +3,11 @@
 Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
+## Versión 3.2.52 · Tarjeta por efecto de ReShade
+
+- Al desplegar un efecto de un juego puedes heredar el ajuste general, dejarlo en la tarjeta de render o aplicarlo en el visor. Los efectos del juego deben ir primero para respetar el orden con un solo traslado de la imagen. La ruta se aplica al abrir el juego.
+- Los efectos que necesitan la profundidad siguen en el visor. La captura directa también conserva los efectos en el visor mientras no pueda recibir los cuadros ya procesados por la capa del juego.
+
 ## Versión 3.2.50 · Profundidad del juego para Weft en la tarjeta del visor
 
 - Weft aprovecha los mapas de profundidad que la capa ya comparte con el visor. Los empareja con los cuadros mediante los datos de movimiento para distinguir qué superficie tapa a otra. También sirve cuando el juego dibuja en una tarjeta y Weft trabaja en la del monitor. En FIFO y Justo a tiempo, cuando se rellena al refresco, el mapa espera junto a su cuadro. Si falta un mapa reciente del mismo juego, Weft sigue analizando la imagen.

@@ -2292,6 +2292,13 @@ int launch() {
                !isEffectsLayerConfig("/home/a/.config/spatialhub/effects/layer/sub/x.conf") && !isEffectsLayerConfig("/home/a/.config/spatialhub/effects/layer/.conf"));
     const std::string cfg = "/home/a/.config/spatialhub/effects/layer/1091500.conf";
     expect("launched: effects in vkDaedalus", launched({{"ENABLE_VKDAEDALUS", "1"}, {"VKDAEDALUS_CONFIG_FILE", cfg}}).effectsInGame);
+    const std::string snapshot = "/run/user/1000/spatialhub/effects/render-launch/9654-1.conf";
+    const auto split = launched({{"ENABLE_VKDAEDALUS", "1"}, {"VKDAEDALUS_CONFIG_FILE", snapshot},
+                                 {kRenderEffectsPlan, "Clarity:RGB Sharpening"}});
+    expect("launched: a split snapshot keeps only the chosen game-side prefix",
+           split.effectsInGame && split.splitEffectsLayer == EffectsLayer::VkDaedalus && split.renderEffects == "Clarity:RGB Sharpening");
+    expect("launched: a snapshot without its matching plan keeps the effects in the viewer",
+           !launched({{"ENABLE_VKDAEDALUS", "1"}, {"VKDAEDALUS_CONFIG_FILE", snapshot}}).effectsInGame);
     expect("launched: effects in vkBasalt", launched({{"ENABLE_VKBASALT", "1"}, {"VKBASALT_CONFIG_FILE", cfg}}).effectsInGame);
     expect("launched: vkdaedalus-run turns it on by itself", launched({{"VKDAEDALUS_RUN", "1"}, {"VKDAEDALUS_CONFIG_FILE", cfg}}).effectsInGame);
     expect("launched: not with the layer off, nor without our config, nor with the config alone",

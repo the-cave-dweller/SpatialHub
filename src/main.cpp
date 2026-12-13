@@ -3236,7 +3236,41 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      inside the game, their config is written for the layer (efectos::textoCapa) and the layer goes in with it; in the viewer,
      a config of ours left by an earlier line is taken out, with the enable variable that came only with it */
   if (!appid.empty()) {
-    const launchdecision::EffectsDecision fx = integ::effectsOf(settings);
+    ::unsetenv(launchdecision::kRenderEffectsPlan);
+    auto fx = integ::effectsOf(settings);
+    efectos::Ajustes layerEffects = efectos::cargar(appid);
+    const bool splitEffects = std::any_of(layerEffects.lista.begin(), layerEffects.lista.end(),
+      [](const efectos::Efecto &effect) { return effect.route != efectos::EffectRoute::Inherit; });
+    std::string renderEffects;
+    if (splitEffects) {
+      const auto inherited = setting("efectos_juego") == "1" ? efectos::EffectRoute::Game : efectos::EffectRoute::Viewer;
+      auto renderSettings = settings;
+      renderSettings["efectos_juego"] = "1";
+      fx = {};
+      if (layerEffects.puestos) {
+        const auto layer = integ::effectsOf(renderSettings);
+        if (layer.layer != launchdecision::EffectsLayer::None) {
+          const auto shaders = efectos::disponibles();
+          std::set<std::string> depthEffects;
+          for (const auto &effect : layerEffects.lista)
+            if (const auto file = shaders.find(effect.nombre); file != shaders.end() && efectos::usaProfundidad(file->second))
+              depthEffects.insert(effect.nombre);
+          const auto plan = efectos::partitionEffects(layerEffects.lista, inherited, shaders, depthEffects);
+          if (plan.valid() && !plan.game.empty()) {
+            fx = layer;
+            const auto outsideRender = [&](const efectos::Efecto &effect) {
+              return std::find(plan.game.begin(), plan.game.end(), effect.nombre) == plan.game.end();
+            };
+            layerEffects.lista.erase(std::remove_if(layerEffects.lista.begin(), layerEffects.lista.end(), outsideRender),
+                                     layerEffects.lista.end());
+            for (const auto &name : plan.game) renderEffects += (renderEffects.empty() ? "" : ":") + name;
+          } else if (!plan.valid()) {
+            std::fprintf(stderr, "[spatialhub] Game %s: the game layer cannot run %s with this effect route; the viewer keeps the chain\n",
+                         appid.c_str(), plan.effect.c_str());
+          }
+        }
+      }
+    }
     /* (3.2.38) effects chosen inside the game stay there also when the direct frames are armed: the viewer applies them itself
        while the frames come straight from the game (their layer sits under ours and sees no present then), and the game does
        when it is shown through its own window. In 3.2.34 they were taken out at launch, and a game played without the viewer
@@ -3254,11 +3288,19 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       std::fprintf(stderr, "[spatialhub] Game %s: its effects run in the viewer; %s left out of it\n", appid.c_str(), launchdecision::name(layer));
     }
     if (fx.layer != launchdecision::EffectsLayer::None) {
-      const std::string path = integ::rutaCapaEfectos(appid);
+      std::string path = integ::rutaCapaEfectos(appid);
+      if (splitEffects) {
+        const char *runtime = std::getenv("XDG_RUNTIME_DIR");
+        const std::string snapshot = std::to_string((long)::getpid()) + "-" +
+          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".conf";
+        path = (runtime && *runtime ? std::string(runtime) + "/spatialhub/effects/render-launch"
+                                    : rutaEstadoOdyssey("effects/render-launch")) + "/" + snapshot;
+      }
       std::string err;
-      if (efectos::escribirCapa(appid, path, fx.layer == launchdecision::EffectsLayer::VkDaedalus, &err)) {
+      if (efectos::escribirCapa(layerEffects, appid, path, fx.layer == launchdecision::EffectsLayer::VkDaedalus, &err)) {
         ::setenv(launchdecision::configVariable(fx.layer), path.c_str(), 1);
         if (fx.addEnable) ::setenv(launchdecision::enableVariable(fx.layer), "1", 1);
+        if (splitEffects) ::setenv(launchdecision::kRenderEffectsPlan, renderEffects.c_str(), 1);
         std::fprintf(stderr, "[spatialhub] Game %s: its effects run inside it, in %s (%s)\n", appid.c_str(), launchdecision::name(fx.layer), path.c_str());
       } else {
         /* without the config the layer would run its own effects: neither goes in, and the viewer applies them */
@@ -3267,7 +3309,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
         std::fprintf(stderr, "[spatialhub] Game %s: the effects config for %s could not be written, so they run in the viewer: %s\n", appid.c_str(),
                      launchdecision::name(fx.layer), err.c_str());
       }
-    } else if (setting("efectos_juego") == "1") {
+    } else if (!splitEffects && setting("efectos_juego") == "1") {
       std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it, but neither vkDaedalus nor vkBasalt is installed: they run in the viewer\n",
                    appid.c_str());
     }

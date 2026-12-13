@@ -8088,6 +8088,37 @@ template <class Rows> static void conPaginaDePase(Hud::State &st, std::vector<st
   g_neuralPassQuiet = false;
 }
 
+static constexpr efectos::EffectRoute kEffectRoutes[] = {
+    efectos::EffectRoute::Inherit, efectos::EffectRoute::Game, efectos::EffectRoute::Viewer};
+
+struct EffectRouteOptions {
+  efectos::EffectRoute inherited = efectos::EffectRoute::Viewer;
+  std::map<std::string, std::string> gameFiles;
+  std::set<std::string> depthEffects;
+};
+
+static EffectRouteOptions effectRouteOptions(const std::string &app, const std::map<std::string, std::string> &files) {
+  EffectRouteOptions options;
+  auto settings = integ::efectivo(integ::cargar(), app);
+  if (settings["efectos_juego"] == "1") options.inherited = efectos::EffectRoute::Game;
+  settings["efectos_juego"] = "1";
+  if (integ::effectsOf(settings).layer != launchdecision::EffectsLayer::None) options.gameFiles = files;
+  for (const auto &[name, file] : files)
+    if (efectos::usaProfundidad(file)) options.depthEffects.insert(name);
+  return options;
+}
+
+static std::string effectRouteReason(efectos::EffectRouteIssue issue) {
+  switch (issue) {
+    case efectos::EffectRouteIssue::None: return {};
+    case efectos::EffectRouteIssue::GameUnavailable: return idioma::tr("Hace falta vkDaedalus o vkBasalt instalado.");
+    case efectos::EffectRouteIssue::ViewerDepth: return idioma::tr("Este efecto requiere la profundidad del visor.");
+    case efectos::EffectRouteIssue::ChainOrder:
+      return idioma::tr("Para conservar el orden, coloca primero los efectos que van en la tarjeta de render.");
+  }
+  return {};
+}
+
 static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const std::vector<Juego> &juegos) {
   /* (v1.18) in two halves (Rodolfo: «divide the effect space at the bottom half into two parts, in half», «el menu normal
      se queda asi mitad y mitad»): on the left the list's effects with their settings; on the right, adding and the public
@@ -8348,8 +8379,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       pon(j, "efx:abrir:" + g_juegoDelPanel);
     }
   }
-  /* (2.6.20) where they run: in the viewer (the default) or inside the game, through vkDaedalus's or vkBasalt's layer. Kept per
-     game in integraciones.conf (`efectos_juego`), as it goes in the game's launch (launch_decision.h, effectsLayer) */
+  /* The default for effects that inherit their route: in the viewer or in the game through its ReShade layer. */
   bool effectsInGame = false;
   if (app.empty() || specificGame) {
     const integ::Estado ie = integ::cargar();
@@ -8359,7 +8389,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     withGame["efectos_juego"] = "1";
     const launchdecision::EffectsLayer layer = integ::effectsOf(withGame).layer;
     Hud::ItemPanel w;
-    w.tipo = Hud::ItemPanel::Opciones, w.rotulo = idioma::tr("Dónde corren");
+    w.tipo = Hud::ItemPanel::Opciones, w.rotulo = idioma::tr("Tarjeta por defecto");
     w.opciones = {idioma::tr("En el visor (recomendado)"), idioma::tr("Inyectar en el juego")};
     w.ayudas = {idioma::tr("Sobre cada fotograma capturado, con la profundidad de la red o de DLSS y después de generar fotogramas. No se ven si compartes solo la ventana del juego (Discord)."),
                 idioma::trf("Los aplica {} dentro del juego: se ven al compartir su ventana (Discord). Pierden la profundidad de la red y de DLSS (la capa no lee la del juego) y ShaderBeam sigue en el visor. Se aplica al abrir el juego.",
@@ -8446,13 +8476,23 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   }
   lado = 1;
   const bool sinProf = st.sin3D && !shaderhub::kDepthConverter;
+  const bool canRoute = app.empty() || specificGame;
+  const bool hasEffectRoutes = canRoute && std::any_of(a.lista.begin(), a.lista.end(), [](const efectos::Efecto &e) {
+    return e.activo && e.route != efectos::EffectRoute::Inherit;
+  });
+  const EffectRouteOptions locations = canRoute ? effectRouteOptions(app, disp) : EffectRouteOptions{};
   std::set<std::string> deProf;   /* the folder's ones that read the depth (looked at once: it also groups those to add) */
-  for (const auto &[n, r] : disp)
-    if (efectos::usaProfundidad(r)) deProf.insert(n);
+  if (canRoute) {
+    deProf = locations.depthEffects;
+  } else {
+    for (const auto &[n, r] : disp)
+      if (efectos::usaProfundidad(r)) deProf.insert(n);
+  }
   Hud::ItemPanel m;
   m.tipo = Hud::ItemPanel::Interruptor, m.rotulo = idioma::tr("Efectos"), m.valor = a.puestos;
   m.nota = app == efectos::kVideos ? idioma::tr("Se aplican a cada cuadro del vídeo en el visor")
            : desktopPage ? idioma::tr("Corren en el visor Full 3D sobre todo el escritorio, antes del 3D, con su profundidad")
+           : hasEffectRoutes ? idioma::tr("Consulta la tarjeta en cada efecto.")
            : effectsInGame ? idioma::tr("Corren dentro del juego, sin profundidad")
            : st.sin3D ? idioma::tr("Corren en el visor sobre cada cuadro del juego")
                     : idioma::tr("Corren en el visor 3D sobre cada cuadro del juego, antes del 3D, con su profundidad");
@@ -8518,6 +8558,23 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     }
     pon(p, "efx:on:" + e.nombre);
     if (!abierta || !d.ok) continue;
+    if (canRoute && !d.computo) {
+      Hud::ItemPanel where;
+      where.tipo = Hud::ItemPanel::Opciones, where.rotulo = idioma::tr("Dónde corre");
+      where.opciones = {idioma::tr("Ajuste general"), idioma::tr("Tarjeta de render"), idioma::tr("En el visor")};
+      where.elegido = static_cast<int>(e.route), where.bloque = static_cast<int>(i);
+      where.nota = idioma::tr("Se aplica al volver a abrir el juego");
+      for (const efectos::EffectRoute route : kEffectRoutes) {
+        auto chain = a.lista;
+        chain[i].route = route, chain[i].activo = true;
+        const auto plan = efectos::partitionEffects(chain, locations.inherited, locations.gameFiles, locations.depthEffects);
+        where.estadosOpc.push_back(plan.valid() ? 0 : 2);
+        where.ayudas.push_back(plan.valid() && route == efectos::EffectRoute::Game
+          ? idioma::tr("La tarjeta de render aplica el efecto cuando se captura la ventana del juego. Con captura directa, se queda en el visor.")
+          : effectRouteReason(plan.issue));
+      }
+      pon(where, "efx:ruta:" + e.nombre);
+    }
     for (const efectos::Control &c : d.controles)
       for (int k = 0; k < c.componentes && k < 4; k++) {
         const std::string clave = efectos::claveDe(c, k);
@@ -8870,6 +8927,23 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
   if (que == "puestos") {
     a.puestos = !a.puestos;
     dicho = idioma::tr(a.puestos ? "efectos encendidos" : "efectos apagados");
+  } else if (que.rfind("ruta:", 0) == 0) {
+    if ((!app.empty() && !isGameEffectTarget(app)) || sub < 0 || sub > 2) return false;
+    efectos::Efecto *effect = a.buscar(que.substr(5));
+    if (!effect) return false;
+    const efectos::EffectRoute route = kEffectRoutes[sub];
+    if (effect->route == route) return false;
+    const bool wasActive = effect->activo;
+    effect->route = route;
+    effect->activo = true;
+    const auto locations = effectRouteOptions(app, efectos::disponibles());
+    const auto plan = efectos::partitionEffects(a.lista, locations.inherited, locations.gameFiles, locations.depthEffects);
+    effect->activo = wasActive;
+    if (!plan.valid()) {
+      if (aviso) *aviso = effectRouteReason(plan.issue);
+      return false;
+    }
+    dicho = idioma::tr("Se aplica al volver a abrir el juego");
   } else if (que.rfind("on:", 0) == 0 && sub == 1) {
     /* the arrow or the name: it folds or unfolds (it does not change the settings) */
     std::set<std::string> &ab = seccionesAbiertas();

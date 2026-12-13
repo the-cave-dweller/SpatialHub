@@ -28,6 +28,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <string_view>
 
 namespace fs = std::filesystem;
 
@@ -230,6 +231,33 @@ bool Ajustes::algoQueAplicar() const {
   return false;
 }
 
+EffectPartition partitionEffects(const std::vector<Efecto> &chain, EffectRoute inherited,
+                                 const std::map<std::string, std::string> &gameFiles, const std::set<std::string> &depthEffects) {
+  EffectPartition plan;
+  std::set<std::string_view> gameNames;
+  for (const Efecto &effect : chain) {
+    if (!effect.activo) continue;
+    const EffectRoute requested = effect.route == EffectRoute::Inherit ? inherited : effect.route;
+    if (requested == EffectRoute::Game) {
+      const auto file = gameFiles.find(effect.nombre);
+      EffectRouteIssue issue = EffectRouteIssue::None;
+      if (depthEffects.count(effect.nombre)) issue = EffectRouteIssue::ViewerDepth;
+      else if (effect.nombre == kReescalado || file == gameFiles.end() || file->second.empty()) issue = EffectRouteIssue::GameUnavailable;
+      else if (!plan.viewer.empty()) issue = EffectRouteIssue::ChainOrder;
+      if (issue == EffectRouteIssue::None) {
+        plan.game.push_back(effect.nombre);
+        gameNames.insert(effect.nombre);
+        continue;
+      }
+      if (effect.route == EffectRoute::Game) return {{}, {}, issue, effect.nombre};
+    }
+    // Routes are keyed by effect name, including in older chains that list a name more than once.
+    if (gameNames.count(effect.nombre)) return {{}, {}, EffectRouteIssue::ChainOrder, effect.nombre};
+    plan.viewer.push_back(effect.nombre);
+  }
+  return plan;
+}
+
 Ajustes deFabrica() {
   /* Rodolfo's favourites, exactly as in Rodolfo's vkdaedalus.conf (Rodolfo: «Take this values as reference for this effects
      as they are my favorites and I want the same default slider positions»). Its `@RESHADE_DEPTH_INPUT_IS_MIRRORED` and
@@ -271,6 +299,8 @@ static float numeroDe(const std::string &v, float si_no) {
   return (fin && fin != t.c_str()) ? x : si_no;
 }
 
+static constexpr std::string_view effectRoutePrefix = "effectRoute[";
+
 static bool leerArchivo(const std::string &ruta, Ajustes &a) {
   std::ifstream f(ruta);
   if (!f) return false;
@@ -301,6 +331,11 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
     else if (k == "shaderbeam.depura") a.haz.depura = v == "si" || v == "1" || v == "true";
     else if (k == "effects") orden = partir(v, ':');
     else if (k == "disabledEffects") apagados = partir(v, ':');
+    else if (k.compare(0, effectRoutePrefix.size(), effectRoutePrefix) == 0 && k.back() == ']') {
+      const std::string name = k.substr(effectRoutePrefix.size(), k.size() - effectRoutePrefix.size() - 1);
+      if (!name.empty() && (v == "game" || v == "viewer"))
+        porNombre[name].route = v == "game" ? EffectRoute::Game : EffectRoute::Viewer;
+    }
     else if (const size_t at = k.find('@'); at != std::string::npos && at > 0) porNombre[k.substr(0, at)].defs.push_back({k.substr(at + 1), v});
     else if (const size_t pt = k.find('.'); pt != std::string::npos && pt > 0) porNombre[k.substr(0, pt)].valores.push_back({k.substr(pt + 1), v});
     /* `CRT = /path/CRT.fx` (vkBasalt's way): the path is not needed, it is looked up by name in the folder */
@@ -393,6 +428,8 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
   o << "disabledEffects = " << apagados << "\n";
   for (const Efecto &e : a.lista) {
     o << "\n# " << e.nombre << "\n";
+    if (e.route != EffectRoute::Inherit)
+      o << effectRoutePrefix << e.nombre << "] = " << (e.route == EffectRoute::Game ? "game" : "viewer") << '\n';
     for (const auto &kv : e.valores) o << e.nombre << "." << kv.first << " = " << kv.second << "\n";
     for (const auto &kv : e.defs) o << e.nombre << "@" << kv.first << " = " << kv.second << "\n";
   }
@@ -524,13 +561,18 @@ std::string textoCapa(const Ajustes &a, const std::map<std::string, std::string>
 }
 
 bool escribirCapa(const std::string &appid, const std::string &ruta, bool vkDaedalus, std::string *err) {
-  const std::string text = textoCapa(cargar(appid), disponibles(), carpeta(), vkDaedalus, appid);
+  return escribirCapa(cargar(appid), appid, ruta, vkDaedalus, err);
+}
+
+bool escribirCapa(const Ajustes &a, const std::string &appid, const std::string &ruta, bool vkDaedalus, std::string *err) {
+  const std::string text = textoCapa(a, disponibles(), carpeta(), vkDaedalus, appid);
   std::error_code ec;
   fs::create_directories(fs::path(ruta).parent_path(), ec);
   const std::string tmp = ruta + ".nuevo";
   {
     std::ofstream f(tmp, std::ios::trunc);
     f << text;
+    f.close();
     if (!f) {
       if (err) *err = "Could not write " + tmp;
       return false;

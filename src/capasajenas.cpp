@@ -222,11 +222,13 @@ void mirarJuego(pid_t ventana, Lento &l) {
   const pid_t pid = juegoDe(ventana);   /* (v1.26) the one inside gamescope, if the window is gamescope's */
   const std::string base = "/proc/" + std::to_string((long)pid);
   /* its libraries: MangoHud's and vkDaedalus's (libvkdaedalus.so; its input hook is another one) */
+  bool basalt = false;
   std::ifstream maps(base + "/maps");
   std::string linea;
   while (std::getline(maps, linea)) {
     if (!l.mango && linea.find("libMangoHud") != std::string::npos) l.mango = true;
     if (!l.vkd && linea.find("/libvkdaedalus.so") != std::string::npos) l.vkd = true;
+    if (!basalt && linea.find("/libvkbasalt.so") != std::string::npos) basalt = true;
     if (!l.mako && linea.find("/libmako-render.so") != std::string::npos) l.mako = true;   /* (v1.18) */
   }
   /* (v1.18) its executable, the one its MAKO profile names: the first of its command line, without the folder (in Wine it
@@ -292,6 +294,10 @@ void mirarJuego(pid_t ventana, Lento &l) {
   }
   if (vars.count("MAKO_FG_HOST")) l.fgHost = vars["MAKO_FG_HOST"];   /* (v1.18) */
   l.launched = launchdecision::launched(vars);   /* (2.6.17) which way it presents, and whether MAKO was left out of it */
+  const auto split = l.launched.splitEffectsLayer;
+  if ((split == launchdecision::EffectsLayer::VkDaedalus && !l.vkd) ||
+      (split == launchdecision::EffectsLayer::VkBasalt && !basalt))
+    l.launched.effectsInGame = false;
   if (l.mango) {
     std::map<std::string, std::string> op;
     if (vars.count("MANGOHUD_CONFIG")) op = opcionesMango(vars["MANGOHUD_CONFIG"]);

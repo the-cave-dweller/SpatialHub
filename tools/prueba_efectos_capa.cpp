@@ -24,6 +24,127 @@ static std::string readAll(const std::string &path) {
   return ss.str();
 }
 
+static void checkRouteSettings() {
+  using efectos::EffectRoute;
+  const std::string app = "402", path = efectos::rutaAjustes(app);
+  const std::string legacy = "puestos = si\neffects = Tone:Bloom.2:Film\ndisabledEffects = Bloom.2\n"
+                             "Tone.Gain[1] = 0.75\nTone@MODE = 2\n";
+  std::ofstream(path) << legacy;
+  efectos::Ajustes settings = efectos::cargar(app);
+  check(settings.lista.size() == 3, "a legacy chain loads all three effects");
+  if (settings.lista.size() != 3) return;
+  const auto &chain = settings.lista;
+  check(settings.propio && settings.puestos && chain[0].nombre == "Tone" && chain[1].nombre == "Bloom.2" && chain[2].nombre == "Film" &&
+            chain[0].activo && !chain[1].activo && chain[2].activo && chain[0].route == EffectRoute::Inherit &&
+            chain[1].route == EffectRoute::Inherit && chain[2].route == EffectRoute::Inherit && readAll(path) == legacy,
+        "a legacy file keeps its order, switches and contents and inherits every route");
+  std::string err;
+  check(efectos::guardar(app, settings, &err), "legacy settings can be saved", err);
+  const std::string baseline = readAll(path);
+  settings.lista[0].route = EffectRoute::Game;
+  settings.lista[1].route = EffectRoute::Viewer;
+  check(efectos::guardar(app, settings, &err), "explicit routes can be saved", err);
+  const std::string saved = readAll(path);
+  check(has(saved, "effectRoute[Tone] = game\n") && has(saved, "effectRoute[Bloom.2] = viewer\n") && !has(saved, "effectRoute[Film]") &&
+            has(saved, "effects = Tone:Bloom.2:Film\n") && has(saved, "Tone.Gain[1] = 0.75\n") && has(saved, "Tone@MODE = 2\n"),
+        "only overrides are written, alongside the existing order, array values and defines", saved);
+  std::ofstream(path, std::ios::app) << "effectRoute[Film] = unknown\neffectRoute[Orphan] = game\n";
+  settings = efectos::cargar(app);
+  const auto matches = [](const efectos::Ajustes &a) {
+    return a.lista.size() == 3 && a.lista[0].nombre == "Tone" && a.lista[0].route == EffectRoute::Game &&
+           a.lista[1].nombre == "Bloom.2" && !a.lista[1].activo && a.lista[1].route == EffectRoute::Viewer &&
+           a.lista[2].nombre == "Film" && a.lista[2].route == EffectRoute::Inherit;
+  };
+  check(matches(settings), "an unknown route inherits and an unlisted name does not create an effect");
+  efectos::Ajustes profile;
+  check(efectos::guardarPerfil(app, "Placement", settings, &err) && efectos::cargarPerfil(app, "Placement", profile) && matches(profile),
+        "a named profile round-trips the routes, including the disabled effect", err);
+  for (efectos::Efecto &effect : settings.lista) effect.route = EffectRoute::Inherit;
+  check(efectos::guardar(app, settings, &err) && readAll(path) == baseline && !has(baseline, "effectRoute["),
+        "clearing the overrides restores the exact legacy serialization", err);
+}
+
+static void checkLayerSnapshots(const std::vector<efectos::Efecto> &chain, const efectos::EffectPartition &plan) {
+  const std::string app = "403";
+  const auto dir = std::filesystem::path(efectos::rutaAjustes(app)).parent_path() / "render-launch";
+  const std::string daedalus = (dir / "403.conf").string(), basalt = (dir / "403-basalt.conf").string();
+  efectos::Ajustes settings;
+  settings.lista = chain;
+  settings.propio = settings.puestos = true;
+  std::string err;
+  check(efectos::guardar(app, settings, &err), "the game settings contain the complete chain", err);
+  efectos::Ajustes prefix = settings;
+  prefix.lista.clear();
+  for (const auto &name : plan.game)
+    if (const auto *effect = settings.buscar(name)) prefix.lista.push_back(*effect);
+  check(efectos::escribirCapa(prefix, app, daedalus, true, &err) && efectos::escribirCapa(prefix, app, basalt, false, &err),
+        "both layer templates can be written from the supplied game prefix", err);
+  const std::string d = readAll(daedalus), b = readAll(basalt);
+  for (const auto *text : {&d, &b}) {
+    check(has(*text, "\neffects = Tone:Bloom\n") && has(*text, "\nTone.Exposure = 0.75\n") && has(*text, "\nBloom = ") &&
+              !has(*text, "Focus") && !has(*text, "Film") && !has(*text, "effectRoute["),
+          "the snapshot contains only the ordered game prefix and its parameters", *text);
+  }
+  check(has(d, "for vkDaedalus") && has(d, "\ndisabledEffects = \n") && has(b, "for vkBasalt") && !has(b, "disabledEffects"),
+        "each partitioned template uses its layer's format");
+  settings.lista.clear();
+  check(efectos::guardar(app, settings, &err) && readAll(daedalus) == d && readAll(basalt) == b,
+        "saving the game again leaves its launch snapshots byte-for-byte intact", err);
+}
+
+static void checkPartition(const std::string &folder) {
+  using efectos::EffectRoute;
+  using efectos::EffectRouteIssue;
+  std::map<std::string, std::string> files;
+  std::set<std::string> depth;
+  for (const std::string name : {"Tone", "Bloom", "Focus", "Film"}) {
+    const std::string path = folder + "/Shaders/" + name + ".fx";
+    std::ofstream(path) << (name == "Focus" ? "texture SceneDepth : DEPTH;\n" : "float Exposure;\n");
+    files.emplace(name, path);
+    if (efectos::usaProfundidad(path)) depth.insert(name);
+  }
+  check(depth == std::set<std::string>{"Focus"}, "the resource check identifies the depth shader by its source");
+  std::vector<efectos::Efecto> chain = {{"Tone", true, {{"Exposure", "0.75"}}, {}, EffectRoute::Game}, {"Off", false, {}, {}, EffectRoute::Viewer},
+                                        {"Bloom", true, {}, {}}, {"Focus", true, {}, {}}, {"Film", true, {}, {}}};
+  auto plan = efectos::partitionEffects(chain, EffectRoute::Game, files, depth);
+  check(plan.valid() && plan.game == std::vector<std::string>{"Tone", "Bloom"} && plan.viewer == std::vector<std::string>{"Focus", "Film"},
+        "the compatible game prefix and viewer suffix reproduce the active chain exactly once");
+  checkLayerSnapshots(chain, plan);
+  for (const EffectRoute inherited : {EffectRoute::Viewer, EffectRoute::Inherit}) {
+    plan = efectos::partitionEffects(chain, inherited, files, depth);
+    check(plan.valid() && plan.game == std::vector<std::string>{"Tone"} && plan.viewer == std::vector<std::string>{"Bloom", "Focus", "Film"},
+          "an explicit game effect can precede an inherited viewer chain");
+  }
+  chain.back().route = EffectRoute::Game;
+  plan = efectos::partitionEffects(chain, EffectRoute::Game, files, depth);
+  check(plan.issue == EffectRouteIssue::ChainOrder && plan.effect == "Film" && plan.game.empty() && plan.viewer.empty(),
+        "returning to the game after a viewer effect rejects the whole candidate");
+  chain.back().route = EffectRoute::Inherit;
+  chain[3].route = EffectRoute::Game;
+  plan = efectos::partitionEffects(chain, EffectRoute::Game, files, depth);
+  check(plan.issue == EffectRouteIssue::ViewerDepth && plan.effect == "Focus" && plan.game.empty() && plan.viewer.empty(),
+        "requesting a depth shader on the game is rejected even when its file exists");
+  chain[3].route = EffectRoute::Inherit;
+  chain[1].activo = true;
+  plan = efectos::partitionEffects(chain, EffectRoute::Game, files, depth);
+  check(plan.valid() && plan.game == std::vector<std::string>{"Tone"} && plan.viewer == std::vector<std::string>{"Off", "Bloom", "Focus", "Film"},
+        "enabling a viewer effect closes the inherited game prefix at its original position");
+  plan = efectos::partitionEffects(chain, EffectRoute::Game, {}, depth);
+  check(plan.issue == EffectRouteIssue::GameUnavailable && plan.effect == "Tone" && plan.game.empty() && plan.viewer.empty(),
+        "an explicit game route requires a compatible resource");
+  chain.front().route = EffectRoute::Inherit;
+  plan = efectos::partitionEffects(chain, EffectRoute::Game, {}, depth);
+  check(plan.valid() && plan.game.empty() && plan.viewer == std::vector<std::string>{"Tone", "Off", "Bloom", "Focus", "Film"},
+        "an inherited chain with no game resources stays in order on the viewer");
+  plan = efectos::partitionEffects({{"Tone", true, {}, {}, EffectRoute::Game}, {"Film", true, {}, {}, EffectRoute::Viewer}, {"Tone", true, {}, {}}},
+                                   EffectRoute::Game, files, depth);
+  check(plan.issue == EffectRouteIssue::ChainOrder && plan.effect == "Tone" && plan.game.empty() && plan.viewer.empty(),
+        "a repeated effect name cannot be claimed by both sides of the same plan");
+  files[efectos::kReescalado] = files.at("Tone");
+  plan = efectos::partitionEffects({{efectos::kReescalado, true, {}, {}, EffectRoute::Game}}, EffectRoute::Game, files, depth);
+  check(plan.issue == EffectRouteIssue::GameUnavailable && plan.game.empty(), "the viewer's upscaler is never a game effect");
+}
+
 int main() {
   std::string home = (std::filesystem::temp_directory_path() / "capa-XXXXXX").string();
   if (!mkdtemp(home.data())) return 2;
@@ -74,6 +195,9 @@ int main() {
         "the game with its own keeps them; the other follows everybody's", readAll(layer + "300.conf"));
   check(efectos::quitarPropios("300") && has(readAll(layer + "300.conf"), "Clarity.Strength = 0.9"), "back to everybody's, its layer config too",
         readAll(layer + "300.conf"));
+
+  checkRouteSettings();
+  checkPartition(folder);
 
   std::filesystem::remove_all(home);
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all right");
