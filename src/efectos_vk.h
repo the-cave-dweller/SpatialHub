@@ -148,6 +148,7 @@ private:
   bool salidaEnB_ = false;
   bool profPuesta_ = false;
   bool conProf_ = false;
+  bool skipUnusedDepth_ = false;
   bool profDos_ = false;   /* the last one came refined (to say so in the log when it changes) */
   uint64_t cuadros_ = 0;
   double t0_ = -1.0, tAnterior_ = -1.0;

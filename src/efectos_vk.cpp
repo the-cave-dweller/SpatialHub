@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <random>
@@ -129,6 +130,28 @@ const reshadefx::annotation *anot(const std::vector<reshadefx::annotation> &v, c
   for (const auto &a : v)
     if (a.name == n) return &a;
   return nullptr;
+}
+
+int textureIndex(const effect_module &module, const std::string &name) {
+  for (size_t i = 0; i < module.textures.size(); ++i)
+    if (module.textures[i].unique_name == name) return static_cast<int>(i);
+  return -1;
+}
+
+bool needsDepthPreparation(const effect_module &module) {
+  for (const auto &uniform : module.uniforms) {
+    const auto *source = anot(uniform.annotations, "source");
+    if (source && source->value.string_data == "bufready_depth") return true;
+  }
+  // The chain builds only the first technique. Bindings cover both shader stages and their called functions.
+  for (const auto &pass : module.techniques.front().passes) {
+    for (const auto &binding : pass.sampler_bindings) {
+      if (binding.index >= module.samplers.size()) return true;
+      const int t = textureIndex(module, module.samplers[binding.index].texture_name);
+      if (t < 0 || module.textures[t].semantic == "DEPTH") return true;
+    }
+  }
+  return false;
 }
 
 /* a value in the uniform buffer, in its type (bools go as 32-bit uint, as ReShade's SPIR-V leaves them) */
@@ -424,6 +447,11 @@ bool CadenaEfectos::construir(Pedido &p, std::string *err) {
   conProf_ = false;
   for (const Efecto &e : cadena_)
     for (int t : e.texDe) conProf_ = conProf_ || t == -2;
+  // The viewer still uses conProf_ to schedule maps and order refinement relative to effects.
+  const char *skipUnused = std::getenv("SPATIALHUB_SKIP_UNUSED_EFFECT_DEPTH");
+  skipUnusedDepth_ = (!skipUnused || std::strcmp(skipUnused, "0") != 0) &&
+      std::none_of(cadena_.begin(), cadena_.end(), [](const Efecto &e) { return needsDepthPreparation(*e.comp->modulo); });
+  if (skipUnusedDepth_ && !cadena_.empty()) std::fputs("[efectos] skipping unused depth passes\n", stderr);
   profPuesta_ = false;
   claveHecha_ = p.clave;
   sucia_ = true;
@@ -673,11 +701,6 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
     e.texDe[t] = (int)e.texs.size();
     e.texs.push_back(i);
   }
-  auto texPorNombre = [&](const std::string &unico) -> int {
-    for (size_t t = 0; t < m.textures.size(); t++)
-      if (m.textures[t].unique_name == unico) return (int)t;
-    return -1;
-  };
   /* the samplers, each in its binding (its index), in set 1 */
   std::vector<VkDescriptorSetLayoutBinding> enl;
   for (size_t s = 0; s < m.samplers.size(); s++) {
@@ -747,7 +770,7 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
   for (int k = 0; k < 2; k++)
     for (size_t s = 0; s < m.samplers.size(); s++) {
       const reshadefx::sampler &sm = m.samplers[s];
-      const int t = texPorNombre(sm.texture_name);
+      const int t = textureIndex(m, sm.texture_name);
       const int idx = t < 0 ? -1 : e.texDe[t];
       const int srgb = sm.srgb ? 1 : 0;
       VkImageView v = idx == -1 ? (k == 0 ? a_.todo[srgb] : b_.todo[srgb]) : idx == -2 ? prof_.todo[0] : e.texs[idx].todo[srgb];
@@ -779,7 +802,7 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
     p.vertices = pa.num_vertices;
     std::vector<VkFormat> formatos;
     for (int r = 0; r < 8 && !pa.render_target_names[r].empty(); r++) {
-      const int t = texPorNombre(pa.render_target_names[r]);
+      const int t = textureIndex(m, pa.render_target_names[r]);
       if (t < 0 || e.texDe[t] < 0) {
         if (err) *err = "el pase " + pa.name + " dibuja en " + pa.render_target_names[r] + ", que no es una textura propia";
         return false;
@@ -942,7 +965,7 @@ void CadenaEfectos::grabar(VkCommandBuffer cb, VkImage fuente, int fw, int fh, V
   vkCmdBlitImage(cb, fuente, VK_IMAGE_LAYOUT_GENERAL, a_.img, VK_IMAGE_LAYOUT_GENERAL, 1, &bl, VK_FILTER_NEAREST);
   /* the 3D's depth, stretched to our own and prepared; without it, at 0 (with reversed Z, the far plane) */
   const VkImageSubresourceRange todoRango{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-  if (prof && pw > 0 && ph > 0) {
+  if (!skipUnusedDepth_ && prof && pw > 0 && ph > 0) {
     VkImageBlit bp{};
     bp.srcSubresource = bp.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     bp.srcOffsets[1] = {pw, ph, 1};
@@ -959,7 +982,7 @@ void CadenaEfectos::grabar(VkCommandBuffer cb, VkImage fuente, int fw, int fh, V
       std::printf("[efectos] con la profundidad del 3D (%dx%d%s)\n", pw, ph, dosBytes ? ", la afinada: los cantos en su sitio" : ", el mapa"),
           std::fflush(stdout);
     profPuesta_ = true, profDos_ = dosBytes;
-  } else if (profPuesta_ || cuadros_ == 1) {
+  } else if (!skipUnusedDepth_ && (profPuesta_ || cuadros_ == 1)) {
     VkClearColorValue c{};
     vkCmdClearColorImage(cb, prof_.img, VK_IMAGE_LAYOUT_GENERAL, &c, 1, &todoRango);
     std::printf("[efectos] sin profundidad del 3D: la de ReShade queda lejos en todo el cuadro\n");
