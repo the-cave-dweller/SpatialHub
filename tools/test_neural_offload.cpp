@@ -66,6 +66,25 @@ int main() {
       integ::Leida back;
       check(integ::leerLinea(line, back) && back.ajustes["gs_otros"].find("--prefer-vk-device") == std::string::npos,
             "read back, it is not kept as one of gamescope's own options");
+      integ::Estado state;
+      state.todos = integ::deFabrica();
+      state.todos["gamescope"] = "1";
+      state.todos["tarjeta_render"] = c.pci;
+      const std::string id = "19680";
+      const std::string saved = integ::linea(integ::paraLinea(state, id), integ::exeDe(state, id), integ::gpuDe(state, id), integ::makoEscalaDe(state, id));
+      const std::string option = "--prefer-vk-device " + integ::recipeOf(state, id).gamescopeRenderDevice;
+      const size_t pos = saved.find(option);
+      check(pos != std::string::npos, "dual-GPU Steam recipe includes the selected device");
+      if (pos != std::string::npos) {
+        const std::string stale = std::string(saved).erase(pos, option.size() + 1);
+        const auto edits = integ::porEscribir(state, {id}, {{id, stale}});
+        check(edits.count(id) && edits.at(id) == saved, "restore the device missing from the saved Steam line");
+        check(integ::porEscribir(state, {id}, {{id, saved}}).empty(), "a repaired line stays current");
+        for (const char *manual : {"--prefer-vk-device abcd:0001", "--prefer-vk-device=abcd:0001"}) {
+          const std::string explicitLine = std::string(saved).replace(pos, option.size(), manual);
+          check(integ::porEscribir(state, {id}, {{id, explicitLine}}).empty(), "keep an explicit Gamescope device");
+        }
+      }
       a["tarjeta_render"] = display;
       check(integ::linea(a, std::string()).find("--prefer-vk-device") == std::string::npos, "on the monitor's card: nothing added");
       std::printf("test_neural_offload: %s\n", line.c_str());
