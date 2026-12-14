@@ -146,6 +146,8 @@ double exactRefreshHz(const char *gdiName, double rounded);
 
 /* Sleeps `seconds` on a high-resolution waitable timer and spins the end (present_pacing.h, SleepPlan) */
 void preciseSleep(double seconds);
+/* Sleeps about `seconds` on the same timer without spinning: for polls, where a late wake costs nothing */
+void coarseSleep(double seconds);
 /* how late this thread's timer woke, at that percentile of its last wakes, in seconds */
 double sleepLateness(int percent);
 /* the presenter's last step (a static string), for a crash report */

@@ -1000,7 +1000,8 @@ int Presenter::waitShown(uint64_t id, double timeoutSeconds, double *agoSeconds)
     }
     const int64_t now = qpcNow();
     if (now >= end) return -1;
-    preciseSleep(std::min(0.0005, (double)(end - now) / (double)f));
+    /* a poll's interval needs no precise wake: on the timer alone, never spun (preciseSleep spins all of a wait this short) */
+    coarseSleep(std::min(0.0005, (double)(end - now) / (double)f));
   }
 }
 
@@ -1075,6 +1076,20 @@ void preciseSleep(double seconds) {
     }
   }
   while (qpcNow() < end) YieldProcessor();
+}
+
+void coarseSleep(double seconds) {
+  if (!(seconds > 0.0)) return;
+  SleepTimer &t = sleepTimer();
+  LARGE_INTEGER due;
+  due.QuadPart = -(LONGLONG)(seconds * 1e7);   /* relative, in 100 ns */
+  if (t.timer && due.QuadPart < 0 && SetWaitableTimerEx(t.timer, &due, 0, nullptr, nullptr, nullptr, 0)) {
+    const int64_t start = qpcNow();
+    WaitForSingleObject(t.timer, INFINITE);
+    t.plan.woke(seconds, qpcSeconds(qpcNow() - start));   /* what the timer did teaches preciseSleep's spin too */
+    return;
+  }
+  Sleep((DWORD)std::max(1.0, std::ceil(seconds * 1000.0)));
 }
 
 double sleepLateness(int percent) { return sleepTimer().plan.lateAt(percent); }
