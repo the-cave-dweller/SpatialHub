@@ -1,6 +1,6 @@
-/* msvc_atomics.h — the GCC atomic builtins the shared protocols use (__atomic_load_n, __atomic_store_n,
-   __atomic_thread_fence and the __ATOMIC_* orders), for MSVC, which does not have them. GCC and clang (clang-cl too)
-   have them built in, and then this header defines nothing.
+/* msvc_atomics.h — the GCC builtins the shared protocols and their readers use (__atomic_load_n, __atomic_store_n,
+   __atomic_thread_fence and the __ATOMIC_* orders, and __builtin_popcount), for MSVC, which does not have them. GCC and
+   clang (clang-cl too) have them built in, and then this header defines nothing.
 
    The protocol headers (capa/direct_share.h, capa/protocolo.h's readers) are shared with the Linux layer and stay as
    they are; a Windows file includes this before them. x64 only, as the Windows build (cmake/platform-windows.cmake):
@@ -41,4 +41,5 @@ inline void shMsvcAtomicFence(int order) {
 #define __atomic_load_n(p, order) shMsvcAtomicLoad(p)
 #define __atomic_store_n(p, v, order) shMsvcAtomicStore((p), (v))
 #define __atomic_thread_fence(order) shMsvcAtomicFence(order)
+#define __builtin_popcount(x) ((int)__popcnt((unsigned)(x)))
 #endif

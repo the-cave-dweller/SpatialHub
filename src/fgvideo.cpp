@@ -4,11 +4,15 @@
 #include "mako.h"
 #include "offload.h"
 
+#ifndef _WIN32
+/* MAKO FG's host: a Linux program talked to over a socket with descriptors passed in it. On Windows Weft is the frame
+   generation and the MAKO engine answers that it is not there (docs/PORT-WINDOWS.md, docs/PLATFORMS.md rule 6) */
 #include <spawn.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -18,7 +22,9 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 namespace {
 /* mako-fg-host's protocol (engine/mako-backend/src/mako_fg_protocol.hpp, hostProtocol = 3) */
@@ -44,6 +50,11 @@ struct InfoGpu {
 };
 static_assert(sizeof(Peticion) == 176, "el protocolo 3 de mako-fg-host");
 
+#ifdef _WIN32
+bool recibir(int, Respuesta &) { return false; }
+bool pedir(int, const Peticion &, Respuesta &) { return false; }
+void plazo(int, int) {}
+#else
 bool recibir(int s, Respuesta &r) {
   ssize_t n;
   do n = recv(s, &r, sizeof r, 0);
@@ -57,6 +68,7 @@ void plazo(int s, int segundos) {
   const timeval t{segundos, 0};
   setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &t, sizeof t);
 }
+#endif
 
 /* the program: MAKO's, the one OdysseyVK installed or $MAKO_FG_HOST */
 std::string programaHost() {
@@ -84,6 +96,11 @@ VkImageMemoryBarrier barrera(VkImage img, uint32_t de, uint32_t a, VkAccessFlags
 }  // namespace
 
 bool FgVideo::crearExportada(Img &im, VkImageUsageFlags uso, int *fd, std::string *err) {
+#ifdef _WIN32
+  (void)im, (void)uso, (void)fd;
+  if (err) *err = "MAKO FG is a Linux layer";
+  return false;
+#else
   const VkDevice d = dev_->device();
   VkExternalMemoryImageCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
   ext.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
@@ -114,6 +131,7 @@ bool FgVideo::crearExportada(Img &im, VkImageUsageFlags uso, int *fd, std::strin
     return false;
   }
   return true;
+#endif
 }
 
 /* (3.0.28) with Weft whole on another card the frames and the ring are also read and written by the copy queue (weft_compose.h):
@@ -1016,6 +1034,7 @@ void FgVideo::destruir(Img &im) {
 }
 
 void FgVideo::cerrar() {
+#ifndef _WIN32
   if (ctx_ >= 0) {
     /* the host closes its side when it finishes what it had on the card (mako_fg.cpp, ~FGContext) */
     shutdown(ctx_, SHUT_WR);
@@ -1026,6 +1045,7 @@ void FgVideo::cerrar() {
     ctx_ = -1;
   }
   if (control_ >= 0) close(control_), control_ = -1;
+#endif
   /* the destructor closes again on leaving the viewer, when the device is no longer there: it is only touched if still
      alive, and then forgotten (MEASURED: vkDeviceWaitIdle with the device destroyed aborted on closing) */
   /* (2.6.20) the other card first: its thread is stopped before anything of this device is destroyed */
@@ -1105,6 +1125,10 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
     if (err) *err = why;
     return false;
   }
+#ifdef _WIN32
+  if (err) *err = "MAKO FG is a Linux layer: on Windows the frame generation is Weft";
+  return false;
+#else
   const std::string prog = programaHost();
   if (prog.empty()) {
     if (err) *err = "MAKO FG no esta instalado (pestana FG)";
@@ -1258,6 +1282,7 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
               mult_, r.first, r.second);
   std::fflush(stdout);
   return true;
+#endif
 }
 
 bool FgVideo::enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err) {
