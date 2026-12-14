@@ -1,7 +1,7 @@
 /* TrackFeed camera routing with simulated devices and head poses.
    scratch=$(mktemp -d)
    env -i PATH=/usr/bin:/bin HOME="$scratch" TMPDIR="$scratch" \
-     g++ -std=c++17 -O1 -pthread -Isrc tools/prueba_trackfeed.cpp src/trackfeed.cpp -o "$scratch/prueba_trackfeed"
+     g++ -std=c++17 -O1 -pthread -Isrc tools/prueba_trackfeed.cpp src/trackfeed.cpp src/idioma.cpp -o "$scratch/prueba_trackfeed"
    env -i PATH=/usr/bin:/bin HOME="$scratch" TMPDIR="$scratch" "$scratch/prueba_trackfeed"
 */
 #include "trackfeed.h"
