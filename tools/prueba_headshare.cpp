@@ -10,6 +10,7 @@
 #include <thread>
 static void sleepUs(long us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
 #else
+#include <chrono>
 #include <sys/wait.h>
 static void sleepUs(long us) { ::usleep((useconds_t)us); }
 #endif
@@ -20,9 +21,11 @@ static void check(bool ok, const char *what) {
   bad += !ok;
 }
 
-/* the camera's owner: 0.8 s of a head that moves, then no face, then alive without writing */
+/* the camera's owner: 0.8 s of a head that moves (by the clock: a Windows sleep of 10 ms lasts a tick of 15.6), then no face,
+   then alive without writing */
 static void movingWriter() {
-  for (int k = 0; k < 80; k++) {
+  const auto start = std::chrono::steady_clock::now();
+  for (int k = 0; std::chrono::steady_clock::now() - start < std::chrono::milliseconds(800); k++) {
     const double cm[3] = {(double)k * 0.1, 2.0, 70.0};
     headshare::publish(true, cm);
     sleepUs(10000);

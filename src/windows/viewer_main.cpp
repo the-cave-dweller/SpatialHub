@@ -68,8 +68,12 @@ int selfCheck() {
     }
     const std::string aside = file + ".new";
     if (FILE *f = std::fopen(aside.c_str(), "w")) std::fputs("new\n", f), std::fclose(f);
-    const bool replaced = wrote && std::rename(aside.c_str(), file.c_str()) == 0 && readFileText(file) == "new\n";
-    line(wrote && replaced, "writes and replaces a file in " + file.substr(0, file.find_last_of('/')));
+    const bool renamed = wrote && std::rename(aside.c_str(), file.c_str()) == 0;
+    const std::string back = renamed ? readFileText(file) : std::string();
+    const bool replaced = back == "new\n";
+    line(wrote && replaced, "writes and replaces a file in " + file.substr(0, file.find_last_of('/')) +
+                                (wrote ? renamed ? replaced ? "" : " (read back " + std::to_string(back.size()) + " bytes)" : " (the rename failed)"
+                                       : " (could not write)"));
     std::remove(file.c_str());
     std::remove(aside.c_str());
   }

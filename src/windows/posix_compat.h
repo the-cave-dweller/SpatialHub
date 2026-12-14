@@ -7,10 +7,10 @@
    with st_mtim, a monotonic clock_gettime on QueryPerformanceCounter, setenv and unsetenv, usleep.
    One thing is a fix and not a name: glibc's "e" in an fopen mode (close-on-exec, "we", "re") is not a mode the Microsoft C
    runtime knows, and an unknown mode stops the process (its invalid-parameter handler); fopen here drops the "e" (Windows
-   handles are not inherited unless asked for). And rename(): POSIX's replaces the file it renames onto, the Microsoft C
-   runtime's fails when that file is there, and the common code writes its settings aside and renames them over the old
-   ones; rename here replaces, for rename() and std::rename (std::filesystem::rename already does). What has no
-   equivalent (fork and exec, signals, shared memory, sockets, flock, /proc) is not here: each caller has its own `_WIN32`
+   handles are not inherited unless asked for), and opens in binary as POSIX does (no "\r\n" for "\n"). And rename():
+   POSIX's replaces the file it renames onto, the Microsoft C runtime's fails when that file is there, and the common code
+   writes its settings aside and renames them over the old ones; rename here replaces, for rename() and std::rename
+   (std::filesystem::rename already does). What has no equivalent (fork and exec, signals, shared memory, sockets, flock, /proc) is not here: each caller has its own `_WIN32`
    branch. Nothing of this file is read on Linux. This is the temporary POSIX shim docs/PORT-WINDOWS.md plans for the
    common files that cannot go behind an interface yet: it shrinks as they do. */
 #pragma once
@@ -185,12 +185,18 @@ inline int clock_gettime(clockid_t which, struct timespec *t) {
 }
 #endif
 
-/* fopen without glibc's "e" (see above) */
+/* fopen without glibc's "e" (see above), and in binary unless the caller says text: POSIX has no text mode, and the common
+   code compares what it reads back with what it wrote ("si\n", not "si\r\n") */
 inline FILE *spatialhub_fopen(const char *path, const char *mode) {
   char m[16];
   size_t k = 0;
-  for (const char *c = mode; c && *c && k + 1 < sizeof m; c++)
-    if (*c != 'e') m[k++] = *c;
+  bool kind = false;
+  for (const char *c = mode; c && *c && k + 2 < sizeof m; c++) {
+    if (*c == 'e') continue;
+    kind = kind || *c == 'b' || *c == 't';
+    m[k++] = *c;
+  }
+  if (!kind) m[k++] = 'b';
   m[k] = '\0';
   return ::fopen(path, m);
 }
