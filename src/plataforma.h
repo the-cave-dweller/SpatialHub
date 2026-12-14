@@ -35,6 +35,9 @@ void *loadModule(const std::string &file);
 void *moduleSymbol(void *module, const char *name);
 /* lets it go */
 bool freeModule(void *module);
+/* (Windows, M8) the first process of this session whose executable is called `exeName` (case does not matter: «steam.exe»), or 0.
+   Linux walks /proc at the caller */
+long findProcess(const std::string &exeName);
 /* (Windows) the folders the common code finds through the XDG variables and HOME, set when they are not: XDG_CONFIG_HOME
    %APPDATA% (the settings in %APPDATA%\spatialhub, as config_dir.h names them), XDG_STATE_HOME and XDG_DATA_HOME
    %LOCALAPPDATA%\spatialhub (the state in its odysseyvk folder, as on Linux), HOME %USERPROFILE%. Called first by each

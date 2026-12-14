@@ -8,6 +8,7 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <cstdlib>
 
@@ -118,6 +119,24 @@ void *moduleSymbol(void *module, const char *name) {
 }
 
 bool freeModule(void *module) { return module && FreeLibrary((HMODULE)module); }
+
+long findProcess(const std::string &exeName) {
+  const std::wstring want = widen(exeName);
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return 0;
+  DWORD session = 0;
+  ProcessIdToSessionId(GetCurrentProcessId(), &session);
+  PROCESSENTRY32W e{};
+  e.dwSize = sizeof e;
+  long found = 0;
+  for (BOOL ok = Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e)) {
+    DWORD theirs = 0;
+    if (_wcsicmp(e.szExeFile, want.c_str()) == 0 && ProcessIdToSessionId(e.th32ProcessID, &theirs) && theirs == session)
+      found = (long)e.th32ProcessID;
+  }
+  CloseHandle(snap);
+  return found;
+}
 
 void prepareEnvironment() {
   const auto folder = [](const wchar_t *variable) {
