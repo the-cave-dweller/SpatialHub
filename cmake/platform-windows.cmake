@@ -305,6 +305,9 @@ set_target_properties(test_effects_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_
 
 # Steam's library on fixtures (src/game_library.h): the libraries, the appmanifests, the covers and the shortcuts (M8)
 add_executable(test_game_library tools/test_game_library.cpp)
+# an XInput controller's state as the hub's buttons (src/xinput_pad.h)
+add_executable(test_xinput_pad tools/test_xinput_pad.cpp)
+target_include_directories(test_xinput_pad PRIVATE src)
 # the Windows port's role from its probes (src/vm_role.h), and what the runner itself is detected as (printed)
 add_executable(test_vm_role tools/test_vm_role.cpp src/windows/vm_probe.cpp)
 target_include_directories(test_vm_role PRIVATE src)
@@ -342,6 +345,10 @@ if(BUILD_TESTING)
   if(TARGET test_game_library)
     add_test(NAME game_library COMMAND test_game_library "${CMAKE_SOURCE_DIR}/tools/fixtures/steam_library")
     set_tests_properties(game_library PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
+  endif()
+  if(TARGET test_xinput_pad)
+    add_test(NAME xinput_pad COMMAND test_xinput_pad)
+    set_tests_properties(xinput_pad PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
   endif()
   if(TARGET test_vm_role)
     add_test(NAME vm_role COMMAND test_vm_role)
@@ -436,7 +443,7 @@ add_executable(spatialhub
   src/windows/png_wic.cpp
   src/windows/virtual_input.cpp
   src/windows/stubs/compositor_card.cpp
-  src/windows/stubs/gamepad.cpp
+  src/windows/gamepad.cpp       # the controllers through XInput (M8)
   src/windows/stubs/lens.cpp
   src/windows/spatialhub.manifest)
 add_dependencies(spatialhub shaders fuentes)
