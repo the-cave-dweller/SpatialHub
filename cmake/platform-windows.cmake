@@ -81,6 +81,7 @@ target_link_libraries(spatialhub_core PUBLIC Vulkan::Headers reshadefx)
 # --- the platform layer ------------------------------------------------------------------------------------------
 add_library(spatialhub_platform STATIC
   src/windows/plataforma.cpp
+  src/windows/anticheat.cpp       # src/anticheat.h on the core of capa/anticheat.h; needs json_mini (spatialhub_core) where used
   src/windows/stubs/notify.cpp
   src/windows/stubs/bandeja.cpp
   src/windows/stubs/mpris.cpp
@@ -88,7 +89,7 @@ add_library(spatialhub_platform STATIC
   src/windows/stubs/ircam.cpp
   src/windows/stubs/idle.cpp)
 target_include_directories(spatialhub_platform PUBLIC src)
-target_link_libraries(spatialhub_platform PUBLIC shell32)
+target_link_libraries(spatialhub_platform PUBLIC shell32 ole32)
 
 # --- the M0 check ------------------------------------------------------------------------------------------------
 add_executable(spatialhub-core-check tools/windows/core_check.cpp)
@@ -129,6 +130,8 @@ foreach(t depth_pick frame_source shared_region dx_share)
   target_include_directories(test_${t} PRIVATE src capa)
   target_link_libraries(test_${t} PRIVATE Vulkan::Headers)
 endforeach()
+add_executable(prueba_anticheat tools/prueba_anticheat.cpp)   # the anticheat core on Windows layouts (capa/anticheat.h)
+target_include_directories(prueba_anticheat PRIVATE capa)
 add_executable(test_effects_core tools/test_effects_core.cpp)
 target_include_directories(test_effects_core PRIVATE src)
 target_link_libraries(test_effects_core PRIVATE reshadefx)
@@ -140,6 +143,7 @@ if(BUILD_TESTING)
   foreach(t depth_pick frame_source shared_region dx_share effects_core)
     add_test(NAME ${t} COMMAND test_${t})
   endforeach()
+  add_test(NAME anticheat COMMAND prueba_anticheat)
 endif()
 
 message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5, written)")

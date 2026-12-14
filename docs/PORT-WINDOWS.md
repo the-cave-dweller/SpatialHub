@@ -257,9 +257,21 @@ Neutral and tested on Linux:
 
 ### When nothing is injected
 
-- The game's folder carries an anticheat (`capa/anticheat.h`, the Linux list): the launcher starts the game without the hook,
-  and a hook that got in anyway (a proxy `dxgi.dll` copied by hand) stays inert. The viewer then takes the game through
-  Windows Graphics Capture.
+- The game carries an anticheat, by `anticheat::hookAllowed` (`capa/anticheat.h`, one pure C++ core shared with Linux; the
+  launcher, the hook and the viewer all ask it): the launcher starts the game without the hook, and a hook that got in anyway
+  (a proxy `dxgi.dll` copied by hand) stays inert. The viewer then takes the game through Windows Graphics Capture. What it
+  looks at:
+  - the game's files. Not only the executable's folder: under `steamapps\common\<installdir>` it is that whole folder, which
+    covers Unreal's `<root>\<Project>\Binaries\Win64` with `EasyAntiCheat\` or `BattlEye\` at `<root>`. Outside Steam, the
+    folder above the executable's `bin`/`x64`/`Win64`/`Binaries` folders, the executable's own, and (Unreal layout) the names
+    directly inside the root, one level only, so a folder of games is not read as one game. Steam's install folder also comes
+    from the appmanifest of the `SteamAppId` (Steam's path from the registry, `SPATIALHUB_STEAM` to name it by hand), through
+    every library in `libraryfolders.vdf`;
+  - VAC, from Steam's `appcache\appinfo.vdf` (category 8), by the `SteamAppId` or, for a game started by hand, by the appid of
+    the install folder's appmanifest;
+  - the Are We Anti-Cheat Yet catalog, the ids file `%LOCALAPPDATA%\spatialhub\anticheat-catalog.ids` that the viewer's
+    `refreshCatalog` writes (`curl.exe` from System32): a listed game is refused too;
+  - `SPATIALHUB_DX=0`, the force-capture lever: nothing is injected, whatever the game.
 - 32-bit games (the hook is 64-bit; a 32-bit build is future work), `SPATIALHUB_DX=0`, a missing DLL.
 - Not handled yet: games that run elevated (a non-elevated launcher cannot start them; their sections would not be
   writable by the viewer), Store/UWP games (AppContainer), D3D12 games that draw with render passes
@@ -410,7 +422,9 @@ Written (see «M5 — our own DirectX hook» above for the design and the step-b
 - [ ] A DX11 game and a DX12 game without anticheat: frames and depth reach the viewer and the game shows in 3D.
 - [ ] The game on the 5080 and the monitor on the 4090 (or the reverse): the frames come through host memory.
 - [ ] Effects routed to the game run in it (D3D11).
-- [ ] A game on the anticheat list is left alone, and the hub says why.
+- [ ] A game on the anticheat list is left alone, and the hub says why. Core and Windows layouts: `prueba_anticheat` (CTest
+      `anticheat`, and `g++ -std=c++17 -Icapa tools/prueba_anticheat.cpp` on Linux). In the VM (M-A): point the launcher at an Unreal
+      layout with `EasyAntiCheat\` at the root and confirm "without the hook"; then `SPATIALHUB_DX=0` on any game.
 - [ ] Later: a DLSS game with NGX hooks, its depth matching the DLSS output.
 
 ### M6 — DXVK option per game

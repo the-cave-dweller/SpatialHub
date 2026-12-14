@@ -4,6 +4,7 @@
 #include "common.h"
 
 #include "../../../capa/anticheat.h"
+#include "../anticheat_env.h"
 
 #include <psapi.h>
 #include <shlobj.h>
@@ -123,11 +124,19 @@ Result launch(const std::vector<std::wstring> &command, const Options &o) {
     return r;
   }
   const std::filesystem::path exe(command[0]);
+  /* the anticheat check (capa/anticheat.h: hookAllowed), the same one the hook and the viewer ask. SPATIALHUB_DX=0 is its
+     force-capture lever: nothing is injected whatever the game */
   std::string skip;
-  if (dxhook::envVar("SPATIALHUB_DX") == "0") skip = "SPATIALHUB_DX=0";
-  if (skip.empty()) {
-    const std::string ac = anticheat::enCarpeta(exe.parent_path().string());
-    if (!ac.empty()) skip = "the game's folder carries " + ac + ": nothing is injected (the viewer uses Windows Graphics Capture)";
+  {
+    std::error_code abs;
+    anticheat::Query q;
+    q.exe = std::filesystem::absolute(exe, abs);
+    q.appid = !o.appid.empty() ? o.appid : dxhook::envVar("SteamAppId");
+    q.steamRoot = anticheatwin::steamRoot();
+    q.catalogFile = anticheatwin::catalogFile();
+    q.forceCapture = dxhook::envVar("SPATIALHUB_DX") == "0";
+    const anticheat::Verdict v = anticheat::hookAllowed(q);
+    if (!v.allowed) skip = v.source == "forced" ? "SPATIALHUB_DX=0" : v.reason + ": nothing is injected (the viewer uses Windows Graphics Capture)";
   }
   std::wstring dll = o.hookDll.empty() ? ownFolder() + L"\\spatialhub-dx.dll" : o.hookDll;
   std::error_code ec;
