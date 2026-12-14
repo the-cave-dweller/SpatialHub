@@ -1185,6 +1185,14 @@ struct Comprobacion {
   std::string parte;
 } g_comprobacion;
 std::string rutaActualizacion() { return rutaEstadoOdyssey(isNativePackage() ? "actualizacion-release" : "actualizacion"); }
+/* the check downloads GitHub's releases/latest JSON (its tag gives the version) rather than the raw VERSION file: native
+   packages, and Windows unless ODYSSEYVK_URL_VERSION names another address. The download and the parse both ask this */
+bool checksReleaseJson() {
+#ifdef _WIN32
+  if (!std::getenv("ODYSSEYVK_URL_VERSION")) return true;
+#endif
+  return isNativePackage();
+}
 }  // namespace
 
 bool comprobacionEnMarcha() { return g_comprobacion.pid > 0; }
@@ -1197,8 +1205,8 @@ bool comprobarActualizacion(std::string *err) {
   /* (M8) curl.exe once, on the release's address (the Windows build has no shell for the two-step look) */
   pid_t pid = -1;
   {
-    const char *url = std::getenv("ODYSSEYVK_URL_VERSION");
-    const char *argv[] = {"curl", "-q", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), url ? url : kUrlLatestRelease, nullptr};
+    const char *url = checksReleaseJson() ? kUrlLatestRelease : std::getenv("ODYSSEYVK_URL_VERSION");
+    const char *argv[] = {"curl", "-q", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), url, nullptr};
     if (posix_spawnp(&pid, "curl", nullptr, nullptr, (char *const *)argv, environ) != 0) pid = -1, errno = ENOENT;
   }
 #else
@@ -1213,7 +1221,7 @@ bool comprobarActualizacion(std::string *err) {
     const int nulo = ::open("/dev/null", O_RDWR);
     if (nulo >= 0) { ::dup2(nulo, 0); ::dup2(nulo, 1); ::dup2(nulo, 2); }
     const char *url = std::getenv("ODYSSEYVK_URL_VERSION");   /* workshop: another address (file:// is valid) */
-    if (isNativePackage())
+    if (checksReleaseJson())
       ::execlp("curl", "curl", "-q", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), kUrlLatestRelease, (char *)nullptr);
     else if (url)
       ::execlp("curl", "curl", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), url, (char *)nullptr);
@@ -1238,7 +1246,7 @@ bool vigilarComprobacion() {
   const bool bien = WIFEXITED(estado) && WEXITSTATUS(estado) == 0 && leeTexto(g_comprobacion.parte, txt);
   ::unlink(g_comprobacion.parte.c_str());
   std::string remota;
-  if (isNativePackage()) {
+  if (checksReleaseJson()) {
     json::Value release;
     if (json::parse(txt, release)) remota = versionFromReleaseTag(release.text("tag_name"));
   } else {
