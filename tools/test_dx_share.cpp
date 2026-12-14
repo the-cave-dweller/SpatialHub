@@ -113,8 +113,14 @@ void slots() {
   shDxNewGeneration(&h, 2560, 1440, 87, 44);
   CHECK(h.generation == 2 && h.lastSeq == 0 && !shDxReaderTake(&h, 0, &t));
   CHECK(std::strcmp(shDxPathText(SH_DX_PATH_HOST), "host memory") == 0);
+  /* object names as the system takes them: "/name" here, "Local\name" on Windows */
+  CHECK(shDxTextureName(10, 2, 1) == shregion::systemName("spatialhub-dx-10-2-c1"));
+  CHECK(shDxFenceName(10, 2) == shregion::systemName("spatialhub-dx-10-2-fence"));
+#ifdef _WIN32
+  CHECK(shDxTextureName(10, 2, 1) == "Local\\spatialhub-dx-10-2-c1");
+#else
   CHECK(shDxTextureName(10, 2, 1) == "/spatialhub-dx-10-2-c1");
-  CHECK(shDxFenceName(10, 2) == "/spatialhub-dx-10-2-fence");
+#endif
   CHECK(shDxHostSlotsName("/spatialhub-direct-10", 3) == "/spatialhub-direct-10.g3");
 }
 
