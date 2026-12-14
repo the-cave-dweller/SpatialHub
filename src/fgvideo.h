@@ -78,7 +78,8 @@ public:
   /* opens (or leaves as it is if it already fits) the host and the images for w x h frames with this multiplier (2 to 4; with
      Weft, (2.7.5) 2 to fgpacing::kWeftMost) */
   /* `formato`: the source's (B8G8R8A8 for the capture, R8G8B8A8 for the CPU upload): the ring has the same one, because the
-     bytes go through the host's RGBA8 images as they are */
+     bytes go through the host's RGBA8 images as they are. With Weft, a source that is not 8-bit (on Windows the hook's
+     10-bit or half-float back buffers, WGC's HDR captures) is converted to RGBA8 on the way in, and the ring is RGBA8 */
   /* `most`: (v1.78) room for so many generated per real one, whatever the multiplier (those made to measure for ShaderBeam, haz_clock.h) */
   enum class Engine { Mako, Weft };
   /* `fill`: (2.6.17) Weft filling to the refresh, what a CRT gets (fg_pacing.h, Filler): no batches and no multiplier, a frame
@@ -296,7 +297,12 @@ private:
   void stampRead(size_t k);
   void stampOpen(VkCommandBuffer cb, size_t k);
   void stampClose(VkCommandBuffer cb, size_t k, int made);
-  void recordCopy(VkCommandBuffer cb, VkImage from, VkImage to);
+  void recordCopy(VkCommandBuffer cb, VkImage from, VkImage to, bool take = false);
+  /* the real frame into one of ours, copied when 8-bit and converted by a blit otherwise (Windows' 10-bit and half-float
+     back buffers; Linux's captures are 8-bit and keep the copy) */
+  void recordTake(VkCommandBuffer cb, VkImage from, VkImage to);
+  static VkFormat workFormat(VkFormat source);
+  static bool convertsSource(VkFormat source);
   void recordPromote(VkCommandBuffer cb, size_t k);
   /* (2.6.20) the other card: whether it measures the flow now, the flow of the engine's pair where recordGenerate reads it
      (brought, or measured here in `cb`), a flow that is no longer wanted, and the batch's frames once its flow is in */
@@ -318,7 +324,9 @@ private:
 
   VkDev *dev_ = nullptr;
   int w_ = 0, h_ = 0;
-  VkFormat formato_ = VK_FORMAT_B8G8R8A8_UNORM;
+  VkFormat formato_ = VK_FORMAT_B8G8R8A8_UNORM;   /* what the real frames are taken into (the ring's too): 8-bit */
+  VkFormat srcFormat_ = VK_FORMAT_UNDEFINED;      /* the real frames' own (the viewer's source) */
+  bool blitIn_ = false;                           /* srcFormat_ is not 8-bit: recordTake converts it */
   uint32_t n_ = 0;   /* generated per real one, at most */
   int mult_ = 1;
   struct Pending {
