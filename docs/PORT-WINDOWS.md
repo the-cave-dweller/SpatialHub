@@ -1,7 +1,7 @@
 # Windows port: master plan
 
-Status (2026-12-13): **M0 in progress**; **M5, our own DirectX hook, written** on `claude/windows-dx-hook` (with
-`claude/windows-plan`'s commits in it). Linux is the published platform. This file is the plan for Windows: where the code
+Status (2026-12-14): **M0 in progress**; **M5, our own DirectX hook, written** on `claude/windows-dx-hook` (with
+`claude/windows-plan`'s commits in it), run in a D3D11 game (Raji) and in a 32-bit D3D9 game (Alice: Madness Returns). Linux is the published platform. This file is the plan for Windows: where the code
 goes, how it builds and ships, which existing Windows work is folded in, and the milestones with what Rodolfo checks on
 Windows at each one. Deeper documents are linked from each section.
 
@@ -84,7 +84,7 @@ changing common code are in [PLATFORMS.md](PLATFORMS.md#changing-the-common-code
 - **Targets on Windows today**: `reshadefx`, `spatialhub_core` (static, the portable common code),
   `spatialhub_platform` (static, `src/windows`) and `spatialhub-core-check` (CTest). The service, viewer and panel
   executables appear as their files join the core.
-- **Toolchain**: MSVC (Visual Studio 2022 or newer, x64 only) is the reference compiler: Codex's and `windows-port`'s
+- **Toolchain**: MSVC (Visual Studio 2022 or newer; x64, and x86 for the DirectX hook alone) is the reference compiler: Codex's and `windows-port`'s
   builds were MSVC, and NVIDIA's NGX and ReShade's add-on SDKs are MSVC first. clang-cl (`-T ClangCL`) runs in CI as
   the second compiler.
 - **Dependencies**: vcpkg in manifest mode (`vcpkg.json`): `vulkan-headers`, `spirv-headers` and `glslang[tools]`
@@ -108,7 +108,20 @@ ctest --test-dir build -C Release --output-on-failure
 `.github/workflows/windows.yml` ("Build on Windows") runs on `windows-latest` for pushes to `main` and
 `claude/windows-**`, and by hand. Matrix: MSVC and clang-cl. It caches vcpkg's binary archives, configures with
 `-DSPATIALHUB_PLATFORM=windows`, builds and runs CTest. It publishes nothing until M7; since M5 it keeps `spatialhub-dx.dll`,
-`dxgi.dll` and `spatialhub-dx-launch.exe` as a run artifact (`spatialhub-dx-msvc`, `spatialhub-dx-clang-cl`) for testing.
+the proxies `dxgi.dll` and `d3d9.dll`, `spatialhub-dx-launch.exe` and `spatialhub-dx-readcheck.exe` as a run artifact
+(`spatialhub-dx-msvc`, `spatialhub-dx-clang-cl`) for testing. A third job, `windows x86 (DirectX hook)`, configures with
+`-A Win32` (no vcpkg: a 32-bit configure builds only the hook, with reshadefx's HLSL generator alone) and runs the hook's own
+tests (`depth_pick`, and `dx_share`, which races the protocol in two threads with the 32-bit atomics); `bundle` lays both
+architectures out as they are used, artifact `spatialhub-dx-windows`:
+
+```
+spatialhub-dx-launch.exe  spatialhub-dx.dll  spatialhub-dx-readcheck.exe     x64
+spatialhub-dx32.dll  spatialhub-dx-inject32.exe                             x86, for 32-bit games
+proxy/x64/{dxgi,d3d9}.dll  proxy/x86/{dxgi,d3d9}.dll                        next to a game's executable, by hand
+SHA256SUMS
+```
+
+The hook's files are on the static C runtime (a 32-bit game's machine may not have the Visual C++ runtime installed).
 
 Without Windows at hand, `tools/windows/syntax_check.sh [FILES]` parses Windows-only files on Linux with clang against
 Wine's headers (`SHADERSP=BUILD/shadersp` for files that include generated shader headers). It catches syntax, type and
@@ -217,8 +230,11 @@ or NGX hooks».
 | `d3d12_hook.cpp` | D3D12 through command lists: depth views known from `CreateDepthStencilView`; each list logs `OMSetRenderTargets`, draws, `ClearDepthStencilView` and the depth's `ResourceBarrier` states; the log is replayed into the tracker when the game's queue executes the list; the depth copy is recorded into the game's own list at a clear or at `Close`; the frame copy goes in a list of ours on the game's queue before `Present` |
 | `publisher.cpp` | the channels to the viewer and a worker thread for the big copies |
 | `fx_runtime_d3d11.cpp` | the in-game ReShade FX runtime (below) |
-| `inject.cpp`, `tools/windows/dx_launch.cpp` | the launcher: game started suspended, hook loaded by a remote `LoadLibraryW`, `SpatialHubDxInstall` run in a remote thread, game resumed; waits for the game and returns its exit code |
-| `proxy_dxgi.cpp`, `dxgi_proxy.def` | the fallback `dxgi.dll` next to the game's executable: carries the whole hook; the factory functions are ours, every other export is a jump thunk to the system's `dxgi.dll` filled at load |
+| `d3d9_hook.cpp`, `d3d9_kit.h` | D3D9 and D3D9Ex, 32-bit and 64-bit (below) |
+| `inject.cpp`, `tools/windows/dx_launch.cpp` | the launcher: game started suspended, hook loaded by a remote `LoadLibraryW`, `SpatialHubDxInstall` run in a remote thread, game resumed; waits for the game and returns its exit code. A 32-bit game (its executable says so before it starts) gets `spatialhub-dx32.dll` through `tools/windows/dx_inject32.cpp` (below) |
+| `proxy_dxgi.cpp`, `dxgi_proxy.def` | the fallback `dxgi.dll` next to the game's executable: carries the whole hook; the factory functions are ours, every other export is a jump thunk to the system's `dxgi.dll` filled at load (`proxy_thunk.h`: `jmp [rip+0]` on x64, `jmp [abs32]` on x86) |
+| `proxy_d3d9.cpp`, `d3d9_proxy.def` | the same as `d3d9.dll`: `Direct3DCreate9` and `Direct3DCreate9Ex` are ours (the hook goes onto the object the game gets), the other 15 named exports jump through |
+| `tools/windows/dx_readcheck.cpp` | `spatialhub-dx-readcheck.exe PID [SECONDS] [OUTDIR] [--no-read] [--no-depth] [--fps N]`: a stand-in for the viewer on the HOST path; it must run in the game's Windows session (`Local\` names are per session) |
 | `hook_source.cpp` | the viewer's side (Frame sources, below) |
 | `common.cpp`, `formats.h`, `hooks.h` | log (`%LOCALAPPDATA%\spatialhub\logs\dx-hook-<pid>.log`), vtable swap, settings from the launcher's environment, DXGI↔Vulkan formats, vtable indices |
 
@@ -231,6 +247,41 @@ Neutral and tested on Linux:
   `protocolo.h`'s depth slots written from the processor with the Linux layer's order. `tools/test_dx_share.sh`: 82 checks,
   a writer and a reader racing in two threads (no torn frame in 200 000), the depth read back by `game_depth_reader.h`.
 - `capa/shared_region.h` — named shared memory and the shared clock on POSIX and Windows. `tools/test_shared_region.sh`.
+
+### D3D9 and 32-bit games
+
+- **Getting in.** The launcher reads the game's architecture from its executable (`GetBinaryTypeW`). A suspended 32-bit game
+  has no 32-bit `kernel32.dll` mapped yet, and the address a remote thread must start at is the 32-bit `LoadLibraryW`, which
+  only a 32-bit process knows (32-bit system DLLs sit at the same address in every 32-bit process of a boot). So the x64
+  launcher runs `spatialhub-dx-inject32.exe <pid> <spatialhub-dx32.dll>`, which does the same two remote threads as a 32-bit
+  process and exits 0, or 1 with the reason on its standard error. The install function's RVA is read from the DLL's export
+  table on disk, so neither side loads a DLL of the other architecture. `hook.def` exports `SpatialHubDxInstall` by its plain
+  name (on x86 a `__stdcall` export would be `_SpatialHubDxInstall@4`).
+- **Which games.** `install()` hooks D3D9 when `d3d9.dll` is loaded or the game's executable imports it (in a 32-bit game,
+  always). It swaps `CreateDevice` (and `CreateDeviceEx`) in the vtables of `Direct3DCreate9`'s and `Direct3DCreate9Ex`'s
+  objects, and also points the game's own imports of those two functions at ours, so the object the game gets is hooked
+  whatever its class: in Alice the swapped vtables alone did not catch the game's device on the first run, the import did.
+  The originals are kept per vtable (an Ex device may not share a plain one's). `D3DCREATE_PUREDEVICE` is dropped (the hook
+  saves and restores the device's state).
+- **Depth.** D3D9 cannot copy or read a depth-stencil surface, but an INTZ texture is both a depth buffer and a shader input.
+  As ReShade does, `CreateDepthStencilSurface(Ex)` hands out an INTZ texture's top level where the card takes INTZ and the
+  surface is not multisampled, and the automatic depth-stencil of the presentation parameters is left out of the device and
+  replaced by an INTZ texture of ours, bound with `D3DRS_ZENABLE` on as the game expects of an automatic one (again after each
+  `Reset`). A multisampled depth stays as it is, with a log line. `SetDepthStencilSurface`, the four draws (while depth tests
+  are on), `Clear` and `D3DRS_ZFUNC` feed `capa/depth_pick.h`'s tracker; the chosen INTZ is drawn into an R32F target of ours
+  before the clear that ends the frame's heaviest segment, or at the present. Depth textures the game makes itself in D24
+  formats (hardware shadow maps, whose sampling is a comparison) are left alone.
+- **The present** (`Present`, `PresentEx`, the implicit swapchain's `Present`): the game's state is saved (a `D3DSBT_ALL`
+  state block, the render targets and the depth-stencil surface), the effects run inside a scene of ours, the state goes back.
+- **Frames to the viewer.** Plain D3D9 has no shared resources: the path is HOST, and nothing waits for the card. The back
+  buffer (and the R32F depth) is copied by the card into a render target of a ring of four (`StretchRect`, which also resolves
+  a multisampled back buffer); when a `D3DQUERYTYPE_EVENT` says that copy is done, `GetRenderTargetData` moves it into a
+  `D3DPOOL_SYSTEMMEM` surface; when a second event says that is done, the surface is locked with `D3DLOCK_DONOTWAIT` and
+  handed to the publisher's worker, and unlocked once the worker has copied it. 8-bit back buffers (`X8R8G8B8`,
+  `A8R8G8B8`) only. The region says `SH_DX_API_D3D9`; `dxgiFormat` carries the DXGI format with the same bytes.
+- **The device's references.** Our objects hold references on the game's device, so the game's last `Release` would never
+  reach zero: each of our entries counts what it adds and drops, and a `Release` that leaves only ours means the game let go;
+  then ours go and so does the device. Ours in `D3DPOOL_DEFAULT` (and the queries and the state block) go before a `Reset`.
 
 ### What reaches the viewer
 
@@ -260,10 +311,12 @@ Neutral and tested on Linux:
 - The game's folder carries an anticheat (`capa/anticheat.h`, the Linux list): the launcher starts the game without the hook,
   and a hook that got in anyway (a proxy `dxgi.dll` copied by hand) stays inert. The viewer then takes the game through
   Windows Graphics Capture.
-- 32-bit games (the hook is 64-bit; a 32-bit build is future work), `SPATIALHUB_DX=0`, a missing DLL.
+- `SPATIALHUB_DX=0`, a missing DLL (or, for a 32-bit game, a missing `spatialhub-dx-inject32.exe`).
 - Not handled yet: games that run elevated (a non-elevated launcher cannot start them; their sections would not be
   writable by the viewer), Store/UWP games (AppContainer), D3D12 games that draw with render passes
-  (`BeginRenderPass`, which bypasses `OMSetRenderTargets` and `ClearDepthStencilView`), multisampled depth, D3D10 and D3D9.
+  (`BeginRenderPass`, which bypasses `OMSetRenderTargets` and `ClearDepthStencilView`), multisampled depth (in D3D9 too: an
+  INTZ texture cannot be multisampled, so the game's anti-aliasing has to be off for its depth, as with ReShade), D3D10, and
+  D3D9 games that load `d3d9.dll` themselves later and are not started by the launcher (the proxy `d3d9.dll` covers them).
 - DLSS-exact depth (what the game hands DLSS, as `origen` 0 on Linux) needs NGX hooks: a later step, written from scratch too.
 
 ### M6 — what the Vulkan layer needs on Windows (notes only)
@@ -284,6 +337,51 @@ the frame rate stays at the game's own (CPU-bound in the VM: 167.5 fps against 1
 each), where ReShade gets 147.2; on the card the chain takes 0.19 ms against ReShade's 0.25 ms. Not covered yet:
 Steam's `%command%` for UE4 games is the bootstrap `Raji.exe`, which starts the real game as a child the launcher does
 not follow (the proxy `dxgi.dll` does not have this problem).
+
+### First run in a D3D9 game (2026-12-14, the same VM)
+
+Alice: Madness Returns (UE3, D3D9, 32-bit, `Binaries\Win32\AliceMadnessReturns.exe`), started with
+`spatialhub-dx-launch.exe --effects` from a local build in the VM (VS 2022 Build Tools, x86 and x64). The game's settings for
+the test: windowed 1600x900, no anti-aliasing, no vsync, no frame-rate smoothing (`AliceEngine.ini`); always the same
+checkpoint (a saved profile put back before each run), checked against a reference screenshot before measuring.
+
+- **Injection**: `game N (32-bit) started with the hook`; `installed (32-bit, D3D9: yes, ...)`. The game's device came through
+  its import of `Direct3DCreate9` (see «D3D9 and 32-bit games»): `D3D9 device followed (1600x900, windowed, back buffer
+  format 21, INTZ yes, R32F target yes)`.
+- **Depth**: UE3 makes its depth-stencil surfaces itself (no automatic one): five became INTZ (1600x900 and 800x450 D24S8, and
+  the D24X8 shadow maps); the tracker picks the 1600x900 one (`format 2 score 83562`) and votes normal Z, which the depth read
+  back agrees with (0.91 to 0.99 over the scene). With the game's anti-aliasing on, the scene's depth is a 4x multisampled
+  surface and is left alone (logged), as with ReShade. The depth is copied once a frame, at the clear that ends the scene
+  (`1.00 depth copies at clears a frame`).
+- **Effects** (MXAO, Vibrance, LumaSharpen; `MXAO_SSAO_AMOUNT = 2.0`, `Vibrance = 0.5`, ReShade's far plane, depth not reversed
+  in both): `effects running in the game: MXAO (6 passes) -> Vibrance (1 passes) -> LumaSharpen (1 passes) over 1600x900
+  (shader model 3, depth normal)`; on the card 0.45 to 0.50 ms a frame, on the processor 0.03 ms. The hook's own work on the
+  game's thread: 0.05 ms a present (0.014 ms of it saving and restoring the device's state) and 0.03 ms for the depth copy.
+- **Against ReShade 6.9.0** (32-bit, `ReShade32.dll` as `d3d9.dll`, the Raji comparison's `ReShade.ini` with
+  `RESHADE_DEPTH_INPUT_IS_REVERSED=0`, the same effects and values), PresentMon 2.6.1 (`--no_track_display --no_track_gpu`),
+  10 s at a time, three in a row per launch, launches alternated (ours, ReShade, none) in two or three rounds:
+  ours 159.3 to 170.2 fps, median 166.1 (9 runs); ReShade 144.1 to 167.0, median 162.9 (9 runs), and 111.0 to 158.1 with its
+  «copy depth buffer before clear operations» on (3 runs); without either 173.7 to 180.3 in the undisturbed runs (Windows
+  Defender and Steam's download of another game loaded the VM during some runs and took single runs of every mode down). The
+  99th percentile frame time: 10.2 ms ours, 10.3 ms ReShade. So the same speed as ReShade or better, about a third of a
+  millisecond a frame above no effects. On the card, ReShade's statistics page at the same checkpoint: 0.399 ms for the chain
+  (0.376 ms with its copy before clear), 0.034 ms on the processor; ours 0.45 to 0.50 ms on the card (with the back buffer's
+  copy) and 0.03 ms on the processor. A little more card time than ReShade's, which the frame rate does not show here; where
+  it goes is still to be looked at.
+- **The same depth and picture as ReShade**: ReShade's depth add-on picks the same surface (the 1600x900 INTZ, 315 draw
+  calls), but with its default settings it reads it at the present, after UE3 has cleared it: its DisplayDepth and MXAO's AO
+  view are empty and MXAO does nothing. The hook copies the scene's depth before that clear by itself (the tracker's heaviest
+  segment). With ReShade's copy before clear turned on, the two DisplayDepth pictures differ by 0.43/255 on average (0.57 % of
+  the pixels by more than 16, at the edges of Alice, who moves while idle). The effects' pictures, ours against ReShade's with
+  its copy on: 1.16/255 on average, 34.7 dB (the scene is dark; the differences are Alice's idle movement). Screenshots,
+  PresentMon files and logs: `~/Documentos/SpatialHub-VM/Results/dx-hook-d3d9-alice-2026-12-14`.
+- **Frames to the viewer** (`spatialhub-dx-readcheck.exe`, x64, against the 32-bit game, so the two architectures' layouts
+  are checked too): every frame and depth arrives whole (892 frames and 892 depths, none torn), 25 to 27 ms after its present.
+  The game's thread pays 0.03 ms a present for it (`GetRenderTargetData` 0.002 ms, `LockRect` 0.001 ms, never «still
+  drawing»), but in this VM each 1600x900 read back to host memory costs the game about 4 ms of frame time elsewhere (GPU-PV's
+  transfers): with color and depth on every frame the game fell from ~150 to ~92 fps, with the viewer's cap at 30 copies a
+  second to ~120, color alone at 30 to ~137. The cost grows with the bytes and the copies, not on the game's thread; on a
+  card of its own (not paravirtualized) it should be far smaller, which is still to be measured on Rodolfo's PC.
 
 ### Checklist on Windows (Rodolfo)
 
@@ -325,11 +423,25 @@ route setting).
   `depthCapture = off`; the route plan holds nothing back for depth.
 - Its cost: every 600 frames the log gets the chain's average time on the card (timestamp queries) and on the processor,
   the numbers ReShade's statistics page shows.
+- **D3D9** (`fx_runtime_d3d9.cpp`): the same settings, folders, route plan, compile thread and cost log (`fx_common.h`), with
+  reshadefx's HLSL at shader model 3.0 (`__RENDERER__` 0x9000), as ReShade's D3D9 runtime: every uniform in float registers
+  from c0 for both shaders (ints and bools written as floats), the COLOR and DEPTH pixel sizes in the registers the generator
+  gave them, `__TEXEL_SIZE__` (c255) for D3D9's half-pixel offset, one sampler register per texture with sRGB reads through
+  `D3DSAMP_SRGBTEXTURE` and writes through `D3DRS_SRGBWRITEENABLE`, vertex IDs from a buffer, `D3DUSAGE_AUTOGENMIPMAP` render
+  targets, formats D3D9 lacks falling back to a wider one (rg8 to rgba8, rg11b10f to rgba16f...), the back buffer copied with
+  `StretchRect` and the last pass drawn straight into it when it covers it whole without blending. A shader that does not fit
+  shader model 3 at optimization level 3 is compiled again at level 1. The DEPTH texture is the R32F copy of the game's INTZ
+  depth. The hook logs its own cost too: its work at each present and each depth copy at a clear, and, while a viewer reads,
+  what the copies cost the game's thread.
 - Not yet: compute passes, 3D textures and the stencil (skipped and logged, as in the viewer); 16-bit HDR back buffers;
   **D3D12**: `fx_runtime_d3d12.h` holds the interface and the plan (one root signature, a PSO per pass, ring-allocated
   descriptor heaps, the back buffer from PRESENT and back), not written.
 
 Checklist on Windows:
+- [ ] A 32-bit D3D9 game (Alice: Madness Returns; its anti-aliasing off) launched with `spatialhub-dx-launch.exe --effects`:
+      the launcher's log says `(32-bit) started with the hook`, the game's says `installed (32-bit, D3D9: yes...)`,
+      `D3D9 device followed`, `the game's depth surface WxH ... is an INTZ texture` and `effects running in the game: ...
+      (shader model 3, depth normal)`; DisplayDepth shows the game's depth.
 - [ ] A D3D11 game with one effect set to «game» in its effects settings (`%APPDATA%\spatialhub\effects\<appid>.conf`) and
       the folder `%APPDATA%\spatialhub\reshade\Shaders`: launched with `--effects`, the log says `effects in the game: 1` and
       `effects running in the game: <name> (N passes)`, and the effect shows in the game's own window.
@@ -358,8 +470,9 @@ Checklist on Windows:
    core, `pngLoadRGBA` on WIC.
 4. The neural host on Windows (M4): `plat::loadModule` and the five neural headers' system calls.
 5. D3D12 in-game effects (`fx_runtime_d3d12.h`'s plan).
-6. NGX hooks for DLSS-exact depth; D3D12 render passes; a 32-bit hook build; the cross-adapter heap if the host path is
-   too slow.
+6. NGX hooks for DLSS-exact depth; D3D12 render passes; the cross-adapter heap if the host path is too slow.
+7. D3D9: a SHARED path for D3D9Ex games (their shared handles, opened by the viewer as D3D11 KMT handles); plain D3D9 has
+   no shared resources, so it stays on HOST.
 
 ## Milestones
 
