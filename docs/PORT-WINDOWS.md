@@ -349,6 +349,53 @@ Checklist on Windows:
 - `framesrc::PresentClock`: the game's interval as the median of present times, and each frame put on that grid (arrival
   jitter out, real hitches kept), for Weft's moments. `tools/test_frame_source.sh`: 22 checks.
 
+## Estimated depth: the network on Windows (M-C)
+
+Branch `claude/windows-ort-depth`. The converter's network (`src/depth.cpp`, Depth Anything V2 Small) is the depth when the
+hook has none (D3D9, MSAA or unknown depth formats, render passes, menus, the first presents) and the only depth under
+anticheat, where only capture runs.
+
+- **ONNX Runtime at run time**: `depth.cpp` loads `onnxruntime.dll` itself (`ORT_API_MANUAL_INIT`, `ortLoaded`), so nothing
+  links against it and the program runs without it, as Linux without the library. Which one: `SPATIALHUB_ORT_DIR` (a
+  folder); else, with NVIDIA's driver, a CUDA build the user puts in `onnxruntime-cuda\` beside the program (Microsoft ships
+  CUDA and DirectML in separate builds); else the DirectML build beside the program. The log says which:
+  `[conversor] ONNX Runtime 1.24.4 from ...`.
+- **Providers**: CUDA when the loaded build brings it and nvcuda.dll sees a card; else DirectML (memory pattern off,
+  sequential, as its provider asks); else the CPU (FP32 at 252, as on Linux). `ODYSSEYVK_PROVEEDOR=cuda|dml|cpu` forces one.
+  MIGraphX and ROCm are Linux only. The card number is the engine's: DirectML's adapter in `IDXGIFactory::EnumAdapters`
+  order, CUDA's ordinal.
+- **What replaced Linux's pieces**: cards and free memory from DXGI (`QueryVideoMemoryInfo`: the budget left to this
+  process) and CUDA's cards matched to DXGI by LUID through nvcuda.dll, where Linux reads libcuda and nvidia-smi; cuDNN's and
+  CUDA's folders (`CUDNN_PATH`, `%ProgramFiles%\NVIDIA\CUDNN`, `CUDA_PATH\bin[\x64]`) first in the process `PATH`, where
+  Linux preloads cuDNN with `RTLD_GLOBAL`; free RAM from `GlobalMemoryStatusEx`; UTF-8 model paths opened wide.
+- **The network in its own process** (`net_process.h`): a `CreateProcessW` child of the same program with only its handles
+  inherited (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), a `SEC_RESERVE` section of 512 MiB committed as far as the worker needs
+  (a section cannot grow as the memfd does), two events and a mailbox at the end of the header page for the socket's bytes.
+  The worker ends when the viewer's process does. With DirectML there is no cuDNN in the process, so the reason for it on
+  Linux (cuDNN beside `VK_NV_cuda_kernel_launch`) only applies with the CUDA build.
+- **Build** (`cmake/platform-windows.cmake`): Microsoft's NuGet packages pinned by SHA-256 in `SPATIALHUB_DOWNLOAD_CACHE`:
+  ONNX Runtime 1.24.4 with DirectML (the newest DirectML build; DirectML is in maintenance and the CUDA builds went on to
+  1.32) and DirectML 1.15.4, with their licences. `onnxruntime.dll`, `onnxruntime_providers_shared.dll` and `DirectML.dll`
+  go beside the program (so System32's older DirectML.dll is never the one loaded), the licences in `licences\`.
+  `spatialhub_depth` = `depth.cpp` + `src/windows/util_depth.cpp` (util.cpp's functions it needs; models in
+  `%LOCALAPPDATA%/spatialhub/models/`) + `src/windows/stubs/profjuego.cpp` (no game depth until profjuego.cpp reads the
+  hook's region). Both go when util.cpp and profjuego.cpp join the core.
+- **The model** is not shipped, as on Linux: Depth Anything V2 Small, Apache-2.0, from
+  `huggingface.co/onnx-community/depth-anything-v2-small` (`onnx/model_fp16.onnx` as `depth_anything_v2_small_fp16.onnx`,
+  or `onnx/model.onnx` as `depth_anything_v2_small.onnx`) into that folder.
+- **Bench**: `spatialhub-depth-bench [--providers dml,cuda,cpu] [--runs N] [--gap MS] [--reopen] [--own-process]`, one
+  `[bench] provider=... open_s=... net_ms_median=... map_ms_median=... maps_per_s=...` line per provider; `--list` prints the
+  providers and each one's cards. CTest checks that ONNX Runtime loads and brings DirectML; the CI job runs the model on
+  the runner's CPU and uploads the bench (`spatialhub-depth-bench-msvc`).
+
+Checklist (the Guesthouse VM for the first three, Rodolfo's PC for the numbers that count):
+- [ ] `spatialhub-depth-bench --list`: DirectML lists the 4090 with its free memory.
+- [ ] `spatialhub-depth-bench --providers dml --reopen` with the FP16 and the FP32 model: `open_s` the first time ever (the
+      old port saw up to 105 s) and `reopen_s`; ms per map against the old port's DirectML 1.17 (4090: 9.0 FP16, 12.3 FP32).
+- [ ] The same with `--own-process`: `own_process=yes`, the same ms, and no `spatialhub-depth-bench` left after it ends.
+- [ ] `--gap 160` (the viewer's 6 maps a second), idle and with Raji running: ms per map and maps per second.
+- [ ] With a CUDA build (ONNX Runtime 1.32 GPU, cuDNN 9) in `onnxruntime-cuda\`: `--providers cuda,dml` side by side.
+
 ## What is left, in order
 
 1. The Windows CI run: fix what MSVC and clang-cl find in `src/windows/dx`, `efectos.cpp`, `fgvideo.cpp` and the tests.
