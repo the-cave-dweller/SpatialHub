@@ -11,13 +11,24 @@
 #include "effect_parser.hpp"
 #include "effect_preprocessor.hpp"
 
+#ifdef _WIN32
+/* (Windows, docs/PORT-WINDOWS.md) the few system calls of this file go through the C++ library and plataforma.h there; each
+   one is under #ifdef _WIN32 below, and Linux keeps its own (docs/PLATFORMS.md, rule 6) */
+#include <process.h>
+
+#include <chrono>
+
+#include "plataforma.h"
+#else
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -34,6 +45,31 @@
 namespace fs = std::filesystem;
 
 namespace efectos {
+
+#ifdef _WIN32
+namespace {
+long ownPid() { return (long)_getpid(); }
+bool removeFile(const std::string &p) {
+  std::error_code ec;
+  return fs::remove(p, ec);
+}
+/* a file's modification time (nanoseconds of its clock) and size; false if it is not there */
+bool fileTimes(const std::string &p, long long &ns, long long &size) {
+  std::error_code ec;
+  const auto t = fs::last_write_time(p, ec);
+  if (ec) return false;
+  ns = (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(t.time_since_epoch()).count();
+  size = (long long)fs::file_size(p, ec);
+  return true;
+}
+/* replaces `to` if it is there, as rename(2) does (std::rename does not on Windows) */
+bool replaceFile(const std::string &from, const std::string &to) {
+  std::error_code ec;
+  fs::rename(from, to, ec);
+  return !ec;
+}
+}  // namespace
+#endif
 
 /* ---- the folder ---- */
 /* (v1.18) ours (Rodolfo: «los shaders deben ir en una carpeta tuya [...] si no tienes muevelos y ajustate», copied, not
@@ -55,7 +91,11 @@ static void importarSiFalta(const std::string &propia) {
       break;
     }
   fs::create_directories(fs::path(propia).parent_path(), ec);
+#ifdef _WIN32
+  const std::string tmp = propia + ".copiando-" + std::to_string(ownPid());
+#else
   const std::string tmp = propia + ".copiando-" + std::to_string((long)::getpid());
+#endif
   fs::remove_all(tmp, ec);
   fs::create_directories(tmp, ec);
   if (!origen.empty()) {
@@ -263,6 +303,25 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
   std::error_code ec;
   fs::create_directories(fs::path(ruta).parent_path(), ec);
   // Two editors may save different snapshots. Only a complete snapshot may replace the profile.
+#ifdef _WIN32
+  static std::atomic<unsigned> serial{0};
+  const std::string tmp = ruta + ".nuevo." + std::to_string(ownPid()) + "." + std::to_string(serial++);
+  {
+    std::ofstream file(tmp, std::ios::binary | std::ios::trunc);
+    file << core::text(deQuien, a);
+    file.close();
+    if (!file) {
+      removeFile(tmp);
+      if (err) *err = "Could not finish writing the profile for " + ruta;
+      return false;
+    }
+  }
+  if (!replaceFile(tmp, ruta)) {
+    removeFile(tmp);
+    if (err) *err = "Could not replace the effects settings at " + ruta;
+    return false;
+  }
+#else
   std::string tmp = ruta + ".nuevo.XXXXXX";
   const int fd = ::mkstemp(tmp.data());
   if (fd < 0) {
@@ -289,6 +348,7 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
     if (err) *err = "Could not replace the effects settings at " + ruta;
     return false;
   }
+#endif
   return true;
 }
 
@@ -353,7 +413,11 @@ bool perfilDelPanel(const std::string &owner, const std::string &nombre) {
 }
 bool borrarPerfil(const std::string &owner, const std::string &nombre) {
   const std::string n = nombrePerfil(nombre);
+#ifdef _WIN32
+  return !n.empty() && removeFile(carpetaPerfiles(owner) + "/" + n + ".conf");
+#else
   return !n.empty() && ::unlink((carpetaPerfiles(owner) + "/" + n + ".conf").c_str()) == 0;
+#endif
 }
 
 std::string textoCapa(const Ajustes &a, const std::map<std::string, std::string> &disp, const std::string &folder, bool vkDaedalus,
@@ -407,17 +471,29 @@ bool escribirCapa(const Ajustes &a, const std::string &appid, const std::string 
       return false;
     }
   }
+#ifdef _WIN32
+  if (!replaceFile(tmp, ruta)) {
+    if (err) *err = "Could not replace " + ruta;
+    removeFile(tmp);
+    return false;
+  }
+#else
   if (::rename(tmp.c_str(), ruta.c_str()) != 0) {
     if (err) *err = "Could not replace " + ruta + ": " + std::strerror(errno);
     ::unlink(tmp.c_str());
     return false;
   }
+#endif
   return true;
 }
 
 bool quitarPropios(const std::string &appid) {
   if (appid.empty()) return false;
+#ifdef _WIN32
+  const bool removed = removeFile(rutaAjustes(appid));
+#else
   const bool removed = ::unlink(rutaAjustes(appid).c_str()) == 0;
+#endif
   if (removed) refreshLayers(appid);   /* (2.6.20) its layer config goes back to all.conf's */
   return removed;
 }
@@ -425,8 +501,13 @@ bool quitarPropios(const std::string &appid) {
 long long firma(const std::string &appid) {
   long long f = 0;
   for (const std::string &r : {rutaAjustes(appid), rutaAjustes("")}) {
+#ifdef _WIN32
+    long long ns = 0, size = 0;
+    if (fileTimes(r, ns, size)) f = f * 1000003LL + ns + 1;
+#else
     struct stat st{};
     if (::stat(r.c_str(), &st) == 0) f = f * 1000003LL + (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec + 1;
+#endif
   }
   return f;
 }
@@ -581,9 +662,15 @@ int apagarLosDeProfundidad(Ajustes &a, std::string *cuales) {
 bool usaProfundidad(const std::string &ruta) {
   static std::mutex m;
   static std::map<std::string, std::pair<long long, bool>> memoria;
+#ifdef _WIN32
+  long long ns = 0, size = 0;
+  if (!fileTimes(ruta, ns, size)) return false;
+  const long long marca = ns / 1000000000LL * 1000003LL + size;
+#else
   struct stat st{};
   if (::stat(ruta.c_str(), &st) != 0) return false;
   const long long marca = (long long)st.st_mtim.tv_sec * 1000003LL + st.st_size;
+#endif
   {
     std::lock_guard<std::mutex> l(m);
     if (auto it = memoria.find(ruta); it != memoria.end() && it->second.first == marca) return it->second.second;
@@ -610,6 +697,15 @@ bool usaProfundidad(const std::string &ruta) {
 Descripcion describir(const std::string &ruta) {
   static std::mutex m;
   static std::map<std::string, std::pair<long long, Descripcion>> memoria;
+#ifdef _WIN32
+  long long ns = 0, size = 0;
+  if (!fileTimes(ruta, ns, size)) {
+    Descripcion d;
+    d.error = "no existe " + ruta;
+    return d;
+  }
+  const long long marca = ns / 1000000000LL * 1000003LL + size * 7 + 4;
+#else
   struct stat st{};
   if (::stat(ruta.c_str(), &st) != 0) {
     Descripcion d;
@@ -618,6 +714,7 @@ Descripcion describir(const std::string &ruta) {
   }
   /* the signature: the file and this format's version */
   const long long marca = (long long)st.st_mtim.tv_sec * 1000003LL + st.st_size * 7 + 4;
+#endif
   {
     std::lock_guard<std::mutex> l(m);
     if (auto it = memoria.find(ruta); it != memoria.end() && it->second.first == marca) return it->second.second;
@@ -625,10 +722,17 @@ Descripcion describir(const std::string &ruta) {
   std::string cache;
   {
     std::string base;
+#ifdef _WIN32
+    if (const char *x = std::getenv("LOCALAPPDATA"); x && *x) base = std::string(x) + "/spatialhub/cache";
+    std::string nombre = ruta;
+    for (char &ch : nombre)
+      if (ch == '/' || ch == '\\' || ch == ':') ch = '_';
+#else
     if (const char *x = std::getenv("XDG_CACHE_HOME"); x && *x) base = x;
     else if (const char *h = std::getenv("HOME")) base = std::string(h) + "/.cache";
     std::string nombre = ruta;
     std::replace(nombre.begin(), nombre.end(), '/', '_');
+#endif
     cache = base + "/odysseyvk/effects/" + nombre + ".txt";
   }
   Descripcion d;
@@ -702,8 +806,13 @@ Descripcion describir(const std::string &ruta) {
 /* ---- (v1.18) the effects view (see efectos.h) ---- */
 namespace {
 std::string rutaRun(const char *nombre) {
+#ifdef _WIN32
+  std::error_code ec;
+  return fs::temp_directory_path(ec).string() + "/" + nombre;
+#else
   const char *r = std::getenv("XDG_RUNTIME_DIR");
   return std::string(r && *r ? r : "/tmp") + "/" + nombre;
+#endif
 }
 }  // namespace
 
@@ -716,14 +825,22 @@ std::string rutaReescalado() {
     if (f) hay.assign(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
   }
   if (hay == texto) return ruta;
+#ifdef _WIN32
+  const std::string tmp = ruta + "." + std::to_string(ownPid());
+#else
   const std::string tmp = ruta + "." + std::to_string((long)::getpid());
+#endif
   {
     std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
     if (!o) return {};
     o << texto;
     if (!o) return {};
   }
+#ifdef _WIN32
+  if (!replaceFile(tmp, ruta)) {
+#else
   if (std::rename(tmp.c_str(), ruta.c_str()) != 0) {
+#endif
     std::remove(tmp.c_str());
     return {};
   }
@@ -731,15 +848,34 @@ std::string rutaReescalado() {
 }
 
 namespace {
+#ifdef _WIN32
+/* how long ago the file was written, in nanoseconds; -1 if it is not there */
+long long edadNs(const std::string &ruta) {
+  std::error_code ec;
+  const auto t = fs::last_write_time(ruta, ec);
+  if (ec) return -1;
+  return (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(fs::file_time_type::clock::now() - t).count();
+}
+#else
 long long horaNs(const std::string &ruta) {
   struct stat st{};
   if (::stat(ruta.c_str(), &st) != 0) return 0;
   return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 }
+#endif
 }  // namespace
 
 void pedirVista(float x, float y, float w, float h, float corte, int modo) {
   const std::string r = rutaRun("odysseyvk-efectos-vista-pide");
+#ifdef _WIN32
+  if (FILE *f = std::fopen((r + ".nuevo").c_str(), "w")) {
+    std::fprintf(f, "%.5f %.5f %.5f %.5f %.5f %d\n", x, y, w, h, corte, modo);
+    std::fclose(f);
+    replaceFile(r + ".nuevo", r);
+  }
+}
+void soltarVista() { removeFile(rutaRun("odysseyvk-efectos-vista-pide")); }
+#else
   if (FILE *f = std::fopen((r + ".nuevo").c_str(), "we")) {
     std::fprintf(f, "%.5f %.5f %.5f %.5f %.5f %d\n", x, y, w, h, corte, modo);
     std::fclose(f);
@@ -747,14 +883,22 @@ void pedirVista(float x, float y, float w, float h, float corte, int modo) {
   }
 }
 void soltarVista() { ::unlink(rutaRun("odysseyvk-efectos-vista-pide").c_str()); }
+#endif
 bool vistaPedida(float *x, float *y, float *w, float *h, float *corte, bool *soloIzquierda, int *modo) {
   const std::string r = rutaRun("odysseyvk-efectos-vista-pide");
+#ifdef _WIN32
+  const long long edad = edadNs(r);
+  if (edad < 0 || edad >= 2500000000LL) return false;
+  float v[6] = {0, 0, 0, 0, 0, 0};
+  FILE *f = std::fopen(r.c_str(), "r");
+#else
   const long long hora = horaNs(r);
   struct timespec ahora{};
   clock_gettime(CLOCK_REALTIME, &ahora);
   if (hora <= 0 || (long long)ahora.tv_sec * 1000000000LL + ahora.tv_nsec - hora >= 2500000000LL) return false;
   float v[6] = {0, 0, 0, 0, 0, 0};
   FILE *f = std::fopen(r.c_str(), "re");
+#endif
   if (!f) return false;
   const int n = std::fscanf(f, "%f %f %f %f %f %f", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
   std::fclose(f);
@@ -804,9 +948,14 @@ std::map<std::string, std::string> pares(const std::string &ruta) {
   return v;
 }
 bool vivo(long pid, const char *palabra) {
+#ifdef _WIN32
+  (void)palabra;   /* the process's name, not its arguments: plataforma.h */
+  return pid > 0 && plat::procesoVivo(pid);
+#else
   std::string cmd;
   return pid > 0 && ::kill((pid_t)pid, 0) == 0 && readSmallFile("/proc/" + std::to_string(pid) + "/cmdline", cmd) &&
          cmd.find(palabra) != std::string::npos;
+#endif
 }
 }  // namespace
 
@@ -857,6 +1006,17 @@ Bajada leerBajada() {
 bool lanzarOrden(const std::vector<std::string> &args, std::string *err) {
   const std::string bin = rutaProgramaPrincipal();
   const std::string registro = rutaEstadoOdyssey("efectos-fuentes.log");
+#ifdef _WIN32
+  /* loose, as below; its output is not kept in the log on Windows yet */
+  std::vector<std::string> av{bin, "effects"};
+  av.insert(av.end(), args.begin(), args.end());
+  if (!plat::lanzarSuelto(av)) {
+    if (err) *err = "could not start SpatialHub";
+    return false;
+  }
+  (void)registro;
+  return true;
+#else
   const pid_t p = ::fork();
   if (p < 0) {
     if (err) *err = std::string("could not start SpatialHub: ") + std::strerror(errno);
@@ -882,6 +1042,7 @@ bool lanzarOrden(const std::vector<std::string> &args, std::string *err) {
   while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {
   }
   return true;
+#endif
 }
 
 }  // namespace efectos
