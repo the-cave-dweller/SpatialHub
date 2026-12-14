@@ -5,6 +5,8 @@
    tools/prueba_anticheat.cpp */
 #pragma once
 
+#include "../capa/anticheat.h"
+
 #include <string>
 
 namespace anticheat {
@@ -17,5 +19,10 @@ bool listedByCatalog(const std::string &appid);
 bool refreshCatalog(std::string *err);
 /* an installed game's folder (steamapps/common/<installdir> of its library), or empty */
 std::string carpetaDeJuego(const std::string &appid);
+/* (Windows port, M-A) the one question the viewer asks about a Steam game: may its frames come from inside the game (the DirectX
+   hook, the Vulkan layer)? No when it carries an anticheat (its folder, VAC, the catalog) or SPATIALHUB_DX=0 asks for
+   capture. It is the core's hookAllowed (capa/anticheat.h), the one the launcher and the hook ask on Windows, fed with this
+   platform's Steam folder and catalog file; with an `exe` (UTF-8) it also looks at the executable's own layout */
+Verdict hookAllowed(const std::string &appid, const std::string &exe = std::string());
 
 }  // namespace anticheat
