@@ -4,6 +4,7 @@
    swapchain image, all in GENERAL and with the Vulkan 1.3 dynamic rendering the weave already uses. */
 #include "efectos_vk.h"
 
+#include "effects_uniforms.h"   /* the uniform values, shared with the Windows hook's runtime */
 #include "util.h"
 #include "vkdev.h"
 
@@ -165,24 +166,6 @@ bool needsDepthPreparation(const effect_module &module) {
   return false;
 }
 
-/* a value in the uniform buffer, in its type (bools go as 32-bit uint, as ReShade's SPIR-V leaves them) */
-void escribir(std::vector<uint8_t> &d, uint32_t off, const reshadefx::type &t, int comp, double v) {
-  const size_t o = (size_t)off + (size_t)comp * 4u;
-  if (o + 4 > d.size()) return;
-  if (t.is_floating_point()) {
-    const float f = (float)v;
-    std::memcpy(d.data() + o, &f, 4);
-  } else if (t.is_boolean()) {
-    const uint32_t u = v != 0.0 ? 1u : 0u;
-    std::memcpy(d.data() + o, &u, 4);
-  } else if (t.is_signed()) {
-    const int32_t i = (int32_t)std::lround(v);
-    std::memcpy(d.data() + o, &i, 4);
-  } else {
-    const uint32_t u = (uint32_t)std::max(0L, std::lround(v));
-    std::memcpy(d.data() + o, &u, 4);
-  }
-}
 double ahoraS() {
   return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -886,24 +869,7 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
 
 void CadenaEfectos::llenarValores(Efecto &e, const efectos::Efecto &aj) {
   if (!e.comp || !e.comp->modulo) return;
-  for (const reshadefx::uniform &u : e.comp->modulo->uniforms) {
-    if (anot(u.annotations, "source") || !u.type.is_numeric()) continue;
-    const int n = (int)std::min<uint32_t>(16, u.type.components() * std::max<uint32_t>(1, u.type.is_array() ? u.type.array_length : 1));
-    if (u.has_initializer_value)
-      for (int k = 0; k < n; k++)
-        escribir(e.datos, u.offset, u.type, k,
-                 u.type.is_floating_point() ? (double)u.initializer_value.as_float[k]
-                 : u.type.is_signed()        ? (double)u.initializer_value.as_int[k]
-                                             : (double)u.initializer_value.as_uint[k]);
-    if (u.type.is_matrix() || u.type.is_array()) continue;
-    for (int k = 0; k < (int)u.type.rows; k++) {
-      const std::string clave = u.type.rows > 1 ? u.name + "[" + std::to_string(k) + "]" : u.name;
-      const std::string *v = aj.valor(clave);
-      if (!v) continue;
-      const double x = *v == "true" ? 1.0 : *v == "false" ? 0.0 : std::strtod(v->c_str(), nullptr);
-      escribir(e.datos, u.offset, u.type, k, x);
-    }
-  }
+  efectos::uniforms::fillValues(e.datos, *e.comp->modulo, aj);
 }
 
 /* the uniforms the program sets (ReShade's `source` annotations) */
@@ -911,50 +877,13 @@ void CadenaEfectos::llenarFuentes(Efecto &e) {
   static std::mt19937 azar{12345};
   const double t = ahoraS();
   if (t0_ < 0.0) t0_ = t;
-  const double dt = tAnterior_ < 0.0 ? 1.0 / 60.0 : std::max(0.0, t - tAnterior_);
-  for (const reshadefx::uniform &u : e.comp->modulo->uniforms) {
-    const auto *s = anot(u.annotations, "source");
-    if (!s) continue;
-    const std::string &src = s->value.string_data;
-    if (src == "timer") escribir(e.datos, u.offset, u.type, 0, (t - t0_) * 1000.0);
-    else if (src == "frametime") escribir(e.datos, u.offset, u.type, 0, dt * 1000.0);
-    else if (src == "framecount") escribir(e.datos, u.offset, u.type, 0, (double)(cuadros_ % 0x7fffffff));
-    else if (src == "random") {
-      int lo = 0, hi = 32767;
-      if (const auto *a = anot(u.annotations, "min")) lo = a->value.as_int[0];
-      if (const auto *a = anot(u.annotations, "max")) hi = a->value.as_int[0];
-      if (hi < lo) std::swap(lo, hi);
-      for (uint32_t k = 0; k < u.type.rows; k++) escribir(e.datos, u.offset, u.type, (int)k, lo + (int)(azar() % (uint32_t)(hi - lo + 1)));
-    } else if (src == "date") {
-      const time_t ahora = std::time(nullptr);
-      struct tm lt{};
-#ifdef _WIN32
-      localtime_s(&lt, &ahora);
-#else
-      localtime_r(&ahora, &lt);
-#endif
-      const double v[4] = {(double)lt.tm_year + 1900, (double)lt.tm_mon + 1, (double)lt.tm_mday, (double)(lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec)};
-      for (uint32_t k = 0; k < u.type.rows && k < 4; k++) escribir(e.datos, u.offset, u.type, (int)k, v[k]);
-    } else if (src == "pingpong") {
-      /* goes back and forth between min and max at `step` per second: (value, direction) */
-      float lo = 0.0f, hi = 1.0f, paso = 1.0f;
-      if (const auto *a = anot(u.annotations, "min")) lo = a->type.is_floating_point() ? a->value.as_float[0] : (float)a->value.as_int[0];
-      if (const auto *a = anot(u.annotations, "max")) hi = a->type.is_floating_point() ? a->value.as_float[0] : (float)a->value.as_int[0];
-      if (const auto *a = anot(u.annotations, "step")) paso = a->type.is_floating_point() ? a->value.as_float[0] : (float)a->value.as_int[0];
-      float v = 0.0f, dir = 1.0f;
-      std::memcpy(&v, e.datos.data() + u.offset, 4);
-      if (u.type.rows > 1) std::memcpy(&dir, e.datos.data() + u.offset + 4, 4);
-      if (dir == 0.0f) dir = 1.0f;
-      v += dir * paso * (float)dt;
-      if (v >= hi) v = hi, dir = -1.0f;
-      if (v <= lo) v = lo, dir = 1.0f;
-      escribir(e.datos, u.offset, u.type, 0, v);
-      if (u.type.rows > 1) escribir(e.datos, u.offset, u.type, 1, dir);
-    } else if (src == "bufready_depth") {
-      escribir(e.datos, u.offset, u.type, 0, profPuesta_ ? 1.0 : 0.0);
-    }
-    /* key, mousepoint, overlay_open...: at zero (the viewer does not give them) */
-  }
+  efectos::uniforms::Frame f;
+  f.sinceStart = t - t0_;
+  f.delta = tAnterior_ < 0.0 ? 1.0 / 60.0 : std::max(0.0, t - tAnterior_);
+  f.count = cuadros_;
+  f.depthReady = profPuesta_;
+  /* key, mousepoint, overlay_open...: at zero (the viewer does not give them) */
+  efectos::uniforms::fillSources(e.datos, *e.comp->modulo, f, azar);
 }
 
 void CadenaEfectos::grabar(VkCommandBuffer cb, VkImage fuente, int fw, int fh, VkImage prof, int pw, int ph, bool dosBytes) {
