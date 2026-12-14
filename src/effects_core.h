@@ -222,7 +222,7 @@ inline std::string findTexture(const std::string &name, const std::vector<std::s
 
 /* ---- the macros an .fx is compiled with ---- */
 /* __RENDERER__ as ReShade numbers it */
-inline constexpr unsigned kRendererD3D11 = 0xb000, kRendererD3D12 = 0xc000, kRendererVulkan = 0x20000;
+inline constexpr unsigned kRendererD3D9 = 0x9000, kRendererD3D11 = 0xb000, kRendererD3D12 = 0xc000, kRendererVulkan = 0x20000;
 
 struct MacroInput {
   unsigned renderer = kRendererVulkan;

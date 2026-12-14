@@ -69,6 +69,7 @@
 /* ShDxHeader::api */
 #define SH_DX_API_D3D11 1u
 #define SH_DX_API_D3D12 2u
+#define SH_DX_API_D3D9 3u    /* D3D9 or D3D9Ex: HOST only (no shared textures); dxgiFormat is the DXGI equivalent of its D3DFORMAT */
 
 /* ShDxSlot::flags */
 #define SH_DX_SLOT_SRGB 1u   /* the game's back buffer view was sRGB: the bytes are sRGB-encoded */

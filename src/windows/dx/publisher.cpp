@@ -62,7 +62,8 @@ void Publisher::device(uint32_t api, uint64_t adapterLuid) {
     return;
   }
   shDxInit(header(), (int32_t)GetCurrentProcessId(), api, adapterLuid);
-  log("frames region ready: %s, adapter %08llx", api == SH_DX_API_D3D12 ? "D3D12" : "D3D11", (unsigned long long)adapterLuid);
+  log("frames region ready: %s, adapter %08llx", api == SH_DX_API_D3D12 ? "D3D12" : api == SH_DX_API_D3D9 ? "D3D9" : "D3D11",
+      (unsigned long long)adapterLuid);
 }
 
 Publisher::Plan Publisher::present(bool sharedOk, bool hostOk) {

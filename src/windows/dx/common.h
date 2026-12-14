@@ -105,6 +105,17 @@ struct Settings {
   std::string anticheat;           /* what was found in the game's folder: the hook stays out */
 };
 const Settings &settings();
+/* The hook may run in this process: not turned off, no anticheat in the game's folder, and no other copy of the hook here
+   (the injected DLL and a proxy dxgi.dll or d3d9.dll left next to the game would each copy every frame). Decided once,
+   with the reason in the log; every entry (dxgi_hook.cpp, d3d9_hook.cpp, the proxies) asks first */
+bool claimProcess();
+/* `module` (the game's executable: null) imports `dll`, directly or delay-loaded. Case does not matter */
+bool imports(HMODULE module, const char *dll);
+/* `module`'s import of `function` from `dll` (its import address table) pointed at `replacement`: the address it held, or
+   null if the module does not import it */
+void *hookImport(HMODULE module, const char *dll, const char *function, void *replacement);
+/* the file name of the module an address lies in, for the log */
+std::string moduleOf(const void *address);
 /* UTF-8 <-> UTF-16 */
 std::wstring wide(const std::string &s);
 std::string narrow(const std::wstring &w);

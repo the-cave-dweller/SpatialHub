@@ -7,6 +7,7 @@
 #   tools/windows/syntax_check.sh                 every file listed below
 #   tools/windows/syntax_check.sh FILE.cpp ...    only those
 #   SHADERSP=BUILD/shadersp tools/windows/syntax_check.sh src/weft.cpp   files that include generated shader headers
+#   ARCH=x86 tools/windows/syntax_check.sh FILE.cpp ...   as the 32-bit hook build (i686-pc-windows-msvc)
 #
 # Needs clang and Wine's development headers (the `wine` package on Arch-based systems ships them).
 set -eu
@@ -29,11 +30,13 @@ if [[ ${#files[@]} -eq 0 ]]; then
   mapfile -t files < <(ls src/windows/dx/*.cpp 2>/dev/null; echo tools/windows/core_check.cpp)
 fi
 
+target=x86_64-pc-windows-msvc
+[[ ${ARCH:-x64} == x86 ]] && target=i686-pc-windows-msvc
 fail=0
 for f in "${files[@]}"; do
   std=c++17
   [[ $f == third_party/* ]] && std=c++20
-  if ! clang++ -fsyntax-only --target=x86_64-pc-windows-msvc -fms-extensions -fms-compatibility -std=$std \
+  if ! clang++ -fsyntax-only --target=$target -fms-extensions -fms-compatibility -std=$std \
       -Wall -Wno-unused-parameter -Wno-unknown-pragmas -Wno-pragma-pack -Wno-nonportable-include-path \
       -nostdinc -isystem "$wine/msvcrt" -isystem "$wine/windows" -isystem "$(clang -print-resource-dir)/include" \
       -isystem "$scratch/inc" ${spirv:+-isystem "$spirv"} \

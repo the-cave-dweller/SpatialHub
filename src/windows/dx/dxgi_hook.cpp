@@ -125,33 +125,20 @@ HRESULT STDMETHODCALLTYPE hookCreateForComposition(IDXGIFactory2 *f, IUnknown *d
 }  // namespace
 
 bool install(IDXGIFactory *given, bool probeD3D12) {
+  if (!claimProcess()) return false;
   const Settings &s = settings();
-  if (s.disabled) {
-    log("SPATIALHUB_DX=0: not installing");
-    return false;
-  }
-  if (!s.anticheat.empty()) {
-    log("the game's folder carries %s: the hook stays out of it", s.anticheat.c_str());
-    return false;
-  }
   if (g_installed.exchange(true)) return true;
-  /* one hook per process: the injected DLL and a proxy dxgi.dll left next to the game would each copy every frame */
-  const std::wstring marker = L"Local\\spatialhub-dx-hook-" + std::to_wstring(GetCurrentProcessId());
-  HANDLE mark = CreateMutexW(nullptr, FALSE, marker.c_str());
-  if (mark && GetLastError() == ERROR_ALREADY_EXISTS) {
-    CloseHandle(mark);
-    log("another copy of the hook is already in this game: this one stays out");
-    return false;
-  }
+  /* D3D9 has its own entry (Direct3DCreate9's object): put in when the game uses it, from the launcher's thread */
+  const bool withD3D9 = !given && d3d9::wanted() && d3d9::install(nullptr);
   Com<IDXGIFactory> factory(given, true);
   if (!factory) {
     using CreateFactory1Fn = HRESULT(WINAPI *)(REFIID, void **);
     HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
     auto create = dxgi ? (CreateFactory1Fn)(void *)GetProcAddress(dxgi, "CreateDXGIFactory1") : nullptr;
     if (!create || FAILED(create(__uuidof(IDXGIFactory1), factory.putVoid()))) {
-      log("no DXGI factory: not installing");
-      g_installed = false;
-      return false;
+      log(withD3D9 ? "no DXGI factory: D3D9 only" : "no DXGI factory: not installing");
+      g_installed = withD3D9;
+      return withD3D9;
     }
   }
   keep(g_createSwapChain, swapMethod(factory.get(), vt::kCreateSwapChain, (void *)&hookCreateSwapChain));
@@ -161,13 +148,13 @@ bool install(IDXGIFactory *given, bool probeD3D12) {
     keep(g_createForComposition, swapMethod(f2.get(), vt::kCreateSwapChainForComposition, (void *)&hookCreateForComposition));
   }
   if (!g_createSwapChain) {
-    log("could not swap the factory's methods: not installed");
-    g_installed = false;
-    return false;
+    log(withD3D9 ? "could not swap the factory's methods: D3D9 only" : "could not swap the factory's methods: not installed");
+    g_installed = withD3D9;
+    return withD3D9;
   }
   if (probeD3D12) d3d12::probe();
-  log("installed (effects in the game: %s, copies to the viewer: %s, game %s)", s.effects ? "yes" : "no", s.copies ? "yes" : "no",
-      s.appid.empty() ? "unknown" : s.appid.c_str());
+  log("installed (%s-bit, D3D9: %s, effects in the game: %s, copies to the viewer: %s, game %s)", sizeof(void *) == 8 ? "64" : "32",
+      withD3D9 ? "yes" : "no", s.effects ? "yes" : "no", s.copies ? "yes" : "no", s.appid.empty() ? "unknown" : s.appid.c_str());
   return true;
 }
 

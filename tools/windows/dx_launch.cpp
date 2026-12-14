@@ -5,7 +5,8 @@
 
    --effects     the effects routed to the game run in it (SPATIALHUB_DX_EFFECTS=game)
    --no-copies   no frames or depth to the viewer (only the effects)
-   It waits for the game and returns its exit code. Windows only. */
+   It waits for the game and returns its exit code. A 32-bit game takes spatialhub-dx32.dll through
+   spatialhub-dx-inject32.exe, both next to this one. Windows only. */
 #include "../../src/windows/dx/common.h"
 #include "../../src/windows/dx/inject.h"
 
