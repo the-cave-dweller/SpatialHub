@@ -57,4 +57,15 @@ jobs:
         run: |
           "### Windows (${{ matrix.compiler }})" >> $env:GITHUB_STEP_SUMMARY
           "- version: $(Get-Content VERSION)" >> $env:GITHUB_STEP_SUMMARY
-          "- targets: reshadefx, spatialhub_core, spatialhub_platform, spatialhub-core-check" >> $env:GITHUB_STEP_SUMMARY
+          "- targets: reshadefx, spatialhub_core, spatialhub_platform, spatialhub-core-check, spatialhub-dx.dll, dxgi.dll (proxy), spatialhub-dx-launch.exe, spatialhub_hook_source, tests" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the DirectX hook
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spatialhub-dx-${{ matrix.compiler }}
+          path: |
+            build/Release/spatialhub-dx.dll
+            build/Release/dxgi.dll
+            build/Release/spatialhub-dx-launch.exe
+          if-no-files-found: warn

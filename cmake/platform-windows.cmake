@@ -6,6 +6,10 @@
 #   spatialhub_core      the common code that already compiles without POSIX (Weft, the effects chain, translations...)
 #   spatialhub_platform  src/windows: plataforma.h implemented, the other seams as stubs that report "not available"
 #   spatialhub-core-check  a console test that links the three and runs under CTest
+#   spatialhub-dx.dll, dxgi.dll, spatialhub-dx-launch.exe   the DirectX hook (src/windows/dx, M5): injected by the launcher, or
+#                        the proxy dxgi.dll next to a game's executable
+#   spatialhub_hook_source  the viewer's side of the hook (Vulkan import of its shared textures)
+#   the platform-neutral tests of tools/test_*.cpp that need no display, under CTest
 #
 # Dependencies come from vcpkg (vcpkg.json: Vulkan headers, SPIR-V headers, glslang) or from the LunarG Vulkan SDK
 # (VULKAN_SDK). The common files still tied to POSIX are listed in docs/PORT-WINDOWS.md; each one joins
@@ -43,6 +47,7 @@ endif()
 # --- the ReShade FX compiler -------------------------------------------------------------------------------------
 add_library(reshadefx STATIC
   third_party/reshadefx/effect_codegen_spirv.cpp
+  third_party/reshadefx/effect_codegen_hlsl.cpp      # Windows only: the DirectX hook's in-game effects
   third_party/reshadefx/effect_expression.cpp
   third_party/reshadefx/effect_lexer.cpp
   third_party/reshadefx/effect_parser_exp.cpp
@@ -87,9 +92,53 @@ target_link_libraries(spatialhub_platform PUBLIC shell32)
 add_executable(spatialhub-core-check tools/windows/core_check.cpp)
 target_link_libraries(spatialhub-core-check PRIVATE spatialhub_core spatialhub_platform)
 
+# --- the DirectX hook (src/windows/dx, docs/PORT-WINDOWS.md M5) ---------------------------------------------------
+# DXGI, D3D11 and D3D12 are reached through COM vtables and LoadLibrary, never imported: dxgi.dll below IS a dxgi.dll
+add_library(spatialhub_dx_common STATIC src/windows/dx/common.cpp)
+target_include_directories(spatialhub_dx_common PUBLIC src capa)
+target_link_libraries(spatialhub_dx_common PUBLIC shell32 ole32)
+
+add_library(spatialhub_dx_core STATIC
+  src/windows/dx/publisher.cpp
+  src/windows/dx/dxgi_hook.cpp
+  src/windows/dx/d3d11_hook.cpp
+  src/windows/dx/d3d12_hook.cpp
+  src/windows/dx/fx_runtime_d3d11.cpp)
+target_link_libraries(spatialhub_dx_core PUBLIC spatialhub_dx_common reshadefx windowscodecs)
+
+add_library(spatialhub_dx SHARED src/windows/dx/hook_main.cpp)
+target_link_libraries(spatialhub_dx PRIVATE spatialhub_dx_core)
+set_target_properties(spatialhub_dx PROPERTIES OUTPUT_NAME spatialhub-dx)
+
+add_library(spatialhub_dxgi_proxy SHARED src/windows/dx/proxy_dxgi.cpp src/windows/dx/dxgi_proxy.def)
+target_link_libraries(spatialhub_dxgi_proxy PRIVATE spatialhub_dx_core)
+set_target_properties(spatialhub_dxgi_proxy PROPERTIES OUTPUT_NAME dxgi)
+target_link_options(spatialhub_dxgi_proxy PRIVATE /SECTION:.shthk,RWE)   # the export thunks are filled in at load
+
+add_executable(spatialhub-dx-launch tools/windows/dx_launch.cpp src/windows/dx/inject.cpp)
+target_link_libraries(spatialhub-dx-launch PRIVATE spatialhub_dx_common psapi)
+
+# the viewer's side: compiled now, linked by the viewer when it builds on Windows (M1), with the Vulkan loader
+add_library(spatialhub_hook_source STATIC src/windows/dx/hook_source.cpp)
+target_link_libraries(spatialhub_hook_source PUBLIC spatialhub_dx_common Vulkan::Headers)
+
+# --- the platform-neutral tests that run without a display (each also has a tools/test_*.sh for Linux) ---------------
+foreach(t depth_pick frame_source shared_region dx_share)
+  add_executable(test_${t} tools/test_${t}.cpp)
+  target_include_directories(test_${t} PRIVATE src capa)
+  target_link_libraries(test_${t} PRIVATE Vulkan::Headers)
+endforeach()
+add_executable(test_effects_core tools/test_effects_core.cpp)
+target_include_directories(test_effects_core PRIVATE src)
+target_link_libraries(test_effects_core PRIVATE reshadefx)
+set_target_properties(test_effects_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+
 include(CTest)
 if(BUILD_TESTING)
   add_test(NAME core-check COMMAND spatialhub-core-check)
+  foreach(t depth_pick frame_source shared_region dx_share effects_core)
+    add_test(NAME ${t} COMMAND test_${t})
+  endforeach()
 endif()
 
-message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0)")
+message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5, written)")
