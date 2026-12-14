@@ -20,6 +20,9 @@
    or a repeat) or more than three, no prior for that pair.
    (3.2.22) The field also names the game's depth of its frame (`depthSeq`, the depth region's number recorded by then):
    Reader::takenDepth hands it on to game_depth_reader.h, which reads that depth for Weft. */
+#ifdef _WIN32
+#include "../capa/msvc_atomics.h"   /* before the protocol header, for MSVC */
+#endif
 #include "../capa/motion_share.h"
 
 #include <algorithm>
@@ -30,11 +33,17 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+/* (Windows, docs/PORT-WINDOWS.md) no producer writes motion vectors there yet (the DirectX hook does not take DLSS's); the
+   reader looks for the same region as a numbered section of the session (capa/shared_region.h) and finds none */
+#include "../capa/shared_region.h"
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 
 namespace gamemotion {
 
@@ -325,6 +334,13 @@ private:
 };
 
 /* ---- the reader ---- */
+#ifdef _WIN32
+inline uint64_t monotonicNs() { return shregion::monotonicNs(); }
+inline std::string shmName() {
+  if (const char *e = std::getenv("SPATIALHUB_MOTION_SHM")) return e;
+  return "/spatialhub-motion-" + shregion::userTag();
+}
+#else
 inline uint64_t monotonicNs() {
   timespec t{};
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -334,6 +350,7 @@ inline std::string shmName() {
   if (const char *e = std::getenv("SPATIALHUB_MOTION_SHM")) return e;
   return "/spatialhub-motion-" + std::to_string((long)getuid());
 }
+#endif
 
 class Reader {
 public:
@@ -401,30 +418,59 @@ public:
   }
 
 private:
+#ifdef _WIN32
+  /* a section cannot be made again under its name: its producer leaves the old one (magic at 0) for the next number */
+  bool stale() const {
+    const ShMotionHeader *h = (const ShMotionHeader *)map_;
+    return !h || h->magic != SH_MOTION_MAGIC;
+  }
+  bool mapRegion() {
+    name_ = shmName();
+    for (unsigned n = 1; n <= shregion::kVersions; n++) {
+      if (!region_.open(shregion::versioned(name_, n), true, SH_MOTION_HEADER)) continue;
+      const ShMotionHeader *h = (const ShMotionHeader *)region_.data();
+      if (h->magic == SH_MOTION_MAGIC) {
+        map_ = region_.data(), size_ = (size_t)region_.size();
+        return true;
+      }
+      region_.close();
+    }
+    return false;
+  }
+#else
   bool stale() const {
     /* the layer remade it (another game, or this one restarted): a new object under the same name */
     struct stat a{}, b{};
     return fd_ < 0 || fstat(fd_, &a) != 0 || stat(("/dev/shm" + name_).c_str(), &b) != 0 || a.st_ino != b.st_ino;
   }
-  void open() {
-    close();
+  bool mapRegion() {
     name_ = shmName();
     fd_ = shm_open(name_.c_str(), O_RDWR, 0600);
-    if (fd_ < 0) return;
+    if (fd_ < 0) return false;
     struct stat st{};
-    if (fstat(fd_, &st) != 0 || (size_t)st.st_size < SH_MOTION_HEADER) return close();
+    if (fstat(fd_, &st) != 0 || (size_t)st.st_size < SH_MOTION_HEADER) return false;
     size_ = (size_t)st.st_size;
     void *m = mmap(nullptr, size_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
-    if (m == MAP_FAILED) return close();
+    if (m == MAP_FAILED) return false;
     map_ = (uint8_t *)m;
+    return true;
+  }
+#endif
+  void open() {
+    close();
+    if (!mapRegion()) return close();
     const ShMotionHeader *h = (const ShMotionHeader *)map_;
     if (h->magic != SH_MOTION_MAGIC || h->version != SH_MOTION_VERSION || h->slots != SH_MOTION_SLOTS ||
         h->slotSize < SH_MOTION_DATA + 8 || h->slotSize % 8 || h->slotSize > (size_ - SH_MOTION_HEADER) / SH_MOTION_SLOTS)
       return close();
   }
   void close() {
+#ifdef _WIN32
+    region_.close();
+#else
     if (map_) munmap(map_, size_);
     if (fd_ >= 0) ::close(fd_);
+#endif
     map_ = nullptr, fd_ = -1, size_ = 0;
     fields_.clear(), lastSeen_ = lastTaken_ = takenDepth_ = 0;
   }
@@ -470,6 +516,9 @@ private:
     return true;
   }
   std::string name_;
+#ifdef _WIN32
+  shregion::Region region_;
+#endif
   int fd_ = -1;
   uint8_t *map_ = nullptr;
   size_t size_ = 0;
