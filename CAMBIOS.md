@@ -16,6 +16,18 @@ Dos aportes de Noa3.
 - **Calibración de la cabeza: un botón en pantalla para volver** (PR #10). Mientras la calibración está abierta solo
   responde ese botón, con los textos «Volver a {}» y «Ajustes» que ya existían.
 - Prueba: `tools/test_shaderhub_choice.cpp` (18 casos, 4 nuevos para la regla del PR #7).
+## Versión 3.5.2 · Neural Forge también se apaga con dos tarjetas cuando gamescope elige la del juego a mano
+
+Neural Forge se queda apagado cuando su ruta usa dos tarjetas a la vez. Para saber en qué tarjeta dibuja el juego, SpatialHub
+miraba la «Tarjeta de render» del hub y los filtros de DXVK, vkd3d-proton y Mesa. Un `--prefer-vk-device` escrito a mano no
+contaba: ni en las opciones propias de gamescope del hub ni en una línea de Steam escrita sin el hub. Con el juego en la RTX 4090
+por ese medio y el monitor en la RTX 5080, se tomaba la del monitor como la del juego y Forge podía arrancar con las dos.
+
+- Ahora también cuentan el `--prefer-vk-device` de las opciones de gamescope del hub y, al abrir el juego, el del gamescope
+  dentro del que corre (`spatialhub game` sube por sus procesos padre hasta encontrarlo). Con una sola tarjeta en uso, Forge sigue
+  disponible.
+- Con la «Tarjeta de render» elegida en el hub, como en Cyberpunk 2077 aquí, ya se apagaba bien: no cambia.
+- Prueba: `tools/test_gamescope_device.cpp` (13 casos, con un `/proc` de mentira para la búsqueda entre procesos).
 
 
 ## Versión 3.5 · El puente propio entre tarjetas gráficas, y todo lo de la 3.2.6 a la 3.2.100
