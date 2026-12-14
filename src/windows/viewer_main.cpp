@@ -9,7 +9,10 @@
      spatialhub test [options]             the viewer over its test pattern (Linux's `spatialhub test`)
      spatialhub capture3d --uuid HWND [options]   the viewer over a window, by its handle: the game's frames from the DirectX
                                            hook or Windows Graphics Capture (frame_source.h)
+     spatialhub role                       the role this machine gets (src/vm_role.h) and why: in provider or off the viewer
+                                           does not open (a Linux SpatialHub shows this virtual machine's screen)
      spatialhub net-worker ...             the depth network in its own process (net_process.h), started by the viewer */
+#include "ajuste.h"   /* leerServeConf: serve.conf's `role` */
 #include "depth.h"
 #include "depth_memory.h"   /* gameLayerPid */
 #include "headshare.h"
@@ -18,6 +21,7 @@
 #include "util.h"
 #include "viewer.h"
 #include "viewer_flags.h"
+#include "vm_role.h"
 
 #include <GLFW/glfw3.h>
 #include <vulkan/vulkan.h>
@@ -38,6 +42,7 @@ constexpr char kUsage[] = R"help(SpatialHub for Windows (the viewer; the rest of
 
   spatialhub --version
   spatialhub self-check
+  spatialhub role
   spatialhub test [options]
   spatialhub capture3d --uuid HWND [options]
 
@@ -160,6 +165,20 @@ int main(int argc, char **argv) {
   }
   if (cmd == "net-worker") return DepthNet::workerMain(argc - 2, argv + 2);
   if (cmd == "self-check") return selfCheck();
+  if (cmd == "role" || cmd == "test" || cmd == "capture3d") {
+    /* the role gate, as in spatialhub-panel: in a virtual machine whose screen a Linux SpatialHub shows (provider), or with
+       role = off, no presenter, capture or window here. SPATIALHUB_ROLE=viewer overrides it for a test inside a VM */
+    const vmrole::Decision role = vmrole::here(ajuste::leerServeConf()["role"]);
+    if (cmd == "role") {
+      std::printf("%s\n", vmrole::describe(role).c_str());
+      return 0;
+    }
+    if (role.role != vmrole::Role::Viewer) {
+      std::printf("[role] %s: the viewer does not open on this machine (SPATIALHUB_ROLE=viewer overrides it)\n",
+                  vmrole::describe(role).c_str());
+      return 0;
+    }
+  }
   if (cmd == "test" || cmd == "capture3d") {
     ViewerOpts o{};
     if (!parseViewerFlagsWith(argc - 2, argv + 2, o, kUsage, noFaceModel)) return 2;

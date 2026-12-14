@@ -486,6 +486,9 @@ if(BUILD_TESTING)
   # no window: the folders, the head's shared section, the depth sections, Vulkan and GLFW as they are on the runner
   add_test(NAME viewer_self_check COMMAND spatialhub self-check)
   set_tests_properties(viewer_self_check PROPERTIES PASS_REGULAR_EXPRESSION "\\[self-check\\] all ok")
+  # the role gate (src/vm_role.h): what the runner, a virtual machine, is taken for, and why
+  add_test(NAME viewer_role COMMAND spatialhub role)
+  set_tests_properties(viewer_role PROPERTIES PASS_REGULAR_EXPRESSION "^role (viewer|provider|off) \\((auto|serve.conf|SPATIALHUB_ROLE)\\): ")
   add_test(NAME headshare COMMAND prueba_headshare)
   set_tests_properties(headshare PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
 endif()
@@ -554,6 +557,9 @@ target_compile_definitions(spatialhub-panel PRIVATE HAVE_FREETYPE=1)
 target_link_libraries(spatialhub-panel PRIVATE spatialhub_core spatialhub_platform glfw Freetype::Freetype ${_spatialhub_vulkan_loader}
                       windowscodecs ole32 advapi32 user32 gdi32 shell32 dwmapi setupapi shcore psapi)
 set_target_properties(spatialhub-panel PROPERTIES WIN32_EXECUTABLE TRUE)
+# beside the viewer (build/viewer/<config>), which starts it from its own folder; also away from the hook's proxies, since
+# the Vulkan loader opens dxgi.dll to sort the cards and the one in build/<config> would be our hook's
+set_target_properties(spatialhub-panel PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/viewer")
 target_link_options(spatialhub-panel PRIVATE /ENTRY:mainCRTStartup)   # main(), without a console window
 
 if(BUILD_TESTING)

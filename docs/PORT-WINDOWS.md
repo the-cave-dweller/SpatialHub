@@ -553,7 +553,9 @@ By hand in the VM: `spatialhub-present-check --frames 2000`.
 The viewer and the check build into `build\viewer\<config>`, not `build\<config>`: there the hook's proxies (`dxgi.dll`,
 `d3d9.dll`) sit, and Windows loads a `dxgi.dll` beside the program before the system's, so the viewer's own D3D11 devices
 (presenter, WGC) went through our hook. The clang-cl proxy also crashed there in `D3D11CreateDevice` (an execute fault in its
-`.shthk` thunk section; the MSVC proxy passed). `spatialhub-wgc-probe` and `spatialhub-depth-bench` still sit beside the proxies.
+`.shthk` thunk section; the MSVC proxy passed). `spatialhub-panel` joins them there (`claude/windows-viewer-2`): the viewer
+starts it from its own folder, and the Vulkan loader opens `dxgi.dll` too. `spatialhub-wgc-probe` and `spatialhub-depth-bench`
+still sit beside the proxies.
 
 Checklist (VM: functional only; the rest needs his real Windows):
 - [ ] VM: `spatialhub capture3d` or `test` logs `[dxgi] the viewer draws into 3 shared textures` and presents; `[dxgi]` lines every
@@ -593,8 +595,8 @@ for a Linux SpatialHub that shows the VM's screen: no interface, no presenter, n
 anticheat check on; `off` is nothing. `auto` gives provider only for a detected virtual machine: another hypervisor's vendor (also KVM
 behind Hyper-V's enlightenments, CPUID 0x40000100), a virtual machine's firmware strings, or Guesthouse's guest agent. Windows' own
 hypervisor (memory integrity) and a machine with only remote displays stay viewer. `spatialhub-panel role` prints the decision and why;
-the panel exits without an interface in provider and off. The viewer's own gate (presenter, capture) is `vmrole::here()` for the
-presenter's branch to call. The VM-specific interface (the Linux hub talking to the guest) is not written: its design is separate.
+the panel exits without an interface in provider and off. The viewer has the same gate since `claude/windows-viewer-2`
+(`spatialhub role`; `test` and `capture3d` open no presenter, capture or window outside viewer). The VM-specific interface (the Linux hub talking to the guest) is not written: its design is separate.
 
 ### Tests
 
@@ -611,17 +613,44 @@ window frame, the compositor's blur and appearance (the panel animates by repain
 and Faugus are Linux's; Epic, GOG and EA manifests on Windows are not read yet); `spatialhub report capture`, `headstream`, the HDR screen
 test and plugin updates (Linux's CLI); and none of it has run on a display: only CI builds it.
 
-## What is left, in order
+## Viewer, presenter and panel together (`claude/windows-viewer-2`, 2026-12-14)
 
-1. The Windows CI run: fix what MSVC and clang-cl find in `src/windows/dx`, `efectos.cpp`, `fgvideo.cpp` and the tests.
-2. Rodolfo's first run of the hook (checklist above): the logs say what each step found.
-3. The viewer on Windows (M1, with Codex): `vkdev.cpp`'s Windows extensions, `profjuego.cpp`'s depth region on numbered
-   sections, the hook source wired into the viewer's loop next to Codex's WGC source, `util.cpp` and `ajuste.cpp` into the
-   core, `pngLoadRGBA` on WIC.
-4. The neural host on Windows (M4): `plat::loadModule` and the five neural headers' system calls.
-5. D3D12 in-game effects (`fx_runtime_d3d12.h`'s plan).
-6. NGX hooks for DLSS-exact depth; D3D12 render passes; a 32-bit hook build; the cross-adapter heap if the host path is
-   too slow.
+`claude/windows-viewer-2` is `claude/windows-viewer-m1` (27ac834) with `claude/windows-presenter` (W2, 1c0e596) and
+`claude/windows-ui` (M8, 1aefa88) merged in that order. Git joined them on its own: both touched `cmake/platform-windows.cmake`,
+`src/vkview.cpp` and this file in different places. On top of the merges:
+- `spatialhub-panel.exe` builds into `build\viewer\<config>` beside `spatialhub.exe`. The viewer starts the panel from its own
+  folder, and the panel stays away from the hook's proxies.
+- The viewer has the panel's role gate: `spatialhub role` prints the decision, and `test`/`capture3d` exit without a window in
+  provider or off. To run the viewer inside the Guesthouse VM, where `auto` gives provider, set `SPATIALHUB_ROLE=viewer`. CTest
+  `viewer_role`.
+
+**What works (CI only: MSVC and clang-cl build it, CTest passes on the runner; nothing has run on a card or a display):**
+- `spatialhub.exe` (viewer) links with the DXGI flip-model presenter, its pacing (`JustInTime`, `LockWatch` from
+  `GetFrameStatistics`), the high-resolution timer, the exact refresh and the real-time GPU class. The game's frames come from
+  the hook or WGC, and the role gate decides whether the viewer runs.
+- `spatialhub-panel.exe`: the Linux hub and settings panel on layered overlay windows, XInput controllers, Steam's library and
+  launch lines, real monitors with EDIDs, and the role gate.
+- The hook (x64 and x86 proxies, the launcher), the depth network's bench, the WGC probe.
+
+**What is left:**
+1. **Runs in the Guesthouse VM** (functional only: virtual GPU and display). The viewer with `SPATIALHUB_ROLE=viewer`:
+   `test` and `capture3d` on a game through the presenter (the W2 checklist). The panel opened from the viewer, with its
+   pages, the Games tab and a controller. A game through the hook with the viewer showing it, and the anticheat verdicts.
+   `spatialhub-present-check --frames 2000`.
+2. **Merge with `claude/windows-dx-hook`'s D3D9 and 32-bit work.** That work is still uncommitted in its own worktree. The
+   merge touches `inject.cpp`, `common.cpp`, `cmake/platform-windows.cmake` and `windows.yml`. The clang-cl `dxgi.dll` proxy
+   crash (its `.shthk` section is not executable) is that branch's to fix.
+3. **Service and installer (M7).** `spatialhub service` from the HKCU `Run` key, single instance, starting the viewer and the
+   panel. Inno Setup lays out `spatialhub.exe`, `spatialhub-panel.exe` and the hook's files (the proxies in their own folder,
+   never beside the programs). `spatialhub update`. The CI artifact must carry the viewer, the panel and their DLLs from
+   `build\viewer\Release`. `windows.yml` waits for the dx-hook merge.
+4. **The VM-specific interface** (the Linux hub talking to the guest in provider). Its design is still being written. Until it
+   is ready, the panel code stays shared and nothing VM-only is added.
+5. **On Rodolfo's real Windows** (4090/Odyssey, 5080/CRT): the PresentMon matrix of W2, Weft with just in time, the lens board
+   and scaler, head tracking (camera), HDR through Weft's FP16 variant (W7), and the M8 items still missing (tray, toasts,
+   global shortcuts, media keys, other stores).
+6. Later: the neural host (M4), D3D12 in-game effects, NGX hooks for DLSS-exact depth, the cross-adapter heap if the host path
+   is too slow.
 
 ## Milestones
 
