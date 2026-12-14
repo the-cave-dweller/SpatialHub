@@ -118,23 +118,28 @@ void HookFrameSource::dropImports() {
   fence_ = VK_NULL_HANDLE, generation_ = 0;
 }
 
-/* the hook's textures and fence of the current generation, by name. False: importError_ says which step failed and why
-   (the viewer's log and describe()), and what that means for this back buffer's format */
-bool HookFrameSource::importGeneration() {
+/* the hook's textures and fence of generation `gen` (the one of a frame just taken), by name. Not Done: importError_ says
+   which step failed and why (the viewer's log and describe()). NotYet: an object of that generation could not be opened by
+   name (VK_ERROR_INVALID_EXTERNAL_HANDLE) or the header already moved on; latest() tries again on a later turn */
+HookFrameSource::Import HookFrameSource::importGeneration(uint64_t gen) {
   auto *h = (ShDxHeader *)region_.data();
   dropImports();
-  const uint64_t gen = h->generation;
   const bool d3d12 = h->api == SH_DX_API_D3D12;
   const VkExternalMemoryHandleTypeFlagBits memType =
       d3d12 ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT : VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
   format_ = (VkFormat)h->vkFormat, width_ = h->width, height_ = h->height;
+  /* the size and format above belong to `gen` only while the header still says `gen` */
+  if (__atomic_load_n(&h->generation, __ATOMIC_ACQUIRE) != gen) {
+    importError_ = "the hook made generation " + std::to_string((unsigned long long)h->generation) + " while this one was opened";
+    return Import::NotYet;
+  }
   const auto fail = [&](const std::string &why) {
     importError_ = why;
-    say("could not import the hook's frames, generation %llu (%ux%u, VkFormat %d, %s textures): %s; %s", (unsigned long long)gen, width_,
-        height_, (int)format_, d3d12 ? "D3D12" : "D3D11", why.c_str(),
-        hostable(format_) ? "the hook is asked for host memory instead (slower: each frame crosses the processor)"
-                          : "this format has no host path (8-bit back buffers only), so the game shows no frames until it changes");
-    return false;
+    return Import::Failed;
+  };
+  const auto notYet = [&](const std::string &why) {
+    importError_ = why;
+    return Import::NotYet;
   };
   const auto result = [](const char *step, VkResult r) { return std::string(step) + " returned " + std::to_string((int)r); };
   auto importSemaphore = (PFN_vkImportSemaphoreWin32HandleKHR)vkGetDeviceProcAddr(vk_.device, "vkImportSemaphoreWin32HandleKHR");
@@ -180,9 +185,10 @@ bool HookFrameSource::importGeneration() {
     ai.memoryTypeIndex = memoryType(vk_.physical, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (ai.memoryTypeIndex == UINT32_MAX) return fail("no memory type of the card fits texture " + std::to_string(i));
     r = vkAllocateMemory(vk_.device, &ai, nullptr, &memory_[i]);
-    if (r != VK_SUCCESS)
-      return fail(result(("opening " + objectName + " (vkAllocateMemory)").c_str(), r) +
-                  (r == VK_ERROR_INVALID_EXTERNAL_HANDLE ? ": no such shared object, or it belongs to another adapter or session" : ""));
+    if (r == VK_ERROR_INVALID_EXTERNAL_HANDLE)
+      return notYet(result(("opening " + objectName + " (vkAllocateMemory)").c_str(), r) +
+                    ": no such shared object, or it belongs to another adapter or session");
+    if (r != VK_SUCCESS) return fail(result(("opening " + objectName + " (vkAllocateMemory)").c_str(), r));
     r = vkBindImageMemory(vk_.device, images_[i], memory_[i], 0);
     if (r != VK_SUCCESS) return fail(result(("vkBindImageMemory for texture " + std::to_string(i)).c_str(), r));
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -202,27 +208,38 @@ bool HookFrameSource::importGeneration() {
   VkImportSemaphoreWin32HandleInfoKHR is{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
   is.semaphore = fence_, is.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT, is.name = fenceName.c_str();
   r = importSemaphore(vk_.device, &is);
-  if (r != VK_SUCCESS)
-    return fail(result(("opening the shared fence " + fenceObject + " (vkImportSemaphoreWin32HandleKHR)").c_str(), r));
+  if (r != VK_SUCCESS) {
+    const std::string why = result(("opening the shared fence " + fenceObject + " (vkImportSemaphoreWin32HandleKHR)").c_str(), r);
+    return r == VK_ERROR_INVALID_EXTERNAL_HANDLE ? notYet(why) : fail(why);
+  }
   generation_ = gen;
   importError_.clear();
   say("imported the hook's frames, generation %llu: %ux%u, VkFormat %d", (unsigned long long)gen, width_, height_, (int)format_);
-  return true;
+  return Import::Done;
 }
 
 bool HookFrameSource::latest(uint64_t after, framesrc::Frame &out) {
   auto *h = (ShDxHeader *)region_.data();
   if (!h || h->path != SH_DX_PATH_SHARED || importFailed_) return false;
-  if (h->generation != generation_ && !importGeneration()) {
-    dropImports();
-    importFailed_ = true;   /* from now on the hook is asked for host memory */
-    return false;
-  }
+  /* Take first, import after: the hook bumps the generation before it makes the new textures and fence, and publishes a frame
+     of that generation only once it has copied into them, so a taken frame's objects exist by name */
   ShDxTaken t{};
   if (!shDxReaderTake(h, after, &t)) return false;
   if (t.generation != generation_) {
-    shDxReaderRelease(h);
-    return false;
+    if (missGeneration_ != t.generation) missGeneration_ = t.generation, importMisses_ = 0;
+    const Import r = importGeneration(t.generation);
+    if (r != Import::Done) {
+      shDxReaderRelease(h);
+      dropImports();
+      if (r == Import::NotYet && ++importMisses_ < kImportTries) return false;   /* again on a later turn */
+      importFailed_ = true;   /* from now on the hook is asked for host memory */
+      say("could not import the hook's frames, generation %llu (%ux%u, VkFormat %d, %s textures): %s; %s",
+          (unsigned long long)t.generation, width_, height_, (int)format_, h->api == SH_DX_API_D3D12 ? "D3D12" : "D3D11",
+          importError_.c_str(),
+          hostable(format_) ? "the hook is asked for host memory instead (slower: each frame crosses the processor)"
+                            : "this format has no host path (8-bit back buffers only), so the game shows no frames until it changes");
+      return false;
+    }
   }
   /* The hook's copy runs on the game's queue after the game's frame, so its fence may not have reached the frame's value when
      the frame is published. Such a frame is not handed out yet: the viewer's queue would wait for the game's card in the

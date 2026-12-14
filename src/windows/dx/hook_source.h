@@ -63,7 +63,10 @@ public:
   uint64_t notReady() const { return notReady_; }
 
 private:
-  bool importGeneration();
+  enum class Import { Done, NotYet, Failed };
+  /* tries of a generation whose objects could not be opened by name yet, before the hook is asked for host memory */
+  static constexpr int kImportTries = 4;
+  Import importGeneration(uint64_t gen);
   void dropImports();
   bool mapHost();
 
@@ -81,6 +84,8 @@ private:
   VkFormat format_ = VK_FORMAT_UNDEFINED;
   uint32_t width_ = 0, height_ = 0;
   bool importFailed_ = false;
+  uint64_t missGeneration_ = 0;
+  int importMisses_ = 0;
   std::string importError_;
   uint64_t notReady_ = 0;
   /* HOST */
