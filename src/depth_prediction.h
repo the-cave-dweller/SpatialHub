@@ -6,6 +6,17 @@
 #include <vector>
 
 namespace depth_prediction {
+
+// Set bits: the compiler builtin with GCC and Clang, a loop with MSVC.
+inline int setBits(unsigned v) {
+#if defined(__GNUC__) || defined(__clang__)
+  return __builtin_popcount(v);
+#else
+  int n = 0;
+  for (; v; v &= v - 1) ++n;
+  return n;
+#endif
+}
 // Identity of the native map actually selected from the game's ring buffer.
 struct Source {
   uint64_t newest = 0, chosen = 0, readNs = 0, profile = 0;
@@ -105,7 +116,7 @@ class Predictor {
       total += v.score;
     }
     if (m.agree < 4 || 5 * m.agree < 3 * m.good ||
-        __builtin_popcount(bands) < 3 || __builtin_popcount(cols) < 2) {
+        setBits(bands) < 3 || setBits(cols) < 2) {
       m.dx = 0;
       return m;
     }
