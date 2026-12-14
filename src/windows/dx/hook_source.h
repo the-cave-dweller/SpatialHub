@@ -34,6 +34,12 @@ struct VulkanDevice {
   VkDevice device = VK_NULL_HANDLE;
 };
 
+/* capa/direct_share.h's host slots take this format (8 bits a channel): a failed SHARED import can fall back to them */
+bool hostable(VkFormat f);
+/* the game behind the viewer's source window (its uuid: the HWND as a number, Codex's `--uuid <HWND>` contract), for
+   HookFrameSource and the game's depth; SPATIALHUB_DX_PID overrides it (tests). 0 = none */
+long gamePidOfWindow(const std::string &uuid);
+
 class HookFrameSource : public framesrc::FrameSource {
 public:
   HookFrameSource(const VulkanDevice &vk, long gamePid);
@@ -50,6 +56,11 @@ public:
   bool latestPixels(uint64_t after, ShDirectFrame &out);
   bool pixelsDone(const ShDirectFrame &f) const;
   uint32_t path() const;
+  long gamePid() const { return pid_; }
+  /* why the shared textures of the current generation could not be imported; empty = they were, or none was tried */
+  const std::string &importError() const { return importError_; }
+  /* turns that found the newest frame still being copied on the game's card (taken a turn later) */
+  uint64_t notReady() const { return notReady_; }
 
 private:
   bool importGeneration();
@@ -70,6 +81,8 @@ private:
   VkFormat format_ = VK_FORMAT_UNDEFINED;
   uint32_t width_ = 0, height_ = 0;
   bool importFailed_ = false;
+  std::string importError_;
+  uint64_t notReady_ = 0;
   /* HOST */
   shregion::Region directHeader_, directSlots_;
   uint64_t directGeneration_ = 0;

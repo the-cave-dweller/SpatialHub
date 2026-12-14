@@ -9,7 +9,9 @@
 #include <vulkan/vulkan_win32.h>
 
 #include <chrono>
+#include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 namespace dxhook {
@@ -27,7 +29,32 @@ uint32_t memoryType(VkPhysicalDevice phys, uint32_t bits, VkMemoryPropertyFlags 
   return UINT32_MAX;
 }
 
+/* to the hook's log (common.h) and to the viewer's own output, with its tag */
+void say(const char *fmt, ...) {
+  char line[1024];
+  va_list a;
+  va_start(a, fmt);
+  std::vsnprintf(line, sizeof line, fmt, a);
+  va_end(a);
+  log("viewer: %s", line);
+  std::printf("[hook] %s\n", line);
+  std::fflush(stdout);
+}
+
 }  // namespace
+
+bool hostable(VkFormat f) { return f == VK_FORMAT_R8G8B8A8_UNORM || f == VK_FORMAT_B8G8R8A8_UNORM; }
+
+long gamePidOfWindow(const std::string &uuid) {
+  if (const char *e = std::getenv("SPATIALHUB_DX_PID"); e && *e) return std::atol(e);
+  if (uuid.empty()) return 0;
+  char *end = nullptr;
+  const unsigned long long v = std::strtoull(uuid.c_str(), &end, 0);   /* the HWND as a number, decimal or 0x hex */
+  if (!end || *end || !v) return 0;
+  DWORD pid = 0;
+  GetWindowThreadProcessId((HWND)(uintptr_t)v, &pid);
+  return (long)pid;
+}
 
 HookFrameSource::HookFrameSource(const VulkanDevice &vk, long gamePid) : vk_(vk), pid_(gamePid) {
   VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
@@ -67,7 +94,12 @@ bool HookFrameSource::alive() const {
   const auto *h = (const ShDxHeader *)region_.data();
   if (!h || h->magic != SH_DX_MAGIC || h->pid != pid_) return false;
   const uint64_t now = shregion::monotonicNs(), beat = h->layerBeat;
-  return beat && now >= beat && now - beat < SH_DX_STALE_NS;
+  if (!beat || now < beat || now - beat >= SH_DX_STALE_NS) return false;
+  /* a hook that cannot give this viewer frames is not a source (framesrc::choose then takes WGC): a back buffer format it does
+     not copy, no path for these cards, or shared textures this card could not import with no host path for their format */
+  const uint32_t path = h->path, why = h->reason;
+  if (path == SH_DX_PATH_NONE && (why == SH_DX_WHY_FORMAT || why == SH_DX_WHY_NO_PATH || why == SH_DX_WHY_DEVICE)) return false;
+  return !(importFailed_ && !hostable(format_));
 }
 
 uint32_t HookFrameSource::path() const {
@@ -86,16 +118,44 @@ void HookFrameSource::dropImports() {
   fence_ = VK_NULL_HANDLE, generation_ = 0;
 }
 
-/* the hook's textures and fence of the current generation, by name */
+/* the hook's textures and fence of the current generation, by name. False: importError_ says which step failed and why
+   (the viewer's log and describe()), and what that means for this back buffer's format */
 bool HookFrameSource::importGeneration() {
   auto *h = (ShDxHeader *)region_.data();
   dropImports();
   const uint64_t gen = h->generation;
+  const bool d3d12 = h->api == SH_DX_API_D3D12;
   const VkExternalMemoryHandleTypeFlagBits memType =
-      h->api == SH_DX_API_D3D12 ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT : VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
+      d3d12 ? VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE_BIT : VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT;
   format_ = (VkFormat)h->vkFormat, width_ = h->width, height_ = h->height;
+  const auto fail = [&](const std::string &why) {
+    importError_ = why;
+    say("could not import the hook's frames, generation %llu (%ux%u, VkFormat %d, %s textures): %s; %s", (unsigned long long)gen, width_,
+        height_, (int)format_, d3d12 ? "D3D12" : "D3D11", why.c_str(),
+        hostable(format_) ? "the hook is asked for host memory instead (slower: each frame crosses the processor)"
+                          : "this format has no host path (8-bit back buffers only), so the game shows no frames until it changes");
+    return false;
+  };
+  const auto result = [](const char *step, VkResult r) { return std::string(step) + " returned " + std::to_string((int)r); };
   auto importSemaphore = (PFN_vkImportSemaphoreWin32HandleKHR)vkGetDeviceProcAddr(vk_.device, "vkImportSemaphoreWin32HandleKHR");
-  if (!importSemaphore) return false;
+  if (!importSemaphore) return fail("the viewer's device was made without VK_KHR_external_semaphore_win32");
+  if (format_ == VK_FORMAT_UNDEFINED || !width_ || !height_) return fail("the hook gave no format or size");
+  {   /* can this card take such a texture at all: the answer says why when it cannot */
+    VkPhysicalDeviceExternalImageFormatInfo extInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO};
+    extInfo.handleType = memType;
+    VkPhysicalDeviceImageFormatInfo2 info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+    info.pNext = &extInfo, info.format = format_, info.type = VK_IMAGE_TYPE_2D, info.tiling = VK_IMAGE_TILING_OPTIMAL;
+    info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+    VkExternalImageFormatProperties ext{VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
+    VkImageFormatProperties2 props{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+    props.pNext = &ext;
+    const VkResult r = vkGetPhysicalDeviceImageFormatProperties2(vk_.physical, &info, &props);
+    if (r != VK_SUCCESS) return fail(result("the card's format query for this shared texture", r) + " (VK_ERROR_FORMAT_NOT_SUPPORTED is -11)");
+    if (!(ext.externalMemoryProperties.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT))
+      return fail("the card says this shared texture cannot be imported");
+    if (props.imageFormatProperties.maxExtent.width < width_ || props.imageFormatProperties.maxExtent.height < height_)
+      return fail("the texture is larger than the card takes for this format");
+  }
   for (uint32_t i = 0; i < SH_DX_SLOTS; i++) {
     VkExternalMemoryImageCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
     ext.handleTypes = memType;
@@ -105,10 +165,12 @@ bool HookFrameSource::importGeneration() {
     ic.mipLevels = 1, ic.arrayLayers = 1, ic.samples = VK_SAMPLE_COUNT_1_BIT, ic.tiling = VK_IMAGE_TILING_OPTIMAL;
     ic.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
     ic.sharingMode = VK_SHARING_MODE_EXCLUSIVE, ic.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    if (vkCreateImage(vk_.device, &ic, nullptr, &images_[i]) != VK_SUCCESS) return false;
+    VkResult r = vkCreateImage(vk_.device, &ic, nullptr, &images_[i]);
+    if (r != VK_SUCCESS) return fail(result(("vkCreateImage for texture " + std::to_string(i)).c_str(), r));
     VkMemoryRequirements req{};
     vkGetImageMemoryRequirements(vk_.device, images_[i], &req);
-    const std::wstring name = wide(shDxTextureName(pid_, gen, i));
+    const std::string objectName = shDxTextureName(pid_, gen, i);
+    const std::wstring name = wide(objectName);
     VkImportMemoryWin32HandleInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_WIN32_HANDLE_INFO_KHR};
     imp.handleType = memType, imp.handle = nullptr, imp.name = name.c_str();
     VkMemoryDedicatedAllocateInfo ded{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
@@ -116,30 +178,35 @@ bool HookFrameSource::importGeneration() {
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.pNext = &ded, ai.allocationSize = req.size;
     ai.memoryTypeIndex = memoryType(vk_.physical, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-    if (vkAllocateMemory(vk_.device, &ai, nullptr, &memory_[i]) != VK_SUCCESS ||
-        vkBindImageMemory(vk_.device, images_[i], memory_[i], 0) != VK_SUCCESS) {
-      log("viewer: could not import the hook's texture %u (generation %llu)", i, (unsigned long long)gen);
-      return false;
-    }
+    if (ai.memoryTypeIndex == UINT32_MAX) return fail("no memory type of the card fits texture " + std::to_string(i));
+    r = vkAllocateMemory(vk_.device, &ai, nullptr, &memory_[i]);
+    if (r != VK_SUCCESS)
+      return fail(result(("opening " + objectName + " (vkAllocateMemory)").c_str(), r) +
+                  (r == VK_ERROR_INVALID_EXTERNAL_HANDLE ? ": no such shared object, or it belongs to another adapter or session" : ""));
+    r = vkBindImageMemory(vk_.device, images_[i], memory_[i], 0);
+    if (r != VK_SUCCESS) return fail(result(("vkBindImageMemory for texture " + std::to_string(i)).c_str(), r));
     VkImageViewCreateInfo vc{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vc.image = images_[i], vc.viewType = VK_IMAGE_VIEW_TYPE_2D, vc.format = format_;
     vc.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    if (vkCreateImageView(vk_.device, &vc, nullptr, &views_[i]) != VK_SUCCESS) return false;
+    r = vkCreateImageView(vk_.device, &vc, nullptr, &views_[i]);
+    if (r != VK_SUCCESS) return fail(result(("vkCreateImageView for texture " + std::to_string(i)).c_str(), r));
   }
   VkSemaphoreTypeCreateInfo st{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
   st.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE, st.initialValue = 0;
   VkSemaphoreCreateInfo sc{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
   sc.pNext = &st;
-  if (vkCreateSemaphore(vk_.device, &sc, nullptr, &fence_) != VK_SUCCESS) return false;
-  const std::wstring fenceName = wide(shDxFenceName(pid_, gen));
+  VkResult r = vkCreateSemaphore(vk_.device, &sc, nullptr, &fence_);
+  if (r != VK_SUCCESS) return fail(result("vkCreateSemaphore (timeline; the device needs timeline semaphores on)", r));
+  const std::string fenceObject = shDxFenceName(pid_, gen);
+  const std::wstring fenceName = wide(fenceObject);
   VkImportSemaphoreWin32HandleInfoKHR is{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_WIN32_HANDLE_INFO_KHR};
   is.semaphore = fence_, is.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE_BIT, is.name = fenceName.c_str();
-  if (importSemaphore(vk_.device, &is) != VK_SUCCESS) {
-    log("viewer: could not import the hook's fence (generation %llu)", (unsigned long long)gen);
-    return false;
-  }
+  r = importSemaphore(vk_.device, &is);
+  if (r != VK_SUCCESS)
+    return fail(result(("opening the shared fence " + fenceObject + " (vkImportSemaphoreWin32HandleKHR)").c_str(), r));
   generation_ = gen;
-  log("viewer: imported the hook's frames, generation %llu: %ux%u, VkFormat %d", (unsigned long long)gen, width_, height_, (int)format_);
+  importError_.clear();
+  say("imported the hook's frames, generation %llu: %ux%u, VkFormat %d", (unsigned long long)gen, width_, height_, (int)format_);
   return true;
 }
 
@@ -155,6 +222,15 @@ bool HookFrameSource::latest(uint64_t after, framesrc::Frame &out) {
   if (!shDxReaderTake(h, after, &t)) return false;
   if (t.generation != generation_) {
     shDxReaderRelease(h);
+    return false;
+  }
+  /* The hook's copy runs on the game's queue after the game's frame, so its fence may not have reached the frame's value when
+     the frame is published. Such a frame is not handed out yet: the viewer's queue would wait for the game's card in the
+     middle of its own work. It is taken on a later turn (or a newer one is) */
+  uint64_t reached = 0;
+  if (vkGetSemaphoreCounterValue(vk_.device, fence_, &reached) == VK_SUCCESS && reached < t.fenceValue) {
+    shDxReaderRelease(h);
+    notReady_++;
     return false;
   }
   out = framesrc::Frame{};
@@ -205,7 +281,7 @@ std::string HookFrameSource::describe() const {
                 h->api == SH_DX_API_D3D12 ? "D3D12" : "D3D11", shDxPathText(h->path), h->width, h->height,
                 (unsigned long long)h->presents, (unsigned long long)h->copies, (unsigned long long)h->skipped, h->reason ? " · " : "",
                 shDxReasonText(h->reason));
-  return line;
+  return importError_.empty() ? std::string(line) : std::string(line) + " · shared textures not imported: " + importError_;
 }
 
 }  // namespace dxhook

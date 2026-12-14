@@ -5,6 +5,7 @@
 #define ODYSSEY_VKWEAVE_H
 
 #include "frame.h"
+#include "frame_source.h"
 #include "frame_trace.h"
 #include "game_depth_frame.h"
 #include "haz.h"
@@ -55,6 +56,11 @@ public:
   // Captured pixels are copied unchanged. A busy upload leaves the previous source available for rendering.
   enum class MemoryUpload { Queued, Busy, Failed, Torn };
   MemoryUpload sourceFromDma(const GpuFrame &f, std::shared_ptr<const void> lease, std::string *err);
+  /* (Windows) a frame source's image (frame_source.h: the DirectX hook's shared texture, WGC's) copied on the queue into a
+     source of ours in its own format: the submission waits for the source's semaphore value, and the image is acquired from
+     VK_QUEUE_FAMILY_EXTERNAL and given back after the copy when the frame says so. The image stays the source's. `lease` is
+     let go once the copy is done on the card, which gives the frame back to its source (framesrc::Intake) */
+  MemoryUpload sourceFromFrame(const framesrc::Frame &f, std::shared_ptr<const void> lease, std::string *err);
   MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
                                  const std::function<bool()> &validCopy = {}, const directupload::Region *host = nullptr);
   bool prepareDirectHost(unsigned index, const std::shared_ptr<directupload::Region> &region);
@@ -418,6 +424,16 @@ private:
     VkDeviceSize capacity = 0;
     VkImg dmaSource{};
     std::shared_ptr<const void> dmaLease;
+    bool dmaBorrowed = false;   /* dmaSource belongs to a frame source (sourceFromFrame): not destroyed here */
+  };
+  /* the copy in `slot` is done (or the viewer closes): its source image is destroyed, or given back if borrowed */
+  void retireCaptureSource(MemoryUploadSlot &slot);
+  /* what a frame source's copy waits for and how its image changes hands (sourceFromFrame) */
+  struct CaptureExternal {
+    VkSemaphore wait = VK_NULL_HANDLE;
+    uint64_t waitValue = 0;
+    uint32_t family = VK_QUEUE_FAMILY_EXTERNAL;
+    bool ownership = false;
   };
 
   bool createSwapchain(int w, int h, std::string *err);
@@ -440,7 +456,7 @@ private:
   VkFormat spareMemoryFormat_ = VK_FORMAT_UNDEFINED, nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   MemoryUpload uploadCapture(const uint8_t *px, int w, int h, int stride, VkFormat format, std::string *err,
                              const std::function<bool()> &validCopy, const directupload::Region *host,
-                             VkImg *dma, std::shared_ptr<const void> dmaLease);
+                             VkImg *dma, std::shared_ptr<const void> dmaLease, const CaptureExternal *external = nullptr);
   bool prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std::string *err);
   void replaceSource(VkImg img, VkFormat memoryFormat = VK_FORMAT_UNDEFINED);
   void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA,

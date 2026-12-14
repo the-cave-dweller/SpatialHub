@@ -64,8 +64,8 @@
          local filling at 60 fps on 165 Hz: map uploads, lateness and pair eligibility as originals wait and are promoted
      weft_test depthreader
          (3.2.22) no card: src/game_depth_reader.h against a depth region made here as the layer makes it: each format and
-         either way round, which depth is read for a real frame (its own, the one a frame late, or none), what is not a
-         depth, and the processor's time for one map
+         either way round, which depth is read for a real frame (its own, the one a frame late, or none), the DirectX hook's
+         pairing by frame number (takeBySeq), what is not a depth, and the processor's time for one map
      weft_test clip RAWDIR FRAMES WIDTH HEIGHT OUTDIR [SAVE_FROM SAVE_COUNT]
          RAWDIR/001.rgba, 002.rgba...: every even frame is left out and generated from its two neighbours
      weft_test carry RAWDIR FRAMES WIDTH HEIGHT
@@ -135,10 +135,34 @@
 #include "../src/launch_decision.h"
 #include "../src/offload.h"
 
+#include "../capa/shared_region.h"
+
+#ifdef WEFT_TEST_NO_CARD   /* the card's helpers (the measures, the scenes) are left without callers */
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wunused-function"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#endif
+
+#ifdef _WIN32
+/* Windows (docs/PORT-WINDOWS.md): the few POSIX calls of this test through their Windows equivalents; the shared memory of
+   `depthreader` goes through capa/shared_region.h on both systems, named as the DirectX hook names it */
+#include <io.h>
+#include <malloc.h>
+#include <process.h>
+#include <chrono>
+#include <thread>
+typedef unsigned useconds_t;
+static void usleep(useconds_t us) { std::this_thread::sleep_for(std::chrono::microseconds(us)); }
+static int setenv(const char *name, const char *value, int) { return _putenv_s(name, value); }
+static int unsetenv(const char *name) { return _putenv_s(name, ""); }
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -173,6 +197,51 @@ namespace {
   } while (0)
 
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+/* this process's number (the producer a test region names) */
+int32_t selfPid() {
+#ifdef _WIN32
+  return (int32_t)_getpid();
+#else
+  return (int32_t)getpid();
+#endif
+}
+
+/* `size` bytes at an address that is a multiple of `align` (a power of two), freed with alignedFree */
+void *alignedAlloc(size_t align, size_t size) {
+#ifdef _WIN32
+  return _aligned_malloc(size, align);
+#else
+  void *p = nullptr;
+  return posix_memalign(&p, align, size) == 0 ? p : nullptr;
+#endif
+}
+void alignedFree(void *p) {
+#ifdef _WIN32
+  _aligned_free(p);
+#else
+  std::free(p);
+#endif
+}
+
+/* a test's shared region, as a producer makes it: on Windows the first numbered section (capa/shared_region.h), where the
+   readers look */
+bool testRegion(shregion::Region &r, const std::string &name, uint64_t bytes) {
+#ifdef _WIN32
+  return r.create(shregion::versioned(name, 1), bytes);
+#else
+  shregion::Region::remove(name);   /* a region of an earlier run with the same number */
+  return r.create(name, bytes);
+#endif
+}
+void dropTestRegion(shregion::Region &r, const std::string &name) {
+  r.close();
+#ifdef _WIN32
+  (void)name;
+#else
+  shregion::Region::remove(name);
+#endif
+}
 
 using Frame = std::vector<uint8_t>;
 
@@ -348,6 +417,7 @@ Frame scene(int w, int h, float time, Frame *depth = nullptr) {
   return f;
 }
 
+#ifndef WEFT_TEST_NO_CARD   /* the card: Vulkan with no window and the bench */
 /* ---- Vulkan, with no window ---- */
 struct Gpu {
   VkInstance instance = VK_NULL_HANDLE;
@@ -748,6 +818,8 @@ struct Bench {
                 median(analysis), worst(analysis), median(generate), worst(generate), median(analysis) + median(generate));
   }
 };
+
+#endif   /* WEFT_TEST_NO_CARD */
 
 /* ---- the pace, with no card: what the viewer's loop does with FgVideo's plan, against a screen ----
    A source of `fps` frames, generated up to x`mult`, on a screen of `hz`. The loop turns as the way of presenting lets it:
@@ -1218,6 +1290,7 @@ static int repeatsOn(double hz, int mult) {
 /* the Odyssey's 165 Hz with x4 (batches), and the 75 Hz CRT, which always fills to its refresh */
 int repeats() { return repeatsOn(165.0, 4) | repeatsOn(75.0, 2); }
 
+#ifndef WEFT_TEST_NO_CARD   /* FgVideo, two cards and the viewer's drive */
 /* ---- FgVideo with Weft, as the viewer drives it ---- */
 /* (2.6.20) `share`: can two cards share memory without going through the processor's? What each pair of dedicated cards says,
    asked of the driver and not assumed: whether they are one device group (the only way Vulkan gives one image to two cards),
@@ -1361,8 +1434,8 @@ int share() {
     for (const Card &c : cards) every = every && c.hostPointer, align = std::max(align, c.hostAlign);
     std::string said = "not every card has VK_EXT_external_memory_host";
     if (every) {
-      void *pages = nullptr;
-      if (posix_memalign(&pages, (size_t)align, (size_t)size) != 0) die("no memory");
+      void *pages = alignedAlloc((size_t)align, (size_t)size);
+      if (!pages) die("no memory");
       std::memset(pages, 0, (size_t)size);
       size_t took = 0;
       std::vector<VkDeviceMemory> held(cards.size(), VK_NULL_HANDLE);
@@ -1385,7 +1458,7 @@ int share() {
                                   : "taken by " + std::to_string(took) + " of " + std::to_string(cards.size());
       for (size_t i = 0; i < cards.size(); i++)
         if (held[i]) vkFreeMemory(cards[i].device, held[i], nullptr);
-      std::free(pages);
+      alignedFree(pages);
     }
     std::printf("the same %llu MB of ordinary memory, by its address: %s\n", (unsigned long long)(size >> 20), said.c_str());
   }
@@ -2026,6 +2099,8 @@ int viewer(int w, int h, double hz, double fps, bool offload = false) {
   std::printf(bad ? "%s: FAILED\n" : "%s: ok\n", offload ? "offload" : "viewer");
   return bad ? 1 : 0;
 }
+#endif   /* WEFT_TEST_NO_CARD */
+
 /* what the viewer's generation does over what is under it (fgpacing::route). Its input has no depth source in it: the cases
    below are the whole of what decides, and they hold in every depth mode (the network, the game's buffer, performance mode) */
 int route() {
@@ -2310,6 +2385,7 @@ int launch() {
   return bad ? 1 : 0;
 }
 
+#ifndef WEFT_TEST_NO_CARD   /* the drawn scenes Weft is measured on */
 /* ---- (2.7.15) a ribbed sweater and a fast hand: what ghosted in Rodolfo's video at x2 and up ----
    A knit of fine vertical ribs that drifts slowly (the body breathing), and over it a hand whose palm crosses fast and
    whose four fingers flex on their own (non-rigid). `time` in source frames (24 fps); sizes follow the height. `mask`, if
@@ -3368,6 +3444,8 @@ int depthViewer(int w, int h, bool fillOnly = false) {
   return ok ? 0 : 1;
 }
 
+#endif   /* WEFT_TEST_NO_CARD */
+
 /* weft_test depthreader: (3.2.22) no card: game_depth_reader.h against a region made here as the layer makes it
    (capa/protocolo.h): a 2560 x 1440 depth with a sky, a ground coming nearer and a near box, in each format and either way
    round. What it checks: near is bright and the sky 0; which number is read for the depth the game hands DLSS and for its
@@ -3375,19 +3453,18 @@ int depthViewer(int w, int h, bool fillOnly = false) {
    late); a slot half written, a float image that is not a depth and a map with no scene are not given; and the pairing of
    gamemotion::Reader (the depth's number and its age, from the fields kept). And the processor's time for one map */
 int depthReader() {
-  const std::string name = "/spatialhub-test-depth-" + std::to_string((long)getpid());
+  const std::string name = "/spatialhub-test-depth-" + std::to_string((long)selfPid());
   setenv("ODYSSEYVK_PROFUNDIDAD_SHM", name.c_str(), 1);
   const uint32_t w = 2560, h = 1440;
   const uint64_t slotSize = ((uint64_t)ODVK_PROF_DATOS + (uint64_t)w * h * 4 + 8 + 4095) / 4096 * 4096;
   const size_t total = ODVK_PROF_CABECERA + 3 * slotSize;
-  const int fd = shm_open(name.c_str(), O_CREAT | O_RDWR | O_TRUNC, 0600);
-  if (fd < 0 || ftruncate(fd, (off_t)total) != 0) die("depthreader: no shared memory");
-  uint8_t *base = (uint8_t *)mmap(nullptr, total, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  if (base == MAP_FAILED) die("depthreader: mmap");
+  shregion::Region depthRegion;
+  if (!testRegion(depthRegion, name, total)) die("depthreader: no shared memory");
+  uint8_t *base = depthRegion.data();
   OdvkProfCabecera *c = (OdvkProfCabecera *)base;
   auto header = [&](uint32_t format, uint32_t bpp, uint32_t origin) {
     std::memset(base, 0, ODVK_PROF_CABECERA);
-    c->version = ODVK_PROF_VERSION, c->pid = (int32_t)getpid(), c->ancho = w, c->alto = h, c->formato = format, c->bytesPunto = bpp;
+    c->version = ODVK_PROF_VERSION, c->pid = selfPid(), c->ancho = w, c->alto = h, c->formato = format, c->bytesPunto = bpp;
     c->huecos = 3, c->tamHueco = slotSize, c->origen = origin, c->magia = ODVK_PROF_MAGIA;
   };
   /* the scene's distance at a point, in metres: sky above, a ground from 60 m at the horizon to 2 m at the bottom, a box at
@@ -3431,16 +3508,16 @@ int depthReader() {
     gamedepth::Reader reader;
     const auto game = depthdevice::pciId("0000:01:00.0"), other = depthdevice::pciId("0000:03:00.0");
     depthdevice::viewer.store(other);
-    reader.poll(0, false, getpid() + 1);
+    reader.poll(0, false, selfPid() + 1);
     check(!c->readerPci, "foreign capture published a reader device");
-    reader.poll(0, false, getpid());
+    reader.poll(0, false, selfPid());
     check(c->readerPci == other && c->readerPciAt && !c->lectorLatido, "passive Weft changed the depth request");
-    reader.poll(0, true, getpid());
+    reader.poll(0, true, selfPid());
     check(depthdevice::separate(game, c, c->lectorLatido), "2D Weft depth request missing the actual reader device");
     depthdevice::viewer.store(game);
-    reader.poll(0, false, getpid());
+    reader.poll(0, false, selfPid());
     check(c->readerPci == other, "passive Weft overrode the active depth reader");
-    reader.poll(0, true, getpid());
+    reader.poll(0, true, selfPid());
     check(c->readerPci == game && !depthdevice::separate(game, c, c->lectorLatido), "same-device reader did not take over");
     depthdevice::viewer.store(0);
   }
@@ -3454,7 +3531,7 @@ int depthReader() {
     header(k.format, k.bpp, 0);
     write(5, k.format, k.reversed, 0);
     gamedepth::Reader reader;
-    reader.poll(0.0, false, getpid());
+    reader.poll(0.0, false, selfPid());
     gamedepth::Map m;
     const bool got = reader.take(5, 0, m);
     std::printf("  %-30s %s", k.name, got ? "" : "no map\n");
@@ -3466,7 +3543,7 @@ int depthReader() {
     std::printf("sky %d · ground at the horizon %d, halfway %d, at the bottom %d · the box %d · %s · number %llu, %d late\n", sky, far, middle, bottom, box,
                 m.reversed ? "far end at 0" : "far end at 1", (unsigned long long)m.seq, m.late);
     /* D16 has too few steps near its far end to tell the horizon from the sky: only its order is asked of it */
-    check(sky == 0 && far <= middle && middle < bottom && box > middle + 20 && m.reversed == k.reversed && m.pid == getpid(), "the nearness is not the scene's");
+    check(sky == 0 && far <= middle && middle < bottom && box > middle + 20 && m.reversed == k.reversed && m.pid == selfPid(), "the nearness is not the scene's");
     check(k.format == 124 || far > sky, "the ground at the horizon is not told from the sky");
   }
   /* which number: the depth the game hands DLSS is the field's own; older by a field it is a frame late; by two, none */
@@ -3474,18 +3551,18 @@ int depthReader() {
     header(126, 4, 0);
     write(7, 126, true, 0), write(8, 126, true, 200);
     gamedepth::Reader reader;
-    reader.poll(0.0, false, getpid());
+    reader.poll(0.0, false, selfPid());
     gamedepth::Map m;
     check(reader.take(8, 0, m) && m.seq == 8 && m.late == 0, "DLSS's depth: the field's own number, in step");
     check(reader.take(8, 1, m) && m.seq == 8 && m.late == 1, "DLSS's depth, the same number as the field before: a frame late");
     check(!reader.take(8, 2, m), "DLSS's depth two fields old must not be given");
     check(!reader.take(0, 0, m), "no number, no map");
     check(c->lectorLatido == 0, "default reads never ask the game to copy depth");
-    reader.poll(0.1, true, getpid() + 1);
+    reader.poll(0.1, true, selfPid() + 1);
     check(!reader.take(8, 0, m) && !c->lectorLatido, "another game cannot supply a map or receive a depth heartbeat");
     reader.poll(0.2, true, 0);
     check(!reader.take(8, 0, m) && !c->lectorLatido, "unknown capture owner cannot use or request maps");
-    reader.poll(0.3, true, getpid());
+    reader.poll(0.3, true, selfPid());
     check(reader.take(8, 0, m) && c->lectorLatido, "an explicit request reaches the captured producer");
     c->pid++;
     check(!reader.take(8, 0, m), "a producer switch after poll invalidates the map");
@@ -3495,7 +3572,7 @@ int depthReader() {
     header(126, 4, 1);
     write(7, 126, true, 0), write(8, 126, true, 200);
     gamedepth::Reader reader;
-    reader.poll(0.0, false, getpid());
+    reader.poll(0.0, false, selfPid());
     gamedepth::Map m;
     c->presentes = 18;
     check(reader.take(7, 0, m, 17) && m.seq == 8 && m.late == 0 && at(m, 0.50, 0.55) > at(m, 0.37, 0.55) + 20, "most used buffer: the next number, the frame's own");
@@ -3509,12 +3586,28 @@ int depthReader() {
     write(10, 126, true, 0);   /* number 7's slot is written over */
     check(!reader.take(7, 0, m) || m.seq == 8, "a slot written over is not number 7 any more");
   }
+  /* (Windows) the DirectX hook gives a present's picture and its depth the same number: paired by it, no field needed */
+  {
+    header(126, 4, 1);
+    write(20, 126, true, 0), write(21, 126, true, 200);
+    gamedepth::Reader reader;
+    reader.poll(0.0, false, selfPid());
+    gamedepth::Map m;
+    check(reader.takeBySeq(21, m) && m.seq == 21 && m.late == 0 && at(m, 0.50, 0.55) > at(m, 0.37, 0.55) + 20, "the hook's depth of the frame's own number");
+    check(reader.takeBySeq(22, m) && m.seq == 21 && m.late == 1, "the frame's depth not read back yet: the present before's, a frame late");
+    write(23, 126, true, 400, false);   /* the hook is writing number 23, and did not copy 22's depth */
+    check(!reader.takeBySeq(23, m), "a depth half written, and none the present before: no map");
+    check(!reader.takeBySeq(25, m), "a depth two presents old must not be given");
+    check(!reader.takeBySeq(0, m), "no number, no map");
+    reader.poll(0.1, false, selfPid() + 1);
+    check(!reader.takeBySeq(21, m), "another game's depth is not paired");
+  }
   /* not a depth, and no scene */
   {
     header(126, 4, 0);
     write(4, 126, true, 0, true, true);
     gamedepth::Reader reader;
-    reader.poll(0.0, false, getpid());
+    reader.poll(0.0, false, selfPid());
     gamedepth::Map m;
     check(!reader.take(4, 0, m), "a float image with values outside 0..1 is not a depth");
     write(5, 126, true, 0, true, false, true);
@@ -3524,7 +3617,7 @@ int depthReader() {
   {
     header(126, 4, 0);
     gamedepth::Reader reader;
-    reader.poll(0.0, false, getpid());
+    reader.poll(0.0, false, selfPid());
     gamedepth::Map a, b;
     write(11, 126, true, 0), reader.take(11, 0, a);
     write(12, 126, true, 60), reader.take(12, 0, b);
@@ -3540,18 +3633,18 @@ int depthReader() {
     std::printf("  processor: one map of %d x %d from a %u x %u depth (%.1f MB in the shared memory): median %.3f ms, p95 %.3f\n", gamedepth::kMapW, gamedepth::kMapH, w, h,
                 (double)w * h * 4 / 1048576.0, took[took.size() / 2], took[took.size() * 95 / 100]);
   }
-  munmap(base, total), close(fd), shm_unlink(name.c_str());
+  dropTestRegion(depthRegion, name);
   /* the pairing: gamemotion::Reader says which depth a real frame's field carries and how many fields have carried it */
   {
-    const std::string motionName = "/spatialhub-test-motion-" + std::to_string((long)getpid());
+    const std::string motionName = "/spatialhub-test-motion-" + std::to_string((long)selfPid());
     setenv("SPATIALHUB_MOTION_SHM", motionName.c_str(), 1);
     const uint64_t slot = shMotionSlotSize(4096);
     const size_t size = SH_MOTION_HEADER + SH_MOTION_SLOTS * slot;
-    const int mfd = shm_open(motionName.c_str(), O_CREAT | O_RDWR | O_TRUNC, 0600);
-    if (mfd < 0 || ftruncate(mfd, (off_t)size) != 0) die("depthreader: no shared memory for the vectors");
-    uint8_t *mb = (uint8_t *)mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, mfd, 0);
+    shregion::Region motionRegion;
+    if (!testRegion(motionRegion, motionName, size)) die("depthreader: no shared memory for the vectors");
+    uint8_t *mb = motionRegion.data();
     ShMotionHeader *mh = (ShMotionHeader *)mb;
-    mh->pid = getpid(), mh->magic = SH_MOTION_MAGIC, mh->version = SH_MOTION_VERSION, mh->slots = SH_MOTION_SLOTS, mh->slotSize = slot;
+    mh->pid = selfPid(), mh->magic = SH_MOTION_MAGIC, mh->version = SH_MOTION_VERSION, mh->slots = SH_MOTION_SLOTS, mh->slotSize = slot;
     auto field = [&](uint64_t seq, uint64_t depthSeq, uint64_t ageNs = 0) {
       uint8_t *s = mb + shMotionSlotOffset(mh, seq % SH_MOTION_SLOTS);
       ShMotionSlot head{};
@@ -3566,36 +3659,37 @@ int depthReader() {
     int old = -1;
     field(1, 40), motion.poll(1.000, true);
     motion.take(1.001, 1.0 / 60.0, &steps);
-    check(motion.takenDepth(getpid(), &old) == 40 && old == 0, "the first field's depth number");
+    check(motion.takenDepth(selfPid(), &old) == 40 && old == 0, "the first field's depth number");
     field(2, 41), motion.poll(1.017, true);
-    check(motion.take(1.018, 1.0 / 60.0, &steps) != nullptr && steps == 1.0f && motion.takenDepth(getpid(), &old) == 41 && old == 0, "a new depth with each field: in step");
-    check(motion.takenDepth(getpid() + 1, &old) == 0 && motion.takenDepth(0, &old) == 0, "a field from another producer or an unknown window cannot name a depth");
+    check(motion.take(1.018, 1.0 / 60.0, &steps) != nullptr && steps == 1.0f && motion.takenDepth(selfPid(), &old) == 41 && old == 0, "a new depth with each field: in step");
+    check(motion.takenDepth(selfPid() + 1, &old) == 0 && motion.takenDepth(0, &old) == 0, "a field from another producer or an unknown window cannot name a depth");
     motion.take(1.019, 1.0 / 60.0, &steps);
-    check(motion.takenDepth(getpid(), &old) == 0, "a repeated field cannot give a second original its depth");
+    check(motion.takenDepth(selfPid(), &old) == 0, "a repeated field cannot give a second original its depth");
     field(3, 41), motion.poll(1.034, true);
     motion.take(1.035, 1.0 / 60.0, &steps);
-    check(motion.takenDepth(getpid(), &old) == 41 && old == 1, "the same depth as the field before: one field old");
+    check(motion.takenDepth(selfPid(), &old) == 41 && old == 1, "the same depth as the field before: one field old");
     field(4, 41), motion.poll(1.051, true);
     motion.take(1.052, 1.0 / 60.0, &steps);
-    check(motion.takenDepth(getpid(), &old) == 41 && old == 2, "and two fields old");
+    check(motion.takenDepth(selfPid(), &old) == 41 && old == 2, "and two fields old");
     motion.take(2.5, 1.0 / 60.0, &steps);
-    check(motion.takenDepth(getpid(), &old) == 0, "no fresh field, no depth number");
+    check(motion.takenDepth(selfPid(), &old) == 0, "no fresh field, no depth number");
     field(5, 42), field(6, 42), motion.poll(2.52, true);
     motion.take(2.52, 1.0 / 60.0, &steps);
-    check(motion.takenDepth(getpid(), &old) == 42 && old == 1, "a skipped poll still counts the previous published field");
+    check(motion.takenDepth(selfPid(), &old) == 42 && old == 1, "a skipped poll still counts the previous published field");
     field(7, 43, 1000000000ull), motion.poll(2.54, true);
     motion.take(2.54, 1.0 / 60.0, &steps);
-    check(!motion.takenDepth(getpid(), &old), "opening an old publication does not make it a fresh field");
+    check(!motion.takenDepth(selfPid(), &old), "opening an old publication does not make it a fresh field");
     mh->pid++;
     field(1, 70), motion.poll(2.56, true);
     motion.take(2.56, 1.0 / 60.0, &steps);
-    check(!motion.takenDepth(getpid(), &old) && motion.takenDepth(mh->pid, &old) == 70 && old == 0, "a new producer starts a separate history");
-    munmap(mb, size), close(mfd), shm_unlink(motionName.c_str());
+    check(!motion.takenDepth(selfPid(), &old) && motion.takenDepth(mh->pid, &old) == 70 && old == 0, "a new producer starts a separate history");
+    dropTestRegion(motionRegion, motionName);
   }
   std::printf(ok ? "the reader gives each real frame its own depth, or none\n" : "FAIL\n");
   return ok ? 0 : 1;
 }
 
+#ifndef WEFT_TEST_NO_CARD   /* the ribs on the card */
 /* weft_test ribs WIDTH HEIGHT OUTDIR [PERIOD PAIRS]: x2, x4 and x6 between consecutive source frames of ribScene, each
    generated frame against the scene drawn at its moment, apart over the hand (grown by 16 px over the hand in the two real
    frames and the true one) and over the ribs (the rest). Next to it the plain blend and the nearest real frame (what the
@@ -3677,6 +3771,7 @@ int ribs(int w, int h, const std::string &out, float period, int pairs) {
   bench.times();
   return 0;
 }
+#endif   /* WEFT_TEST_NO_CARD */
 }  // namespace
 
 /* ---- (2.7.21) the source's pace over distinct frames (fgpacing::Cadence), with no card ----
@@ -4715,6 +4810,7 @@ int main(int argc, char **argv) {
   if (mode == "launch") return launch();
   if (mode == "route") return route();
   if (mode == "adaptive") return adaptive(argc > 2 ? argv[2] : nullptr);
+#ifndef WEFT_TEST_NO_CARD   /* the settings' paths come from util.cpp, not in the no-card build (Windows CTest) yet */
   if (mode == "profile") {
     weftprofile::Game g;
     g.selected = true, g.on = false, g.multiplier = 3, g.justInTime = true, g.target = 2;
@@ -4734,6 +4830,7 @@ int main(int argc, char **argv) {
     std::printf("profile (%s): %s\n", weftprofile::path().c_str(), ok ? "ok" : "FAILED");
     return ok ? 0 : 1;
   }
+  /* the subcommands that need a card */
   if (mode == "share") return share();
   if (mode == "compose" && argc >= 7)
     return composeBench(std::atoi(argv[2]), std::atoi(argv[3]), std::atof(argv[4]), std::atof(argv[5]), std::atoi(argv[6]),
@@ -4781,7 +4878,9 @@ int main(int argc, char **argv) {
   if (mode == "motionviewer" && argc >= 4) return motionViewer(std::atoi(argv[2]), std::atoi(argv[3]));
   if (mode == "depthviewer" && argc >= 4) return depthViewer(std::atoi(argv[2]), std::atoi(argv[3]));
   if (mode == "depthfill" && argc >= 4) return depthViewer(std::atoi(argv[2]), std::atoi(argv[3]), true);
+#endif   /* WEFT_TEST_NO_CARD */
   if (mode == "depthreader") return depthReader();
+#ifndef WEFT_TEST_NO_CARD
   if (mode == "edges" && argc >= 5) return edges(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? std::atoi(argv[5]) : 6);
   if (mode == "motion" && argc >= 5) return motion(std::atoi(argv[2]), std::atoi(argv[3]), argv[4], argc > 5 ? std::atoi(argv[5]) : 8);
   if (mode == "ribs" && argc >= 5)
@@ -5010,6 +5109,7 @@ int main(int argc, char **argv) {
     bench.times();
     return 0;
   }
+#endif   /* WEFT_TEST_NO_CARD */
   die("usage: weft_test synth W H OUTDIR | multi W H OUTDIR [SPAN] | ribs W H OUTDIR [PERIOD PAIRS] | motion W H OUTDIR [MULT] | edges W H OUTDIR [MULT] | "
       "motionviewer W H | clip RAWDIR FRAMES W H OUTDIR [SAVE_FROM SAVE_COUNT] | replay RAWDIR W H OUTDIR [FROM TO] | replaymult RAWDIR W H STRIDE [FROM TO] | "
       "compare W H A.rgba B.rgba | png W H FILE.rgba... | viewer W H [HZ FPS] | offload W H [HZ FPS] | pacing | route | cadence | mailbox | adaptive (see the head of the file)");

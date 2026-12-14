@@ -68,6 +68,7 @@ add_library(spatialhub_core STATIC
   src/efectos_vk.cpp
   src/efectos.cpp      # compiles on Windows; links once util.cpp and ajuste.cpp join the core (M0 queue)
   src/fgvideo.cpp      # Weft's driver; MAKO answers «not here» on Windows; links once mako.cpp and util.cpp join
+  src/vkdev.cpp        # the viewer's device: on Windows with the Win32 external memory and semaphore extensions
   src/idioma.cpp
   src/json_mini.cpp
   src/scene_pass.cpp
@@ -223,6 +224,13 @@ target_include_directories(test_effects_core PRIVATE src)
 target_link_libraries(test_effects_core PRIVATE reshadefx)
 set_target_properties(test_effects_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
+# Weft's test without a card (tools/weft_test.cpp, WEFT_TEST_NO_CARD): the pacing, the route, the adaptive target and the
+# game's depth reader, all on the processor. The subcommands that measure Weft on the card join once the viewer links (M1)
+add_executable(weft_test tools/weft_test.cpp)
+target_compile_definitions(weft_test PRIVATE WEFT_TEST_NO_CARD)
+target_include_directories(weft_test PRIVATE src capa)
+target_link_libraries(weft_test PRIVATE Vulkan::Headers)
+
 include(CTest)
 if(BUILD_TESTING)
   add_test(NAME core-check COMMAND spatialhub-core-check)
@@ -235,6 +243,9 @@ if(BUILD_TESTING)
     add_test(NAME depth_ort COMMAND spatialhub-depth-bench --list)
     set_tests_properties(depth_ort PROPERTIES PASS_REGULAR_EXPRESSION "DmlExecutionProvider")
   endif()
+  foreach(m pacing route adaptive depthreader)
+    add_test(NAME weft_${m} COMMAND weft_test ${m})
+  endforeach()
 endif()
 
 message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5, written)")

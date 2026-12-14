@@ -363,10 +363,7 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   const VkImageMemoryBarrier pre[2] = {barrera(in.img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
                                        barrera(src.img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT)};
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, pre);
-  VkImageCopy c{};
-  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
-  vkCmdCopyImage(cb, src.img, VK_IMAGE_LAYOUT_GENERAL, in.img, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  recordTake(cb, src.img, in.img);
   const VkImageMemoryBarrier post[2] = {barrera(in.img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
                                         barrera(src.img, same, same, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT)};
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
@@ -917,16 +914,53 @@ bool FgVideo::submitOwn(size_t k, std::string *err, int made) {
   return false;
 }
 
-/* a whole image to another of the same size, both in GENERAL and both left readable */
-void FgVideo::recordCopy(VkCommandBuffer cb, VkImage from, VkImage to) {
+/* The real frame (the viewer's source, in the source's format) into one of ours (formato_): byte for byte when it is 8-bit
+   (Linux's captures, the hook's 8-bit back buffers), as always; converted by a blit otherwise. A 10-bit back buffer
+   (A2B10G10R10, Raji's) is as wide as RGBA8, so a copy would be accepted and Weft would see its bits reinterpreted as
+   scrambled colour; a half-float one is not even a valid copy. The blit reads each channel as a number and writes it as
+   8 bits (the same size, so nothing is filtered). Recorded between the caller's barriers, like the copy */
+void FgVideo::recordTake(VkCommandBuffer cb, VkImage from, VkImage to) {
+  if (!blitIn_) {
+    VkImageCopy c{};
+    c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
+    vkCmdCopyImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+    return;
+  }
+  VkImageBlit b{};
+  b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  b.srcOffsets[1] = b.dstOffsets[1] = {(int32_t)w_, (int32_t)h_, 1};
+  vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+}
+
+VkFormat FgVideo::workFormat(VkFormat source) {
+  switch (source) {
+    case VK_FORMAT_B8G8R8A8_UNORM:
+    case VK_FORMAT_B8G8R8A8_SRGB: return VK_FORMAT_B8G8R8A8_UNORM;   /* byte for byte: Weft is told the order (options.bgr) */
+    default: return VK_FORMAT_R8G8B8A8_UNORM;                         /* RGBA8 as it is, and whatever the blit converts */
+  }
+}
+
+bool FgVideo::convertsSource(VkFormat source) {
+  return source != VK_FORMAT_B8G8R8A8_UNORM && source != VK_FORMAT_B8G8R8A8_SRGB && source != VK_FORMAT_R8G8B8A8_UNORM &&
+         source != VK_FORMAT_R8G8B8A8_SRGB;
+}
+
+/* a whole image to another of the same size, both in GENERAL and both left readable. `take`: `from` is the real frame
+   (recordTake: converted when it is not 8-bit) */
+void FgVideo::recordCopy(VkCommandBuffer cb, VkImage from, VkImage to, bool take) {
   const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
   const VkImageMemoryBarrier pre[2] = {barrera(to, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT),
                                        barrera(from, same, same, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT)};
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 2, pre);
-  VkImageCopy c{};
-  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-  c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
-  vkCmdCopyImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  if (take) {
+    recordTake(cb, from, to);
+  } else {
+    VkImageCopy c{};
+    c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
+    vkCmdCopyImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+  }
   const VkImageMemoryBarrier post[2] = {barrera(to, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT),
                                         barrera(from, same, same, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT)};
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 2, post);
@@ -962,14 +996,14 @@ bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
   const int slot = (int)(lote_ % 2);   /* the one this frame takes: now, or when its turn comes */
   if (a.direct) {
     depthBefore(cb, k, slot, !away, depthMap_);
-    recordCopy(cb, src.img, fuente_[(size_t)slot].img);
+    recordCopy(cb, src.img, fuente_[(size_t)slot].img, true);
     dropFlow(flowTicket_);
     if (away) weft_.recordLuma(cb, slot);
     else weft_.recordAnalysis(cb, slot);
     flowHere_ = !away;
     lote_++;
   } else {
-    recordCopy(cb, src.img, waiting_.img);
+    recordCopy(cb, src.img, waiting_.img, true);
     if (away) depthMap_.seq = 0;
     std::swap(waitingDepth_, depthMap_);
     depthMap_.seq = 0;
@@ -1110,13 +1144,28 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   /* (2.6.20) and with Weft's analysis where it was asked to be (offloadTo): another card, or none, is opening again */
   const bool sameCard =
       engine != Engine::Weft || (remoteWantPci_ == remotePci_ && remoteWantIndex_ == remoteIndex_ && remoteWantWhole_ == remoteWhole_);
-  if (abierto() && engine == engine_ && dev_ == &dev && w == w_ && h == h_ && n <= n_ && formato == formato_ && sameCard) {
+  /* the source as it comes, and what it is taken into: 8-bit as it is, anything else converted to RGBA8 (recordTake) */
+  const VkFormat work = engine == Engine::Weft ? workFormat(formato) : formato;
+  if (engine == Engine::Weft && convertsSource(formato) && formato != srcFormat_) {
+    VkFormatProperties from{}, to{};
+    vkGetPhysicalDeviceFormatProperties(dev.phys(), formato, &from);
+    vkGetPhysicalDeviceFormatProperties(dev.phys(), work, &to);
+    if (!(from.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(to.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+      if (err) *err = "this card cannot convert the source's VkFormat " + std::to_string((int)formato) + " to RGBA8 for Weft (no blit)";
+      return false;
+    }
+    std::printf("[weft] the source is VkFormat %d, not 8-bit: each real frame is converted to RGBA8 on the way in\n", (int)formato);
+    std::fflush(stdout);
+  }
+  srcFormat_ = formato, blitIn_ = engine == Engine::Weft && convertsSource(formato);
+  if (abierto() && engine == engine_ && dev_ == &dev && w == w_ && h == h_ && n <= n_ && work == formato_ && sameCard) {
     mult_ = mult;
     if (fill != fill_) switchFill(fill);
     return true;
   }
   cerrar();
-  dev_ = &dev, w_ = w, h_ = h, n_ = n, mult_ = mult, formato_ = formato, engine_ = engine, fill_ = fill;
+  srcFormat_ = formato, blitIn_ = engine == Engine::Weft && convertsSource(formato);
+  dev_ = &dev, w_ = w, h_ = h, n_ = n, mult_ = mult, formato_ = work, engine_ = engine, fill_ = fill;
   shareCopies_ = engine == Engine::Weft && remoteWantWhole_ && (!remoteWantPci_.empty() || remoteWantIndex_ >= 0);
   if (engine == Engine::Weft) {
     if (openWeft(err)) return true;
@@ -1411,7 +1460,7 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
     size_t k = 0;
     VkCommandBuffer cb = beginOwn(&k, err);
     if (!cb) return false;
-    recordCopy(cb, src.img, trial_.img);
+    recordCopy(cb, src.img, trial_.img, true);
     recordProbe(cb, trial_.img);
     /* in batches, the real frame that closes the one on screen, to show while this one is in trial (vista) */
     if (!fill_ && lote_ >= 1 && lastReal_.img) {

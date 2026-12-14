@@ -21,12 +21,15 @@
    hitch does not move it), and each present put on that grid, which takes out the jitter of how the frame got here
    without hiding a real late frame. A capture source feeds it arrival times instead and gets the same.
 
-   Pure except for the Vulkan handle types. tools/test_frame_source.cpp walks PresentClock and the source choice. */
+   Intake is what the viewer's loop holds: the source in use, the frame it is copying, and each frame's moment.
+
+   Pure except for the Vulkan handle types. tools/test_frame_source.cpp walks PresentClock, the source choice and Intake. */
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <string>
 
 namespace framesrc {
@@ -146,6 +149,140 @@ private:
   size_t next_ = 0, count_ = 0;
   uint64_t last_ = 0, frames_ = 0;
   double smoothed_ = 0.0;
+};
+
+/* The viewer's side of the sources, once a turn (vkview.cpp): which one is used (choose), the frame taken from it while the
+   viewer's copy of it is on the card, and the moment Weft gets for it. Portable: on Linux nothing is attached and it stays
+   idle; tools/test_frame_source.cpp walks it with a made-up source.
+
+   Holding. A source keeps the frame it gave until release() (the hook's slot stays held: capa/dx_share.h), and the viewer
+   takes no other frame of that source meanwhile. take() hands out a lease with the frame: whoever copies the frame keeps the
+   lease until the copy is done on the card (VkWeave keeps it with the copy's fence, as it keeps a PipeWire buffer), and
+   letting it go gives the frame back. A frame whose copy was not queued goes back as soon as its lease is dropped.
+
+   Moments. Weft plans its frames by the moments of the real ones (FgVideo::nuevoReal(src, ahora)), on the viewer's clock
+   (glfwGetTime). A frame's moment is its present time put on the game's grid (PresentClock), at the least distance from
+   its arrival of the last frames: the game's own beat, without the jitter of when the turn picked it up, never after the
+   arrival of those frames and about as late, so that a batch is not planned into the past. The shared clock (capa/shared_region.h)
+   is turned into the viewer's by their distance, read together (the shared clock first, then the viewer's) and taken at its
+   least: the viewer's read comes a little after, so a distance is never under the true one; a distance that stays more than
+   2 ms away for eight frames is taken anew (the viewer's clock was set). */
+class Intake {
+public:
+  Intake() : hold_(std::make_shared<Hold>()) {}
+  ~Intake() { attach(nullptr, nullptr); }
+  Intake(const Intake &) = delete;
+  Intake &operator=(const Intake &) = delete;
+
+  /* the sources this system has; nullptr = none. Not owned: detach (attach(nullptr, nullptr)) before destroying them. A
+     lease still out when its source is detached is let go without calling it. Attaching starts over: the next turn picks
+     again, and the frame numbers and the clock are the new sources' */
+  void attach(FrameSource *hook, FrameSource *wgc) {
+    hold_->live[0] = hold_->live[1] = nullptr;
+    hold_ = std::make_shared<Hold>();
+    hold_->live[0] = hook, hold_->live[1] = wgc;
+    hook_ = hook, wgc_ = wgc;
+    kind_ = Kind::None;
+    restart();
+  }
+  bool attached() const { return hook_ || wgc_; }
+
+  /* once a turn while the viewer shows something: keeps the hook asked (it copies only then), picks the source, and says
+     whether it changed. `wants`: the viewer shows this game; `hookAllowed`: the game is not on the anticheat list */
+  bool turn(bool windows, bool wants, bool hookAllowed, double refreshHz) {
+    if (hook_) hook_->beat(wants && hookAllowed, refreshHz);
+    const Kind k = attached() ? choose(windows, hook_ && hook_->alive(), hookAllowed, wgc_ && wgc_->alive()) : Kind::None;
+    if (wgc_) wgc_->beat(wants && k == Kind::Wgc, refreshHz);
+    if (k == kind_) return false;
+    kind_ = k;
+    restart();
+    return true;
+  }
+  Kind kind() const { return kind_; }
+  FrameSource *source() const { return kind_ == Kind::Hook ? hook_ : kind_ == Kind::Wgc ? wgc_ : nullptr; }
+
+  /* the newest frame of the source in use after the last one accepted, with its lease; false while that source's frame
+     is still held, or nothing new */
+  bool take(Frame &out, std::shared_ptr<const void> &lease) {
+    FrameSource *s = source();
+    if (!s || (hold_->held && hold_->from == s) || !s->latest(lastSeq_, out)) return false;
+    hold_->held = true, hold_->from = s;
+    std::shared_ptr<Hold> hold = hold_;
+    lease = std::shared_ptr<const void>(new char(0), [hold, s, f = out](const void *p) {
+      delete (const char *)p;
+      if (s == hold->live[0] || s == hold->live[1]) s->release(f);
+      if (hold->from == s) hold->held = false;
+    });
+    return true;
+  }
+  bool holding() const { return hold_->held; }
+
+  /* the frame's copy was queued: it is the newest one taken, and counted */
+  void accepted(const Frame &f) {
+    if (lastIndex_ && f.timing.presentIndex > lastIndex_ + 1) skipped_ += f.timing.presentIndex - lastIndex_ - 1;
+    if (f.timing.presentIndex) lastIndex_ = f.timing.presentIndex;
+    if (f.timing.presentNs && f.timing.arrivalNs >= f.timing.presentNs) lagSumMs_ += (double)(f.timing.arrivalNs - f.timing.presentNs) * 1e-6, lagN_++;
+    lastSeq_ = f.timing.seq;
+    taken_++;
+  }
+
+  /* Weft's moment for `f`, on the viewer's clock: `sharedNowNs` read first, then `viewerNow` (seconds), one right after the
+     other (not as two arguments of one call: their order would be the compiler's) */
+  double moment(const Frame &f, double viewerNow, uint64_t sharedNowNs) {
+    const double off = viewerNow - (double)sharedNowNs * 1e-9;
+    if (!haveOff_ || off < off_) {
+      off_ = off, haveOff_ = true, offAway_ = 0;
+    } else if (off - off_ > 0.002) {
+      if (++offAway_ >= 8) off_ = off, offAway_ = 0;
+    } else {
+      offAway_ = 0;
+    }
+    const uint64_t ns = f.timing.presentNs ? f.timing.presentNs : f.timing.arrivalNs;
+    if (!ns) return viewerNow;
+    const double grid = clock_.add(ns);
+    const double arrival = (double)(f.timing.arrivalNs ? f.timing.arrivalNs : sharedNowNs) * 1e-9;
+    lags_[lagNext_] = std::max(0.0, arrival - grid);
+    lagNext_ = (lagNext_ + 1) % kLags, lagCount_ = std::min(lagCount_ + 1, kLags);
+    const double least = *std::min_element(lags_.begin(), lags_.begin() + lagCount_);
+    double m = std::min(off_ + grid + least, viewerNow);
+    if (lastMoment_ >= 0.0 && m <= lastMoment_) m = std::min(lastMoment_ + 1e-4, viewerNow);
+    lastMoment_ = m;
+    return m;
+  }
+
+  const PresentClock &clock() const { return clock_; }
+  uint64_t taken() const { return taken_; }
+  uint64_t skipped() const { return skipped_; }   /* presents the source did not hand over (the game's present count jumped) */
+  /* how late frames arrive after their present, on average since the last call (ms; -1 = none had a present time) */
+  double takeLagMs() {
+    const double m = lagN_ ? lagSumMs_ / (double)lagN_ : -1.0;
+    lagSumMs_ = 0.0, lagN_ = 0;
+    return m;
+  }
+
+private:
+  /* another source: its frame numbers and its clock start from nothing */
+  void restart() {
+    lastSeq_ = 0, lastIndex_ = 0;
+    clock_.reset(), lags_ = {}, lagCount_ = 0, lagNext_ = 0, lastMoment_ = -1.0;
+  }
+  static constexpr size_t kLags = 15;
+  struct Hold {
+    FrameSource *live[2] = {nullptr, nullptr};
+    FrameSource *from = nullptr;
+    bool held = false;
+  };
+  FrameSource *hook_ = nullptr, *wgc_ = nullptr;
+  std::shared_ptr<Hold> hold_;
+  Kind kind_ = Kind::None;
+  uint64_t lastSeq_ = 0, lastIndex_ = 0, taken_ = 0, skipped_ = 0, lagN_ = 0;
+  double lagSumMs_ = 0.0;
+  PresentClock clock_;
+  std::array<double, kLags> lags_{};
+  size_t lagCount_ = 0, lagNext_ = 0;
+  double off_ = 0.0, lastMoment_ = -1.0;
+  bool haveOff_ = false;
+  int offAway_ = 0;
 };
 
 }  // namespace framesrc
