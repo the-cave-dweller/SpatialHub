@@ -9,7 +9,10 @@
      Vulkan: weave, effects, neural pass, interface -> ring texture N % 3, then signals the shared fence with N
      D3D11:  waits for N on the card, copies the texture into the back buffer, signals its copy fence with N, Present
 
-   The swapchain is FLIP_DISCARD with two buffers, the frame-latency waitable object and a maximum latency of one frame.
+   The swapchain is FLIP_DISCARD with three buffers, the frame-latency waitable object and a maximum latency of one frame:
+   with one buffer on screen and one queued, the third is where Mailbox's newer frame goes, so DXGI can drop the queued one
+   and Present(0) does not block (with two, Mailbox ran at the refresh with blocking presents). FIFO and just in time still
+   hold one queued frame, by the maximum latency.
    FIFO and just in time are Present(1), Mailbox Present(0) (present_pacing.h, callFor). GetLastPresentCount and
    GetFrameStatistics say which present reached the screen and at which vblank's QPC time: that feeds JustInTime and LockWatch
    through VkWeave::waitPresented and presentDone, as vkWaitForPresentKHR does on Linux. Waits sleep on a high-resolution
@@ -44,7 +47,7 @@ struct Options {
   bool clickThrough = false;  /* with overlay: clicks and the focus go through */
   bool tearing = false;       /* the flat VRR experiment: Present(0) with ALLOW_TEARING when not weaving */
   bool warp = false;          /* without Vulkan and without a card (the CI runner): Microsoft's software rasterizer */
-  uint32_t buffers = 2;       /* the swapchain's back buffers */
+  uint32_t buffers = 3;       /* the swapchain's back buffers (2 or 3; Mailbox needs 3 not to block) */
   uint32_t ring = 3;          /* the shared textures */
 };
 
