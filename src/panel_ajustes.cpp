@@ -85,6 +85,7 @@
 #ifdef _WIN32
 #include "plataforma.h"   /* (M8) the panel's requests between processes, through named events */
 #endif
+#include "panel_asks.h"   /* (M8) close, wake and toggle, named alike in the viewer */
 #include "depth.h"
 #include "weave.h"
 #include <GLFW/glfw3.h>
@@ -150,15 +151,9 @@ static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcu
 static void onWakePanel(int) { g_wakePanel = 1; }
 static volatile sig_atomic_t g_taskToggle = 0;   /* (3.1.2) the launcher again, with the panel open: hide it, or show it if hidden */
 static void onTaskToggle(int) { g_taskToggle = 1; }
-/* What another process asks of an open panel: close, wake (the desktop's shortcut) or toggle (the bare launcher again). Linux sends
-   it SIGTERM, SIGUSR1 and SIGUSR2; Windows has no such signals, so the open panel listens on three named events of the session,
-   one per request and process, and a thread sets the same flags (M8) */
+/* What another process asks of an open panel (panel_asks.h): on Windows a thread waits on the three named events and sets
+   the same flags as Linux's signal handlers (M8) */
 #ifdef _WIN32
-enum PanelAsk { kPanelClose = 1, kPanelWake = 2, kPanelToggle = 3 };
-static std::string panelAskName(long pid, int ask) {
-  return "spatialhub-panel-" + std::to_string(pid) + (ask == kPanelClose ? "-close" : ask == kPanelWake ? "-wake" : "-toggle");
-}
-static bool askPanel(long pid, int ask) { return plat::sendSignal(panelAskName(pid, ask)); }
 static void listenPanelAsks() {
   static void *events[3] = {plat::listenSignal(panelAskName((long)::getpid(), kPanelClose)),
                             plat::listenSignal(panelAskName((long)::getpid(), kPanelWake)),
@@ -173,9 +168,6 @@ static void listenPanelAsks() {
     }
   }).detach();
 }
-#else
-enum PanelAsk { kPanelClose = SIGTERM, kPanelWake = SIGUSR1, kPanelToggle = SIGUSR2 };
-static bool askPanel(long pid, int ask) { return ::kill((pid_t)pid, ask) == 0; }
 #endif
 
 namespace {

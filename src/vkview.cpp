@@ -36,6 +36,7 @@
 #include "overlay.h"
 #endif
 #include "plataforma.h"
+#include "panel_asks.h"   /* (M8) the settings panel's close request */
 #include "shaderhub.h"   /* (v1.18) ShaderHub's performance mode */
 #include "fgauto.h"      /* (v1.18) the frame generation's flow and performance mode, tested by themselves */
 #include "reescala.h"    /* (v1.18) the videos' upscaling */
@@ -3804,14 +3805,20 @@ static std::string comboDeGlfw(int key, int mods) {
 }
 
 /* Closes the settings panel (`spatialhub settings`) if it is open: its process leaves its number in a file. Esc and the
-   viewer's exit call it, so that the panel is not left alone on screen. */
+   viewer's exit call it, so that the panel is not left alone on screen. On Windows through the panel's close event
+   (panel_asks.h), so it saves and leaves as on SIGTERM; TerminateProcess (posix_compat's kill) only when it does not listen */
 static void cerrarPanelDeAjustes() {
   FILE *f = std::fopen(ajuste::rutaPanel().c_str(), "re");
   if (!f) return;
   long pid = 0;
   if (std::fscanf(f, "%ld", &pid) != 1) pid = 0;
   std::fclose(f);
-  if (hubidentity::ownsProcess(pid)) ::kill((pid_t)pid, SIGTERM);
+  if (!hubidentity::ownsProcess(pid)) return;
+#ifdef _WIN32
+  if (askPanel(pid, kPanelClose)) return;
+  std::fprintf(stderr, "[panel] the settings panel (%ld) does not listen for its close event: it is ended\n", pid);
+#endif
+  ::kill((pid_t)pid, SIGTERM);
 }
 
 static void sacarDePantallaCompleta(const std::string &uuid) {
