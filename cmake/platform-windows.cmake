@@ -124,6 +124,7 @@ add_library(spatialhub_platform STATIC
   src/windows/anticheat.cpp       # src/anticheat.h on the core of capa/anticheat.h; needs json_mini (spatialhub_core) where used
   src/windows/game_library.cpp    # src/game_library.h's Steam folder, from the registry (M8)
   src/windows/vm_probe.cpp        # src/vm_role.h's probes: the hypervisor, the firmware, Guesthouse's agent, the displays (M8)
+  src/windows/displays.cpp        # the monitors with their EDIDs (QueryDisplayConfig): pantallas::lista(), the overlay, wm (M8)
   src/windows/stubs/notify.cpp
   src/windows/stubs/bandeja.cpp
   src/windows/stubs/mpris.cpp
@@ -131,7 +132,7 @@ add_library(spatialhub_platform STATIC
   src/windows/stubs/ircam.cpp
   src/windows/stubs/idle.cpp)
 target_include_directories(spatialhub_platform PUBLIC src)
-target_link_libraries(spatialhub_platform PUBLIC shell32 ole32 advapi32 user32)
+target_link_libraries(spatialhub_platform PUBLIC shell32 ole32 advapi32 user32 setupapi shcore)
 
 # --- the M0 check ------------------------------------------------------------------------------------------------
 add_executable(spatialhub-core-check tools/windows/core_check.cpp)
@@ -482,8 +483,69 @@ if(BUILD_TESTING)
 endif()
 endif()   # NOT SPATIALHUB_HOOK_ONLY
 
+if(NOT SPATIALHUB_HOOK_ONLY)
+# --- the hub and settings panel: spatialhub-panel.exe (docs/PORT-WINDOWS.md, M8) --------------------------------------
+# Linux's panel (panel_main, panel_ajustes, preferencias and the hub's Vulkan-free drawing in vkui) with its Windows backends: the
+# overlay as layered topmost windows (src/windows/overlay.cpp), the window watcher (wm.cpp), XInput controllers (gamepad.cpp),
+# SendInput (virtual_input.cpp), the monitors' inventory (displays.cpp, in the platform library) and the desktop features that are
+# Plasma's answering «not here» (stubs/). A GUI program (no console window); started from the desktop, its output goes to the state
+# folder's panel.log. In a virtual machine whose screen a Linux SpatialHub shows (role provider, src/vm_role.h) it shows nothing
+add_executable(spatialhub-panel
+  src/panel_main.cpp
+  src/panel_ajustes.cpp
+  src/preferencias.cpp
+  src/vkui.cpp
+  src/video_previews.cpp
+  src/monitor.cpp
+  src/integraciones.cpp
+  src/stores.cpp
+  src/accounts.cpp
+  src/mako.cpp
+  src/ajuste.cpp
+  src/util.cpp
+  src/panel.cpp
+  src/profjuego.cpp
+  src/weft_compose.cpp
+  src/linux/atajos.cpp   # without HAVE_SDBUS only the shortcut table and serve.conf's keys, as in the viewer
+  src/windows/overlay.cpp
+  src/windows/wm.cpp
+  src/windows/gamepad.cpp
+  src/windows/virtual_input.cpp
+  src/windows/png_wic.cpp
+  src/windows/posix_compat.cpp
+  src/windows/stubs/compositor_card.cpp
+  src/windows/stubs/desktop_extras.cpp
+  src/windows/stubs/service.cpp
+  src/windows/stubs/entorno.cpp
+  src/windows/stubs/camera.cpp
+  src/windows/spatialhub.manifest)
+add_dependencies(spatialhub-panel shaders fuentes)
+target_compile_options(spatialhub-panel PRIVATE ${_spatialhub_posix_compat})
+target_include_directories(spatialhub-panel BEFORE PRIVATE src/windows/posix_include)
+target_include_directories(spatialhub-panel PRIVATE src capa ${SP_DIR})
+target_compile_definitions(spatialhub-panel PRIVATE HAVE_FREETYPE=1)
+target_link_libraries(spatialhub-panel PRIVATE spatialhub_core spatialhub_platform glfw Freetype::Freetype ${_spatialhub_vulkan_loader}
+                      windowscodecs ole32 advapi32 user32 gdi32 shell32 dwmapi setupapi shcore psapi)
+set_target_properties(spatialhub-panel PROPERTIES WIN32_EXECUTABLE TRUE)
+target_link_options(spatialhub-panel PRIVATE /ENTRY:mainCRTStartup)   # main(), without a console window
+
+if(BUILD_TESTING)
+  add_test(NAME panel_version COMMAND spatialhub-panel --version)
+  set_tests_properties(panel_version PROPERTIES PASS_REGULAR_EXPRESSION "^spatialhub-panel ${ODYSSEYVK_VERSION_STRING}")
+  # the role this machine gets and why (the runner is a virtual machine: whatever it is, the line must say it)
+  add_test(NAME panel_role COMMAND spatialhub-panel role)
+  set_tests_properties(panel_role PROPERTIES PASS_REGULAR_EXPRESSION "^role (viewer|provider|off) \\((auto|serve.conf|SPATIALHUB_ROLE)\\): ")
+  # the whole panel on the Games tab over the fixtures' Steam, drawn on the processor and dumped, then closed by its script
+  add_test(NAME panel_games COMMAND spatialhub-panel --games)
+  set_tests_properties(panel_games PROPERTIES
+    ENVIRONMENT "SPATIALHUB_ROLE=viewer;SPATIALHUB_STEAM=${CMAKE_SOURCE_DIR}/tools/fixtures/steam_library/steam;SPATIALHUB_PLUGINS=0;ODYSSEYVK_PANEL_GUION=1.5 volcado ${CMAKE_BINARY_DIR}/panel-games.png\;2.5 fin"
+    PASS_REGULAR_EXPRESSION "guion: volcado a [^\n]*: hecho"
+    TIMEOUT 60)
+endif()
+endif()   # NOT SPATIALHUB_HOOK_ONLY
+
 if(SPATIALHUB_HOOK_ONLY)
   message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows x86: the DirectX hook only (32-bit games)")
 else()
-  message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5), viewer (M1)")
+  message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5), viewer (M1), hub and panel (M8)")
 endif()

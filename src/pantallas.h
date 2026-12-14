@@ -233,6 +233,11 @@ inline void applySwitches(std::vector<Pantalla> &v) {
       if (p.clase == Con3D) p.clase = Candidata, p.forzada = true, p.trial = false;
 }
 
+#ifdef _WIN32
+/* (Windows, M8) the monitors of Windows' display configuration, with their EDIDs (src/windows/displays.cpp) */
+std::vector<Pantalla> windowsDisplays();
+#endif
+
 /* the connected ones, the 3D one first (a confirmed one before one on trial) and the others by their connector. `raiz`:
    /sys/class/drm (another, to test it) */
 inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
@@ -241,6 +246,10 @@ inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
     applySwitches(t);
     return t;
   }
+#ifdef _WIN32
+  (void)raiz;
+  std::vector<Pantalla> v = windowsDisplays();
+#else
   namespace fs = std::filesystem;
   std::vector<Pantalla> v;
   std::error_code ec;
@@ -256,6 +265,7 @@ inline std::vector<Pantalla> lista(const std::string &raiz = "/sys/class/drm") {
     const std::string edid((std::istreambuf_iterator<char>(ed)), std::istreambuf_iterator<char>());
     v.push_back(deEdid(n.substr(g + 1), edid));
   }
+#endif
   applySwitches(v);
   std::stable_sort(v.begin(), v.end(), [](const Pantalla &a, const Pantalla &b) {
     if ((a.clase == Con3D) != (b.clase == Con3D)) return a.clase == Con3D;
