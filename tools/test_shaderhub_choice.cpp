@@ -30,6 +30,11 @@ int main() {
   CHECK(decide(On, true, true, false, false) == Leave2D, "a flat application stays 2D");
   CHECK(decide(On, false, false, true, true) == Leave2D, "shaderhub = no turns it off everywhere");
 
+  CHECK(!fullDesktopYields(false, Leave2D), "PR #7: a game on a 2D monitor left without ShaderHub keeps Full 3D");
+  CHECK(fullDesktopYields(false, Start), "PR #7: ShaderHub on the other monitor needs the viewer, Full 3D steps aside");
+  CHECK(fullDesktopYields(false, AskFirst), "PR #7: asked first: Full 3D steps aside so the question can come");
+  CHECK(fullDesktopYields(true, Leave2D), "PR #7: a game on another 3D monitor gets a 3D session");
+
   std::printf(failures ? "FAILURES: %d\n" : "all ok\n", failures);
   return failures ? 1 : 0;
 }

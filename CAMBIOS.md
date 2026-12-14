@@ -4,6 +4,20 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## Versión 3.5.4 · El Full 3D se queda en su monitor si el juego del otro no usa ShaderHub, y botón para salir de la calibración
+
+Dos aportes de Noa3.
+
+- **El Full 3D ya no se quita por un juego que va a otro monitor y no lo necesita** (PR #7, con la regla que acordamos en él).
+  Antes, cualquier juego elegido para otra salida apagaba el escritorio 3D, aunque en ese monitor se quedara en 2D sin
+  ShaderHub. Ahora el Full 3D solo se aparta cuando el juego necesita el visor allí: otro monitor 3D, o ShaderHub encendido
+  en ese monitor sin 3D (o todavía por preguntar, para que salga la pregunta). Con ShaderHub apagado en ese monitor, el
+  juego corre tal cual y el Full 3D sigue en el suyo.
+- **Calibración de la cabeza: un botón en pantalla para volver** (PR #10). Mientras la calibración está abierta solo
+  responde ese botón, con los textos «Volver a {}» y «Ajustes» que ya existían.
+- Prueba: `tools/test_shaderhub_choice.cpp` (18 casos, 4 nuevos para la regla del PR #7).
+
+
 ## Versión 3.5 · El puente propio entre tarjetas gráficas, y todo lo de la 3.2.6 a la 3.2.100
 
 Reúne lo que trajeron las versiones 3.2.6 a 3.2.100 (cada una tiene su entrada debajo), con dos aportes de Noa3 y SpatialHub

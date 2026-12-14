@@ -12743,6 +12743,22 @@ static int cmdServe(int argc, char **argv) {
           const std::string output = outputOf(w);
           selectedGame = !output.empty() && (output == gameOutputPreference ||
               (w.uuid == placedLaunchWindow && output == placedLaunchOutput));
+          /* (3.5.4) Noa3's PR #7, with the rule agreed there (shaderhubchoice::fullDesktopYields): a game chosen for another
+             output takes Full 3D off this monitor only when it needs the viewer there. Before, any selected game counted,
+             so a game on the 2D monitor with ShaderHub left out turned the 3D desktop into 2D for nothing. The inputs are
+             the ones the ShaderHub decision below takes for that display. */
+          if (selectedGame && output != screen) {
+            const bool otherIs3D = !knownDisplays.empty() && pantallas::is3D(output, knownDisplays);
+            const auto app = cfg.porApp.find(strLower(w.appId));
+            const bool flat = app != cfg.porApp.end() && app->second == "flat";
+            const bool explicitApp = app != cfg.porApp.end() && app->second != "flat";
+            bool forcedLens = false;
+            for (const pantallas::Pantalla &p : knownDisplays) forcedLens = forcedLens || (p.conector == output && p.forzada);
+            const std::string key = pantallas::keyOf(output, knownDisplays);
+            const auto choice = key.empty() ? shaderhubchoice::Ask : (shaderhubchoice::Choice)shaderHubChoice(key);
+            const auto there = shaderhubchoice::decide(choice, cfg.shaderHub, flat, explicitApp, forcedLens);
+            if (!shaderhubchoice::fullDesktopYields(otherIs3D, there)) selectedGame = false;
+          }
         }
         if ((onDesktop || selectedGame) && w.usable() && !(hijo > 0 && (long)w.pid == (long)hijo) &&
             !ignoredApp(w, cfg.ignore) && (takingScreen.uuid.empty() || (w.active() && !takingScreen.active())))
