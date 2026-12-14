@@ -229,7 +229,7 @@ or NGX hooks».
 | `d3d11_hook.cpp` | the immediate context's `OMSetRenderTargets`(`AndUnorderedAccessViews`), `Draw*` (all seven), `ClearDepthStencilView` and `OMSetDepthStencilState` feed the depth tracker; the chosen depth is copied before the clear that ends the frame's heaviest segment, or at the present; at each present the effects run, then the frame and the depth are copied for the viewer. d3d11.dll writes its own `Draw*` and `ClearDepthStencilView` back into the vtable (seen in Raji): then each depth binding counts as a draw and the depth tests vote reversed Z, and the copy is taken at the present |
 | `d3d12_hook.cpp` | D3D12 through command lists: depth views known from `CreateDepthStencilView`; each list logs `OMSetRenderTargets`, draws, `ClearDepthStencilView` and the depth's `ResourceBarrier` states; the log is replayed into the tracker when the game's queue executes the list; the depth copy is recorded into the game's own list at a clear or at `Close`; the frame copy goes in a list of ours on the game's queue before `Present` |
 | `publisher.cpp` | the channels to the viewer and a worker thread for the big copies |
-| `fx_runtime_d3d11.cpp` | the in-game ReShade FX runtime (below) |
+| `fx_runtime_d3d11.cpp`, `fx_runtime_d3d12.cpp` | the in-game ReShade FX runtime (below) |
 | `d3d9_hook.cpp`, `d3d9_kit.h` | D3D9 and D3D9Ex, 32-bit and 64-bit (below) |
 | `inject.cpp`, `tools/windows/dx_launch.cpp` | the launcher: game started suspended, hook loaded by a remote `LoadLibraryW`, `SpatialHubDxInstall` run in a remote thread, game resumed; waits for the game and returns its exit code. A 32-bit game (its executable says so before it starts) gets `spatialhub-dx32.dll` through `tools/windows/dx_inject32.cpp` (below) |
 | `proxy_dxgi.cpp`, `dxgi_proxy.def` | the fallback `dxgi.dll` next to the game's executable: carries the whole hook; the factory functions are ours, every other export is a jump thunk to the system's `dxgi.dll` filled at load (`proxy_thunk.h`: `jmp [rip+0]` on x64, `jmp [abs32]` on x86) |
@@ -433,9 +433,21 @@ route setting).
   shader model 3 at optimization level 3 is compiled again at level 1. The DEPTH texture is the R32F copy of the game's INTZ
   depth. The hook logs its own cost too: its work at each present and each depth copy at a clear, and, while a viewer reads,
   what the copies cost the game's thread.
-- Not yet: compute passes, 3D textures and the stencil (skipped and logged, as in the viewer); 16-bit HDR back buffers;
-  **D3D12**: `fx_runtime_d3d12.h` holds the interface and the plan (one root signature, a PSO per pass, ring-allocated
-  descriptor heaps, the back buffer from PRESENT and back), not written.
+- **D3D12** (`fx_runtime_d3d12.cpp`): the same settings, route plan, compile thread and cost log, reshadefx's HLSL at shader
+  model 5.0 (`__RENDERER__` 0xc000). The compile thread also makes the card's objects after the compile (D3D12's device is
+  free-threaded): one root signature (a root CBV at b0, a table of SRVs and one of samplers as wide as the chain's widest
+  pass), a pipeline state per pass, the textures and their descriptors, so the game's thread never waits for a driver
+  compile. The chain is recorded into the hook's own list for the frame, on the game's queue before `Present` and before the
+  frame copy for the viewer, behind the same fence. Each of the hook's frame slots has its own part of the uniforms' upload
+  buffer and of the shader-visible heap (the SRV tables of the passes that read the depth, with this frame's depth; the
+  others are fixed). States: the back buffer from PRESENT to COPY_SOURCE and to PRESENT or COPY_SOURCE for the viewer's
+  copy; A, B and the effects' textures tracked across frames and batched; the depth copy read as a shader resource and back
+  to COPY_DEST. The last pass draws straight into the back buffer when it covers it whole without blending; mipmaps by a
+  pixel-shader downsample per level. A chain for another size stays until the new one is ready, and old objects go when
+  the fence passes their last frame; ResizeBuffers needs nothing. The effects run in every frame, so when the frame slot's
+  last list has not run yet (the game three frames ahead), the hook waits for it before `Present`, counted in the log.
+- Not yet: compute passes, 3D textures and the stencil (skipped and logged, as in the viewer); 16-bit HDR back buffers; a
+  cache of chains by size, so going back to a size does not compile again (G19).
 
 Checklist on Windows:
 - [ ] A 32-bit D3D9 game (Alice: Madness Returns; its anti-aliasing off) launched with `spatialhub-dx-launch.exe --effects`:
@@ -447,6 +459,10 @@ Checklist on Windows:
       `effects running in the game: <name> (N passes)`, and the effect shows in the game's own window.
 - [ ] Changing a slider value in the settings file changes the picture within a second, without a recompile in the log.
 - [ ] A depth effect (MXAO, or DisplayDepth) shows the game's real depth, the right way round.
+- [ ] A D3D12 game (Cyberpunk 2077) with one effect at «game», launched with `--effects`: `effects running in the game: ...
+      (D3D12)`, the effect in the game's window, every 600 frames `effects: X ms a frame on the card`; a depth effect shows
+      the depth the tracker picked; a resolution change in the game's menu rebuilds the chain at the new size with no crash;
+      `effects: waited for the card` rare or absent; the D3D12 debug layer (if turned on) reports no state errors.
 
 ## Frame sources
 
@@ -469,7 +485,7 @@ Checklist on Windows:
    sections, the hook source wired into the viewer's loop next to Codex's WGC source, `util.cpp` and `ajuste.cpp` into the
    core, `pngLoadRGBA` on WIC.
 4. The neural host on Windows (M4): `plat::loadModule` and the five neural headers' system calls.
-5. D3D12 in-game effects (`fx_runtime_d3d12.h`'s plan).
+5. D3D12 in-game effects: written (`fx_runtime_d3d12.cpp`); its first run in a game is in the checklist above.
 6. NGX hooks for DLSS-exact depth; D3D12 render passes; the cross-adapter heap if the host path is too slow.
 7. D3D9: a SHARED path for D3D9Ex games (their shared handles, opened by the viewer as D3D11 KMT handles); plain D3D9 has
    no shared resources, so it stays on HOST.
