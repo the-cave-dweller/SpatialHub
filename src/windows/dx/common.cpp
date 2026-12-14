@@ -2,6 +2,7 @@
 #include "common.h"
 
 #include "../../../capa/anticheat.h"
+#include "../anticheat_env.h"
 
 #include <shlobj.h>
 
@@ -93,13 +94,19 @@ const Settings &settings() {
     v.appid = envVar("SPATIALHUB_APPID");
     v.configDir = envVar("SPATIALHUB_CONFIG");
     v.effectsFolder = envVar("SPATIALHUB_EFFECTS_FOLDER");
-    /* the anticheat list (capa/anticheat.h) by the game's own folder: the launcher does not inject there, and a hook that
-       got in anyway (the proxy dxgi.dll copied by hand) stays inert */
+    /* the anticheat check (capa/anticheat.h: hookAllowed), the launcher's own: the game's folder and the ones above its
+       executable (Unreal keeps EasyAntiCheat\ at the root), VAC from Steam's cache and the catalog. The launcher does not
+       inject there, and a hook that got in anyway (the proxy dxgi.dll copied by hand) stays inert. SPATIALHUB_DX=0 is
+       `disabled` above, not an anticheat */
     wchar_t exe[MAX_PATH * 2];
     const DWORD n = GetModuleFileNameW(nullptr, exe, (DWORD)(sizeof exe / sizeof exe[0]));
     if (n > 0 && n < sizeof exe / sizeof exe[0]) {
-      const std::filesystem::path folder = std::filesystem::path(std::wstring(exe, n)).parent_path();
-      v.anticheat = anticheat::enCarpeta(folder.string());
+      anticheat::Query q;
+      q.exe = std::filesystem::path(std::wstring(exe, n));
+      q.appid = !v.appid.empty() ? v.appid : envVar("SteamAppId");
+      q.steamRoot = anticheatwin::steamRoot();
+      q.catalogFile = anticheatwin::catalogFile();
+      v.anticheat = anticheat::hookAllowed(q).anticheat;
     }
     return v;
   }();

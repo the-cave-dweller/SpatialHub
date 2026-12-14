@@ -7,6 +7,7 @@ where the interface is the same. The plan, the seams and the milestones are in
 | Path | What it is | State |
 |---|---|---|
 | `plataforma.cpp` | `plataforma.h`: processes, opening addresses, the executable's path | done (from the out-of-tree `windows-port`, v1.63) |
+| `anticheat.cpp`, `anticheat_env.h` | `anticheat.h` on Windows: Steam's folder from the registry, the catalog file and `curl.exe`; the deciding is the shared core `capa/anticheat.h` (`hookAllowed`), which the launcher and the hook also ask | written; core tested by `prueba_anticheat` |
 | `stubs/` | seams that link and answer "not available": notify, bandeja, mpris, scaler, ircam, idle | replaced one by one by real files next to `plataforma.cpp` |
 | `dx/` | our own DirectX hook (M5): DXGI/D3D11/D3D12 hooks, the launcher's injection, the proxy `dxgi.dll`, the in-game ReShade FX runtime (D3D11) and the viewer's import of the hook's frames | written; passes `tools/windows/syntax_check.sh`, not yet compiled by MSVC |
 
