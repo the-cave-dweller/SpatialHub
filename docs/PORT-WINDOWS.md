@@ -1,7 +1,8 @@
 # Windows port: master plan
 
-Status (2026-12-13): **M0 in progress**; **M5, our own DirectX hook, written** on `claude/windows-dx-hook` (with
-`claude/windows-plan`'s commits in it). Linux is the published platform. This file is the plan for Windows: where the code
+Status (2026-12-14): **M0 in progress**; **M5, our own DirectX hook, written** on `claude/windows-dx-hook` (with
+`claude/windows-plan`'s commits in it); the viewer's frame sources, the anticheat check and the depth network integrated on
+`claude/windows-viewer` (see «The viewer branch» below). Linux is the published platform. This file is the plan for Windows: where the code
 goes, how it builds and ships, which existing Windows work is folded in, and the milestones with what Rodolfo checks on
 Windows at each one. Deeper documents are linked from each section.
 
@@ -368,8 +369,8 @@ Checklist on Windows:
   `wgc::excludeFromCapture()` keeps the viewer's window out (`WDA_EXCLUDEFROMCAPTURE`). The WGC loop is Codex's, from
   `codex/windows-native-candidate`'s `native_viewer.cpp`. `tools/test_capture_slots.sh`: the slot ring and stamp
   statistics, 39 checks. `spatialhub-wgc-probe` (`tools/windows/wgc_probe.cpp`) measures a capture: frames a second, the
-  copy on the card, stamp jitter and the Vulkan import. Not wired into the viewer's loop yet.
-- `framesrc::choose`: the hook when it is alive and the game is not on the anticheat list, WGC otherwise.
+  copy on the card, stamp jitter and the Vulkan import. Wired into the viewer's loop (below).
+- `framesrc::choose`: the hook when it is alive and `anticheat::hookAllowed` lets it in, WGC otherwise.
 - `framesrc::PresentClock`: the game's interval as the median of present times, and each frame put on that grid (arrival
   jitter out, real hitches kept), for Weft's moments.
 - `framesrc::Intake` (branch `claude/windows-hook-frames`): what the viewer's loop holds. It keeps the hook asked, picks the
@@ -387,7 +388,11 @@ Checklist on Windows:
   into Weft; 8-bit sources keep the copy. The game's depth is the hook's game's, paired with the frame by its number
   (`gamedepth::Reader::takeBySeq`: the frame's own slot, or the present before's, one frame late). A hook that cannot give
   frames (a format it does not copy, no path, shared textures not imported with no host path) is not alive, so WGC takes
-  the game. Log tags: `[frames]`, `[hook]`. `SPATIALHUB_DX=0` leaves the hook out in the viewer too.
+  the game. Log tags: `[frames]`, `[hook]`. Whether the hook may be used is the same `anticheat::hookAllowed` the launcher and
+  the hook ask (`src/windows/anticheat.cpp`: the game's executable from its process, its Steam appid once the viewer knows
+  it, VAC, the catalog, and `SPATIALHUB_DX=0`), asked again only when the game or its appid changes; the log says
+  `[frames] game process N: the hook is left out, <reason>`. The viewer's own window is kept out of captures
+  (`wgc::excludeFromCapture`).
 - Only testable in a game: the shared-texture import and its colours (Raji's r10g10b10a2 through the blit), the
   present-to-pickup delay and the pace in the `[frames]` line, depth paired by number (`[weft] ... the game's own depth`),
   and the host path with the game on the other card.
@@ -438,6 +443,49 @@ Checklist (the Guesthouse VM for the first three, Rodolfo's PC for the numbers t
 - [ ] The same with `--own-process`: `own_process=yes`, the same ms, and no `spatialhub-depth-bench` left after it ends.
 - [ ] `--gap 160` (the viewer's 6 maps a second), idle and with Raji running: ms per map and maps per second.
 - [ ] With a CUDA build (ONNX Runtime 1.32 GPU, cuDNN 9) in `onnxruntime-cuda\`: `--providers cuda,dml` side by side.
+
+## The viewer branch (`claude/windows-viewer`, 2026-12-14)
+
+`claude/windows-viewer` is `claude/windows-dx-hook` at `463e5f5` with four branches merged in order. What each added:
+
+| Branch | What it added |
+|---|---|
+| `claude/windows-anticheat` (M-A) | One pure C++ check, `anticheat::hookAllowed` (`capa/anticheat.h`), asked by the launcher, the hook and the viewer: the game's files (whole Steam install folder, or the Unreal and `bin\x64` roots above the executable), VAC, the Are We Anti-Cheat Yet catalog, `SPATIALHUB_DX=0`. Steam's folder from the registry (`src/windows/anticheat_env.h`); `src/windows/anticheat.cpp` implements `src/anticheat.h`. CTest `anticheat` (54 checks) |
+| `claude/windows-ort-depth` (M-C) | `depth.cpp` on Windows with ONNX Runtime 1.24.4 + DirectML 1.15.4 loaded at run time (CUDA build optional), the net-worker on a section and events, `spatialhub-depth-bench`; CTest `depth_ort`; the CI runs the FP16 model on the CPU |
+| `claude/windows-wgc` (M-B) | `wgc::WgcFrameSource` (`src/windows/capture.cpp`): WGC, or Desktop Duplication for exclusive fullscreen, copied into shared textures and a fence, imported into Vulkan; `spatialhub-wgc-probe`; CTest `capture_slots` |
+| `claude/windows-hook-frames` (W1, W3 step 1) | `vkdev.cpp`'s Win32 external memory and semaphores; `framesrc::Intake`; `VkWeave::sourceFromFrame` (timeline wait, external acquire and release); the blit for 10-bit and FP16 sources into Weft; `gamedepth::Reader::takeBySeq`; the viewer's wiring; `weft_test` without a card, CTests `weft_pacing`, `weft_route`, `weft_adaptive`, `weft_depthreader` |
+
+**What is wired** (in `vkview.cpp`, which is not compiled on Windows yet): for the game behind the viewer's window, the hook's
+region and a WGC capture of the window are opened; each turn `framesrc::choose` takes the hook when it is alive and
+`anticheat::hookAllowed` allows it, WGC otherwise, and the window's capture when neither gives frames. The verdict is asked
+when the game or its appid changes, with the executable from the game's process. Frames go into the weave and Weft with
+their present times; the depth's owner is the hook's game, paired by frame number. The viewer's window is excluded from
+captures. CTest on Windows: `core-check`, `depth_pick`, `frame_source`, `shared_region`, `dx_share`, `effects_core`,
+`anticheat`, `depth_ort`, `weft_pacing`, `weft_route`, `weft_adaptive`, `weft_depthreader`, `capture_slots`.
+
+**What is not wired, or not written:**
+- **The viewer does not link on Windows (M1).** `vkview.cpp`, `vkweave.cpp`, `util.cpp`, `ajuste.cpp`, `profjuego.cpp` (the
+  main depth reader on numbered sections), `pngLoadRGBA` on WIC, GLFW from vcpkg. Until then the wiring above is checked only
+  by Linux's build and by reading; MSVC has not seen it.
+- **The depth network is not called by the viewer on Windows**, and the hook-to-model switch (M-E: the validator and the
+  diagnostics) is not written. The model has no downloader on Windows (`preferencias.cpp` not ported).
+- **Presenter (W2)**: our DXGI flip-model presenter with the refresh clock (`GetFrameStatistics` for JIT and LockWatch),
+  the high-resolution timer, `QueryDisplayConfig`'s exact refresh, the real-time GPU class (`gpuprio`), the layered window.
+  Today the viewer would present through Vulkan's swapchain, which does not pace on NVIDIA's Windows default.
+- **W3 steps 2-3**: the hook's reduced depth in the shared slot and the fence-driven drain. HDR sources are clipped to 8 bits
+  until Weft has an FP16 variant.
+- **UI and panel (M8)**: `spatialhub-panel`, the hub, overlay, tray, toasts, shortcuts, controllers; Native depth greyed out
+  with `Verdict.reason` under anticheat.
+- **Service (M7)**: `spatialhub service` from the HKCU `Run` key, single instance.
+- **Installer and update (M7)**: Inno Setup, the release assets, `spatialhub update`. The CI artifact does not carry
+  `spatialhub-wgc-probe.exe` yet (`windows.yml` is being changed on `claude/windows-dx-hook`).
+- **Game runs**: nothing of this branch has run in a game. The VM checks: the shared-texture import and colours (Raji's
+  r10g10b10a2 through the blit), the GENERAL-layout assumption for the external acquire, the `[frames]` line's pace and
+  delay, depth by number, WGC with `SPATIALHUB_DX=0` against the hook, `wgc_probe`, the anticheat verdict on a real Unreal EAC
+  game and a VAC game, DirectML in `spatialhub-depth-bench`.
+- **To merge later**: `claude/windows-dx-hook` went on with the D3D9 hook and the 32-bit helper (three commits after
+  `463e5f5`, and uncommitted work); `inject.cpp`, `common.cpp`, `cmake/platform-windows.cmake` and `windows.yml` will need a
+  small merge. `dxgi_hook.cpp` still logs «the game's folder carries X» for a VAC or catalog verdict.
 
 ## What is left, in order
 
