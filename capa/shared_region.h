@@ -29,6 +29,18 @@
 
 #ifdef _WIN32
 #include <windows.h>
+/* windows.h still defines the 16-bit `near` and `far` as nothing, and the common code has fields called `near`
+   (gamedepth::Map). NEAR and FAR, which other Windows headers use, stay defined as the nothing they were */
+#ifdef near
+#undef near
+#undef NEAR
+#define NEAR
+#endif
+#ifdef far
+#undef far
+#undef FAR
+#define FAR
+#endif
 #else
 #include <fcntl.h>
 #include <sys/mman.h>

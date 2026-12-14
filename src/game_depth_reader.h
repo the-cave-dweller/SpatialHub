@@ -44,6 +44,9 @@
 
    The HUD is not in the game's depth: under it the map holds the scene behind, moving. See weft.h for what that does and
    how it is held. */
+#ifdef _WIN32
+#include "../capa/msvc_atomics.h"   /* before the protocol headers, for MSVC */
+#endif
 #include "../capa/depth_device.h"
 
 #include <algorithm>
@@ -54,11 +57,17 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+/* (Windows, docs/PORT-WINDOWS.md M5) the DirectX hook writes the same region (capa/host_slots.h) as a numbered section of
+   the session (capa/shared_region.h): the reader looks through them for the one of its game */
+#include "../capa/shared_region.h"
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 
 namespace gamedepth {
 
@@ -77,7 +86,11 @@ struct Map {
 
 inline std::string shmName() {
   if (const char *e = std::getenv("ODYSSEYVK_PROFUNDIDAD_SHM")) return e;
+#ifdef _WIN32
+  return "/odysseyvk-profundidad-" + shregion::userTag();
+#else
   return "/odysseyvk-profundidad-" + std::to_string((long)getuid());
+#endif
 }
 
 class Reader {
@@ -94,9 +107,13 @@ public:
     }
     if (!matches()) return;
     auto *header = (volatile OdvkProfCabecera *)map_;
+#ifdef _WIN32
+    const uint64_t readAt = shregion::monotonicNs();
+#else
     timespec t{};
     clock_gettime(CLOCK_MONOTONIC, &t);
     const uint64_t readAt = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
+#endif
     // A passive Weft reader must yield to the viewer actually requesting depth.
     if (ask || !depthdevice::fresh(header->lectorLatido, readAt)) depthdevice::publish(header, readAt);
     if (ask) header->lectorLatido = readAt;
@@ -138,6 +155,29 @@ private:
     const volatile auto *c = (const OdvkProfCabecera *)map_;
     return c && pid_ > 0 && c->magia == ODVK_PROF_MAGIA && c->version == ODVK_PROF_VERSION && c->pid == pid_;
   }
+#ifdef _WIN32
+  /* a section cannot be made again under its name: the hook leaves the old one (magic at 0, or another game's) and
+     writes the next number */
+  bool stale() const { return !matches(); }
+  void open() {
+    close();
+    name_ = shmName();
+    for (unsigned n = 1; n <= shregion::kVersions; n++) {
+      if (!region_.open(shregion::versioned(name_, n), true, ODVK_PROF_CABECERA + 4096)) continue;
+      map_ = region_.data(), size_ = (size_t)region_.size();
+      if (matches()) {
+        scale_ = 0.0f;
+        return;
+      }
+      map_ = nullptr, size_ = 0;
+      region_.close();
+    }
+  }
+  void close() {
+    region_.close();
+    map_ = nullptr, size_ = 0;
+  }
+#else
   bool stale() const {
     struct stat a{}, b{};
     return fd_ < 0 || fstat(fd_, &a) != 0 || stat(("/dev/shm" + name_).c_str(), &b) != 0 || a.st_ino != b.st_ino;
@@ -160,6 +200,7 @@ private:
     if (fd_ >= 0) ::close(fd_);
     map_ = nullptr, fd_ = -1, size_ = 0;
   }
+#endif
   /* one point of each block of depth number `seq`, as the game wrote it in 0..1, into raw_; false if the card has not
      finished that slot, has started on it again, or it is not a depth (a float image half made: profjuego.cpp) */
   bool sample(uint64_t seq, uint32_t w, uint32_t h, uint32_t bpp, uint32_t slots, uint64_t slotSize, uint32_t format) {
@@ -230,7 +271,11 @@ private:
   }
 
   std::string name_;
+#ifdef _WIN32
+  shregion::Region region_;
+#else
   int fd_ = -1;
+#endif
   int32_t pid_ = 0;
   uint8_t *map_ = nullptr;
   size_t size_ = 0;
