@@ -9,6 +9,7 @@
 #   spatialhub-dx.dll, dxgi.dll, spatialhub-dx-launch.exe   the DirectX hook (src/windows/dx, M5): injected by the launcher, or
 #                        the proxy dxgi.dll next to a game's executable
 #   spatialhub_hook_source  the viewer's side of the hook (Vulkan import of its shared textures)
+#   spatialhub_depth     the depth network (src/depth.cpp) with ONNX Runtime and DirectML (M-C)
 #   the platform-neutral tests of tools/test_*.cpp that need no display, under CTest
 #
 # Dependencies come from vcpkg (vcpkg.json: Vulkan headers, SPIR-V headers, glslang) or from the LunarG Vulkan SDK
@@ -122,6 +123,84 @@ target_link_libraries(spatialhub-dx-launch PRIVATE spatialhub_dx_common psapi)
 # the viewer's side: compiled now, linked by the viewer when it builds on Windows (M1), with the Vulkan loader
 add_library(spatialhub_hook_source STATIC src/windows/dx/hook_source.cpp)
 target_link_libraries(spatialhub_hook_source PUBLIC spatialhub_dx_common Vulkan::Headers)
+
+# --- the depth network: src/depth.cpp with ONNX Runtime and DirectML (docs/PORT-WINDOWS.md, M-C) --------------------
+# Microsoft's NuGet packages, pinned by SHA-256 and kept in SPATIALHUB_DOWNLOAD_CACHE: ONNX Runtime with DirectML (its headers,
+# onnxruntime.dll; MIT) and the DirectML runtime it was built against (DirectML.dll; Microsoft's licence, redistributable with
+# applications). Nothing is linked: depth.cpp loads onnxruntime.dll at run time (ortLoaded), so the program runs without it and
+# a CUDA build of ONNX Runtime can take its place (an `onnxruntime-cuda` folder beside the program, or SPATIALHUB_ORT_DIR).
+# 1.24.4 is the newest ONNX Runtime with DirectML (DirectML is in maintenance; the CUDA builds went on to 1.32).
+option(SPATIALHUB_ORT "the depth network with ONNX Runtime (DirectML)" ON)
+# the downloads' folder: SPATIALHUB_DOWNLOAD_CACHE, from the environment too (the CI job keeps it between runs)
+if(DEFINED ENV{SPATIALHUB_DOWNLOAD_CACHE})
+  set(_spatialhub_downloads "$ENV{SPATIALHUB_DOWNLOAD_CACHE}")
+else()
+  set(_spatialhub_downloads "${CMAKE_BINARY_DIR}/_downloads")
+endif()
+set(SPATIALHUB_DOWNLOAD_CACHE "${_spatialhub_downloads}" CACHE PATH "where the pinned downloads are kept between builds")
+if(CMAKE_VERSION VERSION_LESS 3.18)
+  message(FATAL_ERROR "the Windows build needs CMake 3.18 or newer (file(ARCHIVE_EXTRACT))")
+endif()
+set(SPATIALHUB_ORT_VERSION 1.24.4)
+set(SPATIALHUB_ORT_SHA256 57e9f11b73437bef7a309496135d4c1f96b1a8e9ddba60013fa27bfc1d788681)
+set(SPATIALHUB_DIRECTML_VERSION 1.15.4)
+set(SPATIALHUB_DIRECTML_SHA256 4e7cb7ddce8cf837a7a75dc029209b520ca0101470fcdf275c1f49736a3615b9)
+
+# spatialhub_fetch(<file> <url> <sha256>): the file in the download cache, downloaded only when missing or not matching
+function(spatialhub_fetch file url sha256)
+  set(dest "${SPATIALHUB_DOWNLOAD_CACHE}/${file}")
+  if(EXISTS "${dest}")
+    file(SHA256 "${dest}" have)
+    if(have STREQUAL sha256)
+      return()
+    endif()
+    file(REMOVE "${dest}")
+  endif()
+  message(STATUS "Downloading ${url}")
+  file(DOWNLOAD "${url}" "${dest}.part" EXPECTED_HASH SHA256=${sha256} TLS_VERIFY ON STATUS st)
+  list(GET st 0 code)
+  if(NOT code EQUAL 0)
+    file(REMOVE "${dest}.part")
+    list(GET st 1 why)
+    message(FATAL_ERROR "${url}: ${why} (SPATIALHUB_ORT=OFF builds without the depth network)")
+  endif()
+  file(RENAME "${dest}.part" "${dest}")
+endfunction()
+
+if(SPATIALHUB_ORT)
+  set(_nuget https://api.nuget.org/v3-flatcontainer)
+  set(_ort_pkg microsoft.ml.onnxruntime.directml.${SPATIALHUB_ORT_VERSION}.nupkg)
+  set(_dml_pkg microsoft.ai.directml.${SPATIALHUB_DIRECTML_VERSION}.nupkg)
+  spatialhub_fetch(${_ort_pkg} ${_nuget}/microsoft.ml.onnxruntime.directml/${SPATIALHUB_ORT_VERSION}/${_ort_pkg} ${SPATIALHUB_ORT_SHA256})
+  spatialhub_fetch(${_dml_pkg} ${_nuget}/microsoft.ai.directml/${SPATIALHUB_DIRECTML_VERSION}/${_dml_pkg} ${SPATIALHUB_DIRECTML_SHA256})
+  set(_ort_dir "${CMAKE_BINARY_DIR}/_deps/onnxruntime-directml-${SPATIALHUB_ORT_VERSION}")
+  set(_dml_dir "${CMAKE_BINARY_DIR}/_deps/directml-${SPATIALHUB_DIRECTML_VERSION}")
+  if(NOT EXISTS "${_ort_dir}/runtimes/win-x64/native/onnxruntime.dll")
+    file(ARCHIVE_EXTRACT INPUT "${SPATIALHUB_DOWNLOAD_CACHE}/${_ort_pkg}" DESTINATION "${_ort_dir}"
+         PATTERNS "build/native/include/*" "runtimes/win-x64/native/*" "LICENSE")
+  endif()
+  if(NOT EXISTS "${_dml_dir}/bin/x64-win/DirectML.dll")
+    file(ARCHIVE_EXTRACT INPUT "${SPATIALHUB_DOWNLOAD_CACHE}/${_dml_pkg}" DESTINATION "${_dml_dir}"
+         PATTERNS "bin/x64-win/DirectML.dll" "LICENSE.txt" "LICENSE-CODE.txt" "ThirdPartyNotices.txt")
+  endif()
+  # what goes beside the programs that run the network, with the licences
+  set(SPATIALHUB_ORT_RUNTIME
+    "${_ort_dir}/runtimes/win-x64/native/onnxruntime.dll"
+    "${_ort_dir}/runtimes/win-x64/native/onnxruntime_providers_shared.dll"
+    "${_dml_dir}/bin/x64-win/DirectML.dll")
+  configure_file("${_ort_dir}/LICENSE" "${CMAKE_BINARY_DIR}/licences/onnxruntime-LICENSE.txt" COPYONLY)
+  configure_file("${_dml_dir}/LICENSE.txt" "${CMAKE_BINARY_DIR}/licences/DirectML-LICENSE.txt" COPYONLY)
+  configure_file("${_dml_dir}/ThirdPartyNotices.txt" "${CMAKE_BINARY_DIR}/licences/DirectML-ThirdPartyNotices.txt" COPYONLY)
+
+  # depth.cpp with the two pieces of the viewer it needs that are not on Windows yet: util.cpp's (util_depth.cpp) and the
+  # layer's depth reader (a stub that answers «no game depth» until profjuego.cpp reads the hook's region)
+  add_library(spatialhub_depth STATIC src/depth.cpp src/windows/util_depth.cpp src/windows/stubs/profjuego.cpp)
+  target_include_directories(spatialhub_depth PUBLIC src PRIVATE "${_ort_dir}/build/native/include")
+  target_compile_definitions(spatialhub_depth PRIVATE HAVE_ORT=1)
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
+    target_compile_options(spatialhub_depth PRIVATE /openmp)   # the map's cleaning, in parallel as on Linux (vcomp140.dll)
+  endif()
+endif()
 
 # --- the platform-neutral tests that run without a display (each also has a tools/test_*.sh for Linux) ---------------
 foreach(t depth_pick frame_source shared_region dx_share)
