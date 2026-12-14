@@ -137,6 +137,14 @@
 
 #include "../capa/shared_region.h"
 
+#ifdef WEFT_TEST_NO_CARD   /* the card's helpers (the measures, the scenes) are left without callers */
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wunused-function"
+#elif defined(__GNUC__)
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+#endif
+
 #ifdef _WIN32
 /* Windows (docs/PORT-WINDOWS.md): the few POSIX calls of this test through their Windows equivalents; the shared memory of
    `depthreader` goes through capa/shared_region.h on both systems, named as the DirectX hook names it */
