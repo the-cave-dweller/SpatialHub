@@ -164,8 +164,9 @@ private:
    (glfwGetTime). A frame's moment is its present time put on the game's grid (PresentClock), at the least distance from
    its arrival of the last frames: the game's own beat, without the jitter of when the turn picked it up, never after the
    arrival of those frames and about as late, so that a batch is not planned into the past. The shared clock (capa/shared_region.h)
-   is turned into the viewer's by their distance, read together and taken at its least (the second read comes a little
-   after the first); a distance that stays more than 2 ms away for eight frames is taken anew (the viewer's clock was set). */
+   is turned into the viewer's by their distance, read together (the shared clock first, then the viewer's) and taken at its
+   least: the viewer's read comes a little after, so a distance is never under the true one; a distance that stays more than
+   2 ms away for eight frames is taken anew (the viewer's clock was set). */
 class Intake {
 public:
   Intake() : hold_(std::make_shared<Hold>()) {}
@@ -225,7 +226,8 @@ public:
     taken_++;
   }
 
-  /* Weft's moment for `f`, on the viewer's clock: `viewerNow` (seconds) and `sharedNowNs` read together, in that order */
+  /* Weft's moment for `f`, on the viewer's clock: `sharedNowNs` read first, then `viewerNow` (seconds), one right after the
+     other (not as two arguments of one call: their order would be the compiler's) */
   double moment(const Frame &f, double viewerNow, uint64_t sharedNowNs) {
     const double off = viewerNow - (double)sharedNowNs * 1e-9;
     if (!haveOff_ || off < off_) {

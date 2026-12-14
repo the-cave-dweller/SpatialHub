@@ -8949,7 +8949,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool tocaPaso = g_paso.activo ? g_paso.toca(now) : true;
       const auto realFrame = [&](const framesrc::Frame &f, VkFormat format) {
         frameIntake.accepted(f);
-        frameMoment = frameIntake.moment(f, glfwGetTime(), shregion::monotonicNs());
+        const uint64_t sharedNow = shregion::monotonicNs();   /* the shared clock first, then the viewer's (Intake::moment) */
+        const double viewerNow = glfwGetTime();
+        frameMoment = frameIntake.moment(f, viewerNow, sharedNow);
         frameDepthSeq = f.kind == framesrc::Kind::Hook ? f.timing.seq : 0;
         frame_trace::Capture identity{};
         if (ui.esJuego == 1) {
