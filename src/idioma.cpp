@@ -14,6 +14,10 @@
 #include <unordered_map>
 #include <vector>
 
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
 namespace idioma {
 namespace {
 
@@ -92,9 +96,11 @@ int actual() { return g_actual; }
 void poner(int l) { g_actual = (l >= 0 && l < kLenguas) ? l : EN; }
 
 int leerDeConfig() {
-  const char *home = std::getenv("HOME");
-  if (!home) return -1;
-  std::ifstream f(confdir::in(std::string(home) + "/.config") + "/serve.conf");
+#ifndef _WIN32
+  if (!std::getenv("HOME")) return -1;
+#endif
+  /* the panel's file (rutaConfigOdyssey("serve.conf")): ~/.config/spatialhub, or %APPDATA%/spatialhub on Windows */
+  std::ifstream f(confdir::serveConfPath());
   std::string linea;
   int r = -1;
   while (std::getline(f, linea)) {
@@ -116,6 +122,17 @@ int delEscritorio() {
     for (std::string one; std::getline(ss, one, ':');)
       if (!recorta(one).empty()) asked.push_back(recorta(one));
   };
+#ifdef _WIN32
+  /* Windows' display language (es-MX); its regional format only when that cannot be read, so that a display in a language
+     that is not ours still goes in English */
+  wchar_t name[LOCALE_NAME_MAX_LENGTH] = {};
+  if (LCIDToLocaleName(MAKELCID(GetUserDefaultUILanguage(), SORT_DEFAULT), name, LOCALE_NAME_MAX_LENGTH, 0) > 0 ||
+      GetUserDefaultLocaleName(name, LOCALE_NAME_MAX_LENGTH) > 0) {
+    std::string ascii;
+    for (const wchar_t *c = name; *c; c++) ascii += *c < 0x80 ? (char)*c : '?';
+    list(ascii);
+  }
+#endif
   const char *home = std::getenv("HOME"), *xdg = std::getenv("XDG_CONFIG_HOME");
   const std::string conf = xdg && *xdg ? std::string(xdg) : std::string(home ? home : "") + "/.config";
   std::ifstream f(conf + "/plasma-localerc");
@@ -148,8 +165,11 @@ int cargar() {
   if (l < 0) l = leerDeConfig();
   /* (2.0) never chosen: the desktop's, when it is one of ours, and remembered from then on (the panel changes it) */
   if (l < 0 && (l = delEscritorio()) >= 0) {
-    const char *home = std::getenv("HOME");
-    const std::string conf = home ? confdir::in(std::string(home) + "/.config") + "/serve.conf" : std::string();
+#ifdef _WIN32
+    const std::string conf = confdir::serveConfPath();
+#else
+    const std::string conf = std::getenv("HOME") ? confdir::serveConfPath() : std::string();
+#endif
     std::ifstream was(conf, std::ios::binary);
     if (!conf.empty() && was) {
       std::string all((std::istreambuf_iterator<char>(was)), std::istreambuf_iterator<char>());
