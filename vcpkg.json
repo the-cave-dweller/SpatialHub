@@ -4,7 +4,10 @@
   "description": "Windows build dependencies (docs/PORT-WINDOWS.md). Linux builds do not read this file.",
   "dependencies": [
     "vulkan-headers",
+    "vulkan-loader",
     "spirv-headers",
-    { "name": "glslang", "features": ["tools"] }
+    { "name": "glslang", "features": ["tools"] },
+    "glfw3",
+    { "name": "freetype", "default-features": false }
   ]
 }

@@ -10,7 +10,13 @@
 #                        launcher, or a proxy dxgi.dll or d3d9.dll next to a game's executable
 #   spatialhub_hook_source  the viewer's side of the hook (Vulkan import of its shared textures)
 #   spatialhub_depth     the depth network (src/depth.cpp) with ONNX Runtime and DirectML, and spatialhub-depth-bench (M-C)
+#   spatialhub.exe       the viewer (M1): src/vkview.cpp and what it pulls in, with GLFW, FreeType and the Vulkan loader from
+#                        vcpkg; `spatialhub --version` and `spatialhub self-check` run under CTest
 #   the platform-neutral tests of tools/test_*.cpp that need no display, under CTest
+#
+# The viewer's files and the core are compiled with src/windows/posix_compat.h force-included (the POSIX names the common
+# code uses that have a Windows equivalent) and src/windows/posix_include first on the include path (unistd.h and dirent.h
+# stand-ins); what has no equivalent has a _WIN32 branch at its caller.
 #
 # Dependencies come from vcpkg (vcpkg.json: Vulkan headers, SPIR-V headers, glslang) or from the LunarG Vulkan SDK
 # (VULKAN_SDK). The common files still tied to POSIX are listed in docs/PORT-WINDOWS.md; each one joins
@@ -106,6 +112,10 @@ add_dependencies(spatialhub_core shaders)
 target_include_directories(spatialhub_core PUBLIC src ${SP_DIR})
 target_compile_definitions(spatialhub_core PUBLIC ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 target_link_libraries(spatialhub_core PUBLIC Vulkan::Headers reshadefx)
+# the POSIX names of the common code (see the head of this file): the core's files and the viewer's
+set(_spatialhub_posix_compat "/FI${CMAKE_SOURCE_DIR}/src/windows/posix_compat.h")
+target_compile_options(spatialhub_core PRIVATE ${_spatialhub_posix_compat})
+target_include_directories(spatialhub_core BEFORE PRIVATE src/windows/posix_include)
 
 # --- the platform layer ------------------------------------------------------------------------------------------
 add_library(spatialhub_platform STATIC
@@ -258,18 +268,21 @@ if(SPATIALHUB_ORT)
   configure_file("${_dml_dir}/LICENSE.txt" "${CMAKE_BINARY_DIR}/licences/DirectML-LICENSE.txt" COPYONLY)
   configure_file("${_dml_dir}/ThirdPartyNotices.txt" "${CMAKE_BINARY_DIR}/licences/DirectML-ThirdPartyNotices.txt" COPYONLY)
 
-  # depth.cpp with the two pieces of the viewer it needs that are not on Windows yet: util.cpp's (util_depth.cpp) and the
-  # layer's depth reader (a stub that answers «no game depth» until profjuego.cpp reads the hook's region)
-  add_library(spatialhub_depth STATIC src/depth.cpp src/windows/util_depth.cpp src/windows/stubs/profjuego.cpp)
+  # depth.cpp; the viewer gives it util.cpp and profjuego.cpp, the bench the two stand-ins below
+  add_library(spatialhub_depth STATIC src/depth.cpp)
   target_include_directories(spatialhub_depth PUBLIC src PRIVATE "${_ort_dir}/build/native/include")
   target_compile_definitions(spatialhub_depth PRIVATE HAVE_ORT=1)
+  # what the bench needs of the viewer without the viewer: util.cpp's functions for the network (util_depth.cpp) and a depth
+  # reader that answers «no game depth» (stubs/profjuego.cpp)
+  add_library(spatialhub_depth_alone STATIC src/windows/util_depth.cpp src/windows/stubs/profjuego.cpp)
+  target_include_directories(spatialhub_depth_alone PUBLIC src)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     target_compile_options(spatialhub_depth PRIVATE /openmp)   # the map's cleaning, in parallel as on Linux (vcomp140.dll)
   endif()
 
   # the bench: maps per second and milliseconds per map for each provider, and the first open's time
   add_executable(spatialhub-depth-bench tools/depth_bench.cpp)
-  target_link_libraries(spatialhub-depth-bench PRIVATE spatialhub_depth)
+  target_link_libraries(spatialhub-depth-bench PRIVATE spatialhub_depth spatialhub_depth_alone)
   add_custom_command(TARGET spatialhub-depth-bench POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SPATIALHUB_ORT_RUNTIME} "$<TARGET_FILE_DIR:spatialhub-depth-bench>"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/licences" "$<TARGET_FILE_DIR:spatialhub-depth-bench>/licences")
@@ -347,8 +360,105 @@ if(BUILD_TESTING)
 endif()
 endif()   # NOT SPATIALHUB_HOOK_ONLY
 
+if(NOT SPATIALHUB_HOOK_ONLY)
+# --- the viewer: spatialhub.exe (docs/PORT-WINDOWS.md, M1) -----------------------------------------------------------
+# src/vkview.cpp and everything it pulls in, the same files as Linux's viewer with their _WIN32 branches. GLFW gives the
+# window and the input, FreeType the interface's letters, vcpkg's loader the Vulkan import library (the program uses the
+# driver's vulkan-1.dll, or the one vcpkg puts beside it on a machine without one). It presents through Vulkan's swapchain
+# for now; the DXGI presenter is the next step (W2 in docs/PORT-WINDOWS.md)
+
+# Barlow inside the program, as on Linux (assets/fuentes, cmake/embed.cmake)
+set(FUENTES_GEN "")
+foreach(entry "Barlow-Regular.ttf|kBarlowNormal" "Barlow-SemiBold.ttf|kBarlowSemi")
+  string(REPLACE "|" ";" partes "${entry}")
+  list(GET partes 0 archivo)
+  list(GET partes 1 variable)
+  set(hdr "${SP_DIR}/${variable}.h")
+  add_custom_command(
+    OUTPUT "${hdr}"
+    COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR}/assets/fuentes/${archivo} -DNAME=${variable} -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS "${CMAKE_SOURCE_DIR}/assets/fuentes/${archivo}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    COMMENT "embedding ${archivo}")
+  list(APPEND FUENTES_GEN "${hdr}")
+endforeach()
+add_custom_target(fuentes ALL DEPENDS ${FUENTES_GEN})
+
+find_package(glfw3 CONFIG REQUIRED)
+find_package(Freetype REQUIRED)
+find_package(VulkanLoader CONFIG QUIET)   # vcpkg's vulkan-loader
+if(TARGET Vulkan::Loader)
+  set(_spatialhub_vulkan_loader Vulkan::Loader)
+else()
+  find_library(SPATIALHUB_VULKAN_LIB NAMES vulkan-1 vulkan HINTS "$ENV{VULKAN_SDK}/Lib" REQUIRED)
+  set(_spatialhub_vulkan_loader "${SPATIALHUB_VULKAN_LIB}")
+endif()
+
+add_executable(spatialhub
+  src/windows/viewer_main.cpp
+  src/vkview.cpp
+  src/vkweave.cpp
+  src/vkui.cpp
+  src/session.cpp
+  src/panel.cpp          # kscreen-doctor's outputs: Panel::available() says no on Windows (the modes are not changed yet)
+  src/util.cpp
+  src/ajuste.cpp
+  src/calib.cpp
+  src/monitor.cpp
+  src/profjuego.cpp      # the game's depth: the DirectX hook's numbered sections of the session
+  src/neural_stage.cpp
+  src/integraciones.cpp
+  src/stores.cpp
+  src/accounts.cpp
+  src/mako.cpp           # MAKO FG is Linux's: it answers «not here»
+  src/video_previews.cpp
+  src/weave.cpp          # only lensCorner (the OpenGL weave is Linux's)
+  src/weft_compose.cpp
+  src/linux/atajos.cpp   # without HAVE_SDBUS only the shortcut table and serve.conf's keys are left, which Windows shares
+  src/windows/posix_compat.cpp
+  src/windows/png_wic.cpp
+  src/windows/virtual_input.cpp
+  src/windows/stubs/compositor_card.cpp
+  src/windows/stubs/gamepad.cpp
+  src/windows/stubs/lens.cpp
+  src/windows/spatialhub.manifest)
+add_dependencies(spatialhub shaders fuentes)
+target_compile_options(spatialhub PRIVATE ${_spatialhub_posix_compat})
+target_include_directories(spatialhub BEFORE PRIVATE src/windows/posix_include)
+target_include_directories(spatialhub PRIVATE src capa ${SP_DIR})
+target_compile_definitions(spatialhub PRIVATE HAVE_PNG=1 HAVE_FREETYPE=1)
+target_link_libraries(spatialhub PRIVATE spatialhub_core spatialhub_platform spatialhub_hook_source spatialhub_wgc_source
+                      glfw Freetype::Freetype ${_spatialhub_vulkan_loader}
+                      windowscodecs ole32 advapi32 user32 shell32 setupapi psapi)
+if(TARGET spatialhub_depth)
+  target_compile_definitions(spatialhub PRIVATE HAVE_ORT=1)
+  target_link_libraries(spatialhub PRIVATE spatialhub_depth)
+  add_custom_command(TARGET spatialhub POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SPATIALHUB_ORT_RUNTIME} "$<TARGET_FILE_DIR:spatialhub>"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/licences" "$<TARGET_FILE_DIR:spatialhub>/licences")
+else()
+  # without ONNX Runtime: depth.cpp answers that there is no network, as on a Linux without it
+  add_library(spatialhub_depth_none STATIC src/depth.cpp)
+  target_include_directories(spatialhub_depth_none PUBLIC src)
+  target_link_libraries(spatialhub PRIVATE spatialhub_depth_none)
+endif()
+
+# the head's shared sections (src/headshare.h's named sections), a writer in a child process and the reader
+add_executable(prueba_headshare tools/prueba_headshare.cpp)
+target_include_directories(prueba_headshare PRIVATE src)
+
+if(BUILD_TESTING)
+  add_test(NAME viewer_version COMMAND spatialhub --version)
+  set_tests_properties(viewer_version PROPERTIES PASS_REGULAR_EXPRESSION "^spatialhub ${ODYSSEYVK_VERSION_STRING}")
+  # no window: the folders, the head's shared section, the depth sections, Vulkan and GLFW as they are on the runner
+  add_test(NAME viewer_self_check COMMAND spatialhub self-check)
+  set_tests_properties(viewer_self_check PROPERTIES PASS_REGULAR_EXPRESSION "\\[self-check\\] all ok")
+  add_test(NAME headshare COMMAND prueba_headshare)
+  set_tests_properties(headshare PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
+endif()
+endif()   # NOT SPATIALHUB_HOOK_ONLY
+
 if(SPATIALHUB_HOOK_ONLY)
   message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows x86: the DirectX hook only (32-bit games)")
 else()
-  message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5)")
+  message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5), viewer (M1)")
 endif()
