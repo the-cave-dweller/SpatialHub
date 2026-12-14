@@ -27,6 +27,7 @@ using DrawIndexedInstancedFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, 
 using DrawAutoFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *);
 using DrawIndirectFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11Buffer *, UINT);
 using ClearDepthFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11DepthStencilView *, UINT, FLOAT, UINT8);
+using OMSetDepthStateFn = void(STDMETHODCALLTYPE *)(ID3D11DeviceContext *, ID3D11DepthStencilState *, UINT);
 
 OMSetRenderTargetsFn g_omSet = nullptr;
 OMSetRenderTargetsUavFn g_omSetUav = nullptr;
@@ -37,6 +38,7 @@ DrawIndexedInstancedFn g_drawIndexedInstanced = nullptr;
 DrawAutoFn g_drawAuto = nullptr;
 DrawIndirectFn g_drawIndexedIndirect = nullptr, g_drawInstancedIndirect = nullptr;
 ClearDepthFn g_clearDepth = nullptr;
+OMSetDepthStateFn g_omSetDepthState = nullptr;
 
 constexpr uint64_t kIndirectVertices = 3000;   /* an indirect draw's size is on the card: counted as a middling draw */
 constexpr int kRing = 3;                       /* readback textures in flight: mapped two presents after their copy */
@@ -90,6 +92,8 @@ struct State {
   bool loggedSkip = false;
   /* the draws never reach the hook while the depth bindings do: each binding counts as a draw (bindDepth) */
   bool bindingsAsDraws = false;
+  /* the depth test of the last OMSetDepthStencilState: 1 GREATER(_EQUAL), -1 LESS(_EQUAL), 0 another or none */
+  int depthTest = 0;
 };
 
 std::mutex g_lock;
@@ -125,6 +129,7 @@ void bindDepth(State &s, ID3D11DepthStencilView *dsv) {
   surf.format = depthFormat(vd.Format != DXGI_FORMAT_UNKNOWN ? vd.Format : td.Format).pick;
   s.tracker.describe(surf);
   s.tracker.bind(id);
+  if (s.depthTest) s.tracker.depthTest(s.depthTest > 0);
   if (s.bindingsAsDraws) s.tracker.draw(0);
   if (!s.bound.count(id)) s.bound.emplace(id, res);
 }
@@ -173,6 +178,23 @@ void STDMETHODCALLTYPE hookOMSetUav(ID3D11DeviceContext *ctx, UINT n, ID3D11Rend
   /* D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL leaves the binding as it is */
   if (State *s = tracked(ctx); s && n != D3D11_KEEP_RENDER_TARGETS_AND_DEPTH_STENCIL) bindDepth(*s, dsv);
   g_omSetUav(ctx, n, rtv, dsv, uavStart, nUav, uav, counts);
+}
+/* the depth test says which way the game's depth runs, when its clears do not reach the hook (depth_pick.h) */
+void STDMETHODCALLTYPE hookOMSetDepthState(ID3D11DeviceContext *ctx, ID3D11DepthStencilState *state, UINT ref) {
+  if (State *s = tracked(ctx)) {
+    int test = 0;
+    if (state) {
+      D3D11_DEPTH_STENCIL_DESC d{};
+      state->GetDesc(&d);
+      if (d.DepthEnable) {
+        if (d.DepthFunc == D3D11_COMPARISON_GREATER || d.DepthFunc == D3D11_COMPARISON_GREATER_EQUAL) test = 1;
+        else if (d.DepthFunc == D3D11_COMPARISON_LESS || d.DepthFunc == D3D11_COMPARISON_LESS_EQUAL) test = -1;
+      }
+    }
+    s->depthTest = test;
+    if (test) s->tracker.depthTest(test > 0);
+  }
+  g_omSetDepthState(ctx, state, ref);
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext *ctx, UINT vertices, UINT start) {
   if (State *s = tracked(ctx)) s->draws++, s->tracker.draw(vertices);
@@ -349,10 +371,11 @@ void attach(IDXGISwapChain *swap, ID3D11Device *device) {
   keep(g_drawIndexedIndirect, swapMethod(c, vt::kDrawIndexedInstancedIndirect, (void *)&hookDrawIndexedIndirect));
   keep(g_drawInstancedIndirect, swapMethod(c, vt::kDrawInstancedIndirect, (void *)&hookDrawInstancedIndirect));
   keep(g_clearDepth, swapMethod(c, vt::kClearDepthStencilView11, (void *)&hookClearDepth));
+  keep(g_omSetDepthState, swapMethod(c, vt::kOMSetDepthStencilState, (void *)&hookOMSetDepthState));
   Publisher::get().device(SH_DX_API_D3D11, s->luid);
   g_state = s;
   const bool swapped = g_omSet && g_omSetUav && g_draw && g_drawIndexed && g_drawInstanced && g_drawIndexedInstanced && g_drawAuto &&
-                       g_drawIndexedIndirect && g_drawInstancedIndirect && g_clearDepth;
+                       g_drawIndexedIndirect && g_drawInstancedIndirect && g_clearDepth && g_omSetDepthState;
   log("D3D11 swapchain followed (adapter %08llx)%s", (unsigned long long)s->luid,
       swapped ? "" : ": some of the context's methods could not be swapped, the depth will not be found");
 }
@@ -374,7 +397,10 @@ void present(IDXGISwapChain *swap, UINT flags) {
     if (it != s->bound.end()) copyDepth(*s, it->second.get());
   }
   /* the effects routed to the game, on its back buffer, before anything is copied: the viewer sees them too */
-  if (cfg.effects) s->fx.run(s->device.get(), s->immediate.get(), back.get(), s->depthFresh ? s->depthView.get() : nullptr, chosen.reversed);
+  /* until a clear or a depth test has said which way the depth runs, ReShade.fxh's default: reversed */
+  if (cfg.effects)
+    s->fx.run(s->device.get(), s->immediate.get(), back.get(), s->depthFresh ? s->depthView.get() : nullptr,
+              chosen.reversedKnown ? chosen.reversed : true);
 
   Publisher &pub = Publisher::get();
   drain(*s, s->colorRing, false);
@@ -427,7 +453,8 @@ void present(IDXGISwapChain *swap, UINT flags) {
                  {"DrawIndexed", vt::kDrawIndexed, (void *)&hookDrawIndexed},
                  {"DrawInstanced", vt::kDrawInstanced, (void *)&hookDrawInstanced},
                  {"DrawIndexedInstanced", vt::kDrawIndexedInstanced, (void *)&hookDrawIndexedInstanced},
-                 {"ClearDepthStencilView", vt::kClearDepthStencilView11, (void *)&hookClearDepth}};
+                 {"ClearDepthStencilView", vt::kClearDepthStencilView11, (void *)&hookClearDepth},
+                 {"OMSetDepthStencilState", vt::kOMSetDepthStencilState, (void *)&hookOMSetDepthState}};
     std::string lost;
     for (const auto &sl : slots)
       if (table[sl.index] != sl.hook) lost += std::string(lost.empty() ? "" : ", ") + sl.name;

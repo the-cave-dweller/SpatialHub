@@ -166,6 +166,42 @@ void reversedVotes() {
   CHECK(!t.choice().reversed && t.choice().reversedKnown);
 }
 
+/* D3D11 can hide the clears from the hook: the depth tests set while the scene is bound vote instead */
+void reversedFromTests() {
+  Tracker t;
+  t.backBuffer(1600, 900);
+  t.describe({kShadow, 2048, 2048, 1, Format::D32});
+  t.describe({kScene, 1068, 604, 1, Format::D32S8});   /* a render scale of two thirds */
+  for (int f = 0; f < 3; f++) {
+    t.bind(kShadow);
+    t.depthTest(false);   /* the shadow map is not reversed: it does not count for the scene */
+    t.draw(1000);
+    t.bind(kScene);
+    for (int i = 0; i < 20; i++) t.depthTest(true), t.draw(3000);
+    t.depthTest(false);   /* a pass with LESS (a decal, say) is outvoted */
+    t.bind(0);
+    t.present();
+  }
+  CHECK(t.choice().id == kScene && t.choice().reversed && t.choice().reversedKnown);
+  /* a clear seen in a frame decides that frame, whatever the tests say */
+  for (int f = 0; f < 8; f++) {
+    t.clear(kScene, 1.0f);
+    t.bind(kScene);
+    t.depthTest(true), t.draw(3000);
+    t.bind(0);
+    t.present();
+  }
+  CHECK(!t.choice().reversed);
+  /* tests with no majority do not vote */
+  Tracker u;
+  u.backBuffer(1600, 900);
+  u.describe({kScene, 1600, 900, 1, Format::D32});
+  u.bind(kScene);
+  u.depthTest(true), u.depthTest(false), u.draw(100);
+  u.bind(0);
+  CHECK(!u.present().reversedKnown);
+}
+
 void listRule() {
   Choice c;
   CHECK(ListRule::atClear(1000.0, c, false, true, false) == 0);   /* no pick */
@@ -200,6 +236,7 @@ int main() {
   multisampleLeftOut();
   menusAndRelease();
   reversedVotes();
+  reversedFromTests();
   listRule();
   stencilOnlyClear();
   std::printf("test_depth_pick: %d checks, %d failed\n", g_checks, g_failed);

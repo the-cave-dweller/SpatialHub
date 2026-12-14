@@ -16,7 +16,9 @@
        heaviest one: before the clear that ends it, or at the present when nothing clears it after (ReShade's «copy
        before clear» idea). A game that clears the scene's depth for its weapon gets the scene's, not the weapon's;
      - reversed Z: the value the surface is cleared to (0 is a reversed-Z far plane, 1 a normal one), voted over the
-       frames, so the readers know which way is near (the viewer's own readers also guess it from the picture).
+       frames, so the readers know which way is near (the viewer's own readers also guess it from the picture). A frame
+       whose clears the hook does not see (D3D11's runtime puts its own ClearDepthStencilView back in the vtable) votes
+       with the depth tests drawn into the surface instead: GREATER is reversed Z, LESS a normal one.
    A pick only changes when another surface scores kSwitchRatio times more for kSwitchFrames frames in a row, so a menu
    or a loading screen does not throw the 3D around, and a pick with no draws for kDropFrames frames is let go.
 
@@ -113,6 +115,11 @@ public:
   void backBuffer(uint32_t w, uint32_t h) { bw_ = w, bh_ = h; }
   /* the depth bound for the next draws (0 = none) */
   void bind(uint64_t id) { bound_ = id; }
+  /* the depth test the game set while a surface is bound: `greater` true for GREATER or GREATER_EQUAL, false for LESS or
+     LESS_EQUAL (other tests do not tell) */
+  void depthTest(bool greater) {
+    if (Entry *e = find(bound_)) (greater ? e->testsGreater : e->testsLess)++;
+  }
   /* a draw with the current binding, of so many vertices (or indices) */
   void draw(uint64_t vertices) {
     if (!bound_) return;
@@ -170,15 +177,17 @@ public:
         choice_.copyAtClear = copySegment(c->segments);
         choice_.bestSegment = *std::max_element(c->segments.begin(), c->segments.end());
       }
-      if (c->lastClear == 0) votes_ = std::min(kVotes, votes_ + 1);
-      else if (c->lastClear == 1) votes_ = std::max(-kVotes, votes_ - 1);
+      int vote = c->lastClear == 0 ? 1 : c->lastClear == 1 ? -1 : 0;
+      if (c->lastClear == -1 && c->testsGreater != c->testsLess) vote = c->testsGreater > c->testsLess ? 1 : -1;   /* no clear seen */
+      if (vote > 0) votes_ = std::min(kVotes, votes_ + 1);
+      else if (vote < 0) votes_ = std::max(-kVotes, votes_ - 1);
       choice_.reversed = votes_ > 0;
       choice_.reversedKnown = votes_ != 0;
     }
     for (Entry &e : entries_) {
       if (e.draws == 0) e.unused++;
       else e.unused = 0;
-      e.draws = 0, e.work = 0.0, e.lastClear = -1;
+      e.draws = 0, e.work = 0.0, e.lastClear = -1, e.testsGreater = 0, e.testsLess = 0;
       e.segments.assign(1, 0.0);
     }
     entries_.erase(std::remove_if(entries_.begin(), entries_.end(),
@@ -197,6 +206,7 @@ private:
     double work = 0.0;
     std::vector<double> segments;
     int lastClear = -1;   /* this frame's last depth clear: 0, 1, 2 another value, -1 none */
+    uint32_t testsGreater = 0, testsLess = 0;   /* this frame's depth tests while bound (depthTest) */
     double score = 0.0;
     int idle = 0;         /* frames in a row without draws while chosen */
     int unused = 0;       /* frames in a row without draws */

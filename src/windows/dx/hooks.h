@@ -38,7 +38,7 @@ constexpr int kRelease = 2;
 constexpr int kPresent = 8, kGetBuffer = 9, kResizeBuffers = 13, kPresent1 = 22, kResizeBuffers1 = 39;
 /* ID3D11DeviceContext */
 constexpr int kDrawIndexed = 12, kDraw = 13, kDrawIndexedInstanced = 20, kDrawInstanced = 21, kOMSetRenderTargets = 33,
-              kOMSetRenderTargetsAndUAVs = 34, kDrawAuto = 38, kDrawIndexedInstancedIndirect = 39, kDrawInstancedIndirect = 40,
+              kOMSetRenderTargetsAndUAVs = 34, kOMSetDepthStencilState = 36, kDrawAuto = 38, kDrawIndexedInstancedIndirect = 39, kDrawInstancedIndirect = 40,
               kClearDepthStencilView11 = 53;
 /* ID3D12GraphicsCommandList */
 constexpr int kClose = 9, kReset = 10, kDrawInstanced12 = 12, kDrawIndexedInstanced12 = 13, kResourceBarrier = 26, kOMSetRenderTargets12 = 46,
