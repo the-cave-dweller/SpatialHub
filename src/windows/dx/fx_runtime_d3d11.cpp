@@ -314,6 +314,16 @@ struct FxRuntimeD3D11::Impl {
   Com<ID3D11DepthStencilState> noDepth;
   double t0 = -1.0, last = -1.0;
   uint64_t frames = 0;
+  /* the chain's time on the card (timestamp queries, read back a few frames later) and on the processor, logged as an average
+     every 600 frames: the numbers to hold against ReShade's statistics page */
+  struct Timing {
+    Com<ID3D11Query> disjoint, begin, end;
+    bool pending = false;
+  };
+  Timing timing[4];
+  int timingNext = 0;
+  double gpuSum = 0.0, cpuSum = 0.0;
+  uint32_t gpuCount = 0, cpuCount = 0;
   std::mt19937 rng{12345};
   bool loggedFormat = false;
 
@@ -535,8 +545,48 @@ struct FxRuntimeD3D11::Impl {
     log("effects running in the game: %s over %dx%d", summary.empty() ? "none" : summary.c_str(), j.w, j.h);
   }
 
+  /* ---- the chain's cost ---- */
+  void readTimings(ID3D11DeviceContext *c) {
+    for (Timing &tm : timing) {
+      if (!tm.pending) continue;
+      D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj{};
+      UINT64 t0q = 0, t1q = 0;
+      if (c->GetData(tm.disjoint.get(), &dj, sizeof dj, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+          c->GetData(tm.begin.get(), &t0q, sizeof t0q, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK ||
+          c->GetData(tm.end.get(), &t1q, sizeof t1q, D3D11_ASYNC_GETDATA_DONOTFLUSH) != S_OK)
+        continue;
+      tm.pending = false;
+      if (dj.Disjoint || !dj.Frequency || t1q < t0q) continue;
+      gpuSum += (double)(t1q - t0q) * 1000.0 / (double)dj.Frequency, gpuCount++;
+    }
+    if (cpuCount >= 600) {
+      log("effects: %.3f ms a frame on the card, %.3f ms on the processor (average of %u frames)", gpuCount ? gpuSum / gpuCount : -1.0,
+          cpuSum / cpuCount, cpuCount);
+      gpuSum = cpuSum = 0.0, gpuCount = cpuCount = 0;
+    }
+  }
+  /* the slot this frame's queries go in, or null while it still waits for the card */
+  Timing *startTiming(ID3D11DeviceContext *c) {
+    Timing &tm = timing[timingNext];
+    if (tm.pending) return nullptr;
+    if (!tm.disjoint) {
+      D3D11_QUERY_DESC qd{};
+      qd.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+      if (FAILED(device->CreateQuery(&qd, tm.disjoint.put()))) return nullptr;
+      qd.Query = D3D11_QUERY_TIMESTAMP;
+      if (FAILED(device->CreateQuery(&qd, tm.begin.put())) || FAILED(device->CreateQuery(&qd, tm.end.put()))) return nullptr;
+    }
+    timingNext = (timingNext + 1) % 4;
+    c->Begin(tm.disjoint.get());
+    c->End(tm.begin.get());
+    return &tm;
+  }
+
   /* ---- a frame ---- */
   void draw(ID3D11DeviceContext *c, ID3D11Texture2D *back, ID3D11ShaderResourceView *depth) {
+    const auto cpuStart = std::chrono::steady_clock::now();
+    readTimings(c);
+    Timing *tm = startTiming(c);
     const double t = nowS();
     if (t0 < 0.0) t0 = t;
     efectos::uniforms::Frame fr;
@@ -606,6 +656,12 @@ struct FxRuntimeD3D11::Impl {
     }
     c->CopyResource(back, buffers[cur]->tex.get());
     saved.restore(c);
+    if (tm) {
+      c->End(tm->end.get());
+      c->End(tm->disjoint.get());
+      tm->pending = true;
+    }
+    cpuSum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStart).count(), cpuCount++;
   }
 };
 
@@ -616,6 +672,8 @@ bool FxRuntimeD3D11::wantsDepth() const { return d_->depthWanted && !d_->effects
 
 void FxRuntimeD3D11::release() {
   d_->effects.clear();
+  for (Impl::Timing &tm : d_->timing) tm = Impl::Timing{};
+  d_->gpuSum = d_->cpuSum = 0.0, d_->gpuCount = d_->cpuCount = 0;
   d_->a = Impl::Tex{}, d_->b = Impl::Tex{};
   d_->raster.reset(), d_->noDepth.reset();
   d_->builtKey.clear();
