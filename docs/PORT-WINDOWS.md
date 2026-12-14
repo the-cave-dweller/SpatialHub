@@ -550,6 +550,11 @@ down) and `LockWatch` (two grid points a refresh in Mailbox: it learns the later
 device; the fence handshake never stalls and only grows; the timer's lateness, each monitor's exact refresh, the statistics.
 By hand in the VM: `spatialhub-present-check --frames 2000`.
 
+The viewer and the check build into `build\viewer\<config>`, not `build\<config>`: there the hook's proxies (`dxgi.dll`,
+`d3d9.dll`) sit, and Windows loads a `dxgi.dll` beside the program before the system's, so the viewer's own D3D11 devices
+(presenter, WGC) went through our hook. The clang-cl proxy also crashed there in `D3D11CreateDevice` (an execute fault in its
+`.shthk` thunk section; the MSVC proxy passed). `spatialhub-wgc-probe` and `spatialhub-depth-bench` still sit beside the proxies.
+
 Checklist (VM: functional only; the rest needs his real Windows):
 - [ ] VM: `spatialhub capture3d` or `test` logs `[dxgi] the viewer draws into 3 shared textures` and presents; `[dxgi]` lines every
       10 s with no stalls, the copy's GPU time (about 0.1 ms at 4K expected), statistics answering or not, the timer's lateness.

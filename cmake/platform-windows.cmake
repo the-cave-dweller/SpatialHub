@@ -468,6 +468,10 @@ add_executable(test_present_pacing tools/test_present_pacing.cpp)
 add_executable(spatialhub-present-check tools/windows/present_check.cpp src/windows/present_dxgi.cpp)
 target_include_directories(spatialhub-present-check PRIVATE src)
 target_link_libraries(spatialhub-present-check PRIVATE Vulkan::Headers d3d11 dxgi winmm user32 gdi32)
+# The viewer and the presenter's check in a folder of their own (build/viewer/<config>): beside the hook's proxies
+# (build/<config>/dxgi.dll, d3d9.dll) Windows loads our dxgi.dll before the system's, so the viewer's own D3D11 devices
+# (presenter, WGC) went through the hook; clang-cl's present_check crashed in D3D11CreateDevice inside that dxgi.dll
+set_target_properties(spatialhub spatialhub-present-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/viewer")
 if(BUILD_TESTING)
   add_test(NAME present_pacing COMMAND test_present_pacing)
   set_tests_properties(present_pacing PROPERTIES PASS_REGULAR_EXPRESSION "all ok")

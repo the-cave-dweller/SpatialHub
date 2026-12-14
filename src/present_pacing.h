@@ -274,10 +274,12 @@ private:
 /* ---- the monitor's rate ---- */
 
 /* QueryDisplayConfig gives the rate as a fraction (164999/1000, 60000/1001), GLFW in whole hertz. The exact one when it is
-   within a hertz of the whole one the viewer was told (or nothing was told), the whole one otherwise */
+   within a hertz of the whole one the viewer was told (or nothing was told), the whole one otherwise. A rate outside 20 to
+   1000 Hz is not a monitor's (the CI runner's virtual display says 1/1) and counts as unknown */
 inline double exactHz(uint32_t numerator, uint32_t denominator, double rounded) {
   if (numerator == 0 || denominator == 0) return rounded;
   const double exact = (double)numerator / (double)denominator;
+  if (exact < 20.0 || exact > 1000.0) return rounded;
   return rounded <= 0.0 || std::fabs(exact - rounded) < 1.0 ? exact : rounded;
 }
 

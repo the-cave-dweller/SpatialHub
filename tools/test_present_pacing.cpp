@@ -194,6 +194,7 @@ void rates() {
   CHECK(std::fabs(exactHz(60000, 1001, 60.0) - 59.94006) < 1e-4);
   CHECK(exactHz(60000, 1001, 75.0) == 75.0);   /* another monitor's rate: the one told stays */
   CHECK(exactHz(0, 0, 165.0) == 165.0 && std::fabs(exactHz(75025, 1000, 0.0) - 75.025) < 1e-9);
+  CHECK(exactHz(1, 1, 0.0) == 0.0 && exactHz(1, 1, 60.0) == 60.0);   /* a virtual display's 1/1 is no rate */
 }
 
 void styles() {
