@@ -1095,11 +1095,23 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
 }
 
 #ifdef _WIN32
-/* (M8) the hook's launcher beside the running program, quoted for Steam's line (dx_launch_line.h) */
+/* (M8) the hook's launcher beside the running program, quoted for Steam's line (dx_launch_line.h). Empty when it is not
+   there: a line without it starts the game without the hook, where a path to nothing would not start it at all */
 static std::string dxLauncherWord(bool effects) {
   const std::string exe = plat::rutaEjecutable();
   const size_t slash = exe.find_last_of("\\/");
-  return dxlaunchline::launcherWord(slash == std::string::npos ? std::string() : exe.substr(0, slash), effects);
+  const std::string dir = slash == std::string::npos ? std::string() : exe.substr(0, slash);
+  std::error_code ec;
+  if (!std::filesystem::exists(std::filesystem::u8path(dir + "\\" + dxlaunchline::kLauncher), ec)) {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      std::fprintf(stderr, "[integraciones] %s is not in %s: Steam lines are written without the DirectX hook\n", dxlaunchline::kLauncher,
+                   dir.c_str());
+    }
+    return "";
+  }
+  return dxlaunchline::launcherWord(dir, effects);
 }
 #endif
 

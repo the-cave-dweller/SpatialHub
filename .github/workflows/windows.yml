@@ -103,10 +103,10 @@ jobs:
         with:
           name: spatialhub-dx-${{ matrix.compiler }}
           path: |
-            build/Release/spatialhub-dx.dll
+            build/viewer/Release/spatialhub-dx.dll
             build/Release/dxgi.dll
             build/Release/d3d9.dll
-            build/Release/spatialhub-dx-launch.exe
+            build/viewer/Release/spatialhub-dx-launch.exe
             build/Release/spatialhub-dx-readcheck.exe
           if-no-files-found: warn
 
@@ -143,10 +143,10 @@ jobs:
         with:
           name: spatialhub-dx-x86
           path: |
-            build32/Release/spatialhub-dx32.dll
+            build32/viewer/Release/spatialhub-dx32.dll
             build32/Release/dxgi.dll
             build32/Release/d3d9.dll
-            build32/Release/spatialhub-dx-inject32.exe
+            build32/viewer/Release/spatialhub-dx-inject32.exe
           if-no-files-found: error
 
   bundle:
@@ -166,10 +166,12 @@ jobs:
         run: |
           set -eu
           mkdir -p out/proxy/x64 out/proxy/x86
-          cp x64/spatialhub-dx-launch.exe x64/spatialhub-dx.dll x64/spatialhub-dx-readcheck.exe out/
-          cp x86/spatialhub-dx32.dll x86/spatialhub-dx-inject32.exe out/
-          cp x64/dxgi.dll x64/d3d9.dll out/proxy/x64/
-          cp x86/dxgi.dll x86/d3d9.dll out/proxy/x86/
+          # each artifact keeps its files under their common folder: viewer/Release (the launcher and the hook, beside the
+          # viewer) and Release (the proxies, apart)
+          cp x64/viewer/Release/spatialhub-dx-launch.exe x64/viewer/Release/spatialhub-dx.dll x64/Release/spatialhub-dx-readcheck.exe out/
+          cp x86/viewer/Release/spatialhub-dx32.dll x86/viewer/Release/spatialhub-dx-inject32.exe out/
+          cp x64/Release/dxgi.dll x64/Release/d3d9.dll out/proxy/x64/
+          cp x86/Release/dxgi.dll x86/Release/d3d9.dll out/proxy/x86/
           (cd out && find . -type f | sort && sha256sum $(find . -type f | sort) > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:

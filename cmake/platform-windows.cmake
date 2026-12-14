@@ -202,6 +202,17 @@ foreach(_t spatialhub_dx_common spatialhub_dx_core spatialhub_dx spatialhub_dxgi
   endif()
 endforeach()
 
+# The launcher and the hook it injects go beside the viewer and the panel (build/viewer/<config>): Integraciones writes the
+# launcher's path from the running program's folder into Steam's line, and the launcher finds the hook beside itself. Only
+# the proxies dxgi.dll and d3d9.dll stay apart (build/<config>), so the viewer's own D3D11 devices never load them. A 32-bit
+# configure lays out spatialhub-dx32.dll and spatialhub-dx-inject32.exe the same way (build32/viewer/<config>), to be put
+# beside the x64 launcher as the CI's bundle does
+foreach(_t spatialhub_dx spatialhub-dx-launch spatialhub-dx-inject32)
+  if(TARGET ${_t})
+    set_target_properties(${_t} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/viewer")
+  endif()
+endforeach()
+
 if(NOT SPATIALHUB_HOOK_ONLY)   # the depth network and the tests that need Vulkan or the core: x64 only
 
 # --- the depth network: src/depth.cpp with ONNX Runtime and DirectML (docs/PORT-WINDOWS.md, M-C) --------------------

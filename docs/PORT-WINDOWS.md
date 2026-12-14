@@ -554,8 +554,11 @@ The viewer and the check build into `build\viewer\<config>`, not `build\<config>
 `d3d9.dll`) sit, and Windows loads a `dxgi.dll` beside the program before the system's, so the viewer's own D3D11 devices
 (presenter, WGC) went through our hook. The clang-cl proxy also crashed there in `D3D11CreateDevice` (an execute fault in its
 `.shthk` thunk section; the MSVC proxy passed). `spatialhub-panel` joins them there (`claude/windows-viewer-2`): the viewer
-starts it from its own folder, and the Vulkan loader opens `dxgi.dll` too. `spatialhub-wgc-probe` and `spatialhub-depth-bench`
-still sit beside the proxies.
+starts it from its own folder, and the Vulkan loader opens `dxgi.dll` too. The hook's launcher and `spatialhub-dx.dll` build
+there as well (`spatialhub-dx32.dll` and `spatialhub-dx-inject32.exe` into `build32\viewer\<config>`): Integraciones writes the
+launcher's path from the running program's folder into Steam's line, and leaves the launcher out (with an `[integraciones]`
+line) when it is not there. Only the proxies stay in `build\<config>`. `spatialhub-wgc-probe`, `spatialhub-dx-readcheck` and
+`spatialhub-depth-bench` still sit beside the proxies.
 
 Checklist (VM: functional only; the rest needs his real Windows):
 - [ ] VM: `spatialhub capture3d` or `test` logs `[dxgi] the viewer draws into 3 shared textures` and presents; `[dxgi]` lines every
