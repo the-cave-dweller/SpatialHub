@@ -7,7 +7,11 @@
 #include <cstdlib>
 #include <cstring>
 
+#ifdef _WIN32
+#include "plataforma.h"
+#else
 #include <unistd.h>
+#endif
 
 static uint32_t leWord(const std::vector<uint8_t> &b, size_t off) {
   return (uint32_t)b[off] | ((uint32_t)b[off + 1] << 8) | ((uint32_t)b[off + 2] << 16) |
@@ -79,10 +83,17 @@ static bool loadPair(const std::string &dir, CameraCalibration *cam, TrackerTran
 std::vector<std::string> defaultCalibDirs() {
   if (const char *only = entornoOdyssey("ODYSSEYVK_DEFAULT_CALIB"); only && *only) return {only};
   std::vector<std::string> dirs;
+#ifdef _WIN32
+  std::string exe = plat::rutaEjecutable();   /* Windows: the folders beside the program */
+  for (char &c : exe)
+    if (c == '\\') c = '/';
+  if (!exe.empty()) {
+#else
   char buf[4096];
   const ssize_t n = ::readlink("/proc/self/exe", buf, sizeof buf - 1);
   if (n > 0) {
     const std::string exe(buf, (size_t)n);
+#endif
     const std::string folder = exe.substr(0, exe.rfind('/'));
     for (const char *d : {"/../share/odysseyvk/calib", "/calib", "/../calib"}) dirs.push_back(folder + d);
   }

@@ -35,6 +35,9 @@ inline std::string usbKey(const std::string &device, const std::string &sysRoot 
   const size_t slash = device.rfind('/');
   const std::string node = slash == std::string::npos ? device : device.substr(slash + 1);
   if (node.empty()) return {};
+#ifdef _WIN32
+  return {};   /* (Windows) a V4L2 node's USB device: the cameras there are Media Foundation's (docs/PORT-WINDOWS.md, M1) */
+#else
   char real[PATH_MAX];
   if (!::realpath((sysRoot + "/class/video4linux/" + node + "/device").c_str(), real)) return {};
   std::string dir = real;
@@ -46,6 +49,7 @@ inline std::string usbKey(const std::string &device, const std::string &sysRoot 
     dir.resize(s);
   }
   return {};
+#endif
 }
 
 inline std::string notePath() {

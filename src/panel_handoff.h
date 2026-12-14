@@ -5,8 +5,10 @@
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#ifndef _WIN32   /* Windows: no channel between viewers yet (inheritedChannel answers none, the rest stays off as off Linux) */
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 namespace panelhandoff {
 
@@ -31,6 +33,9 @@ private:
 inline constexpr const char *kChannel = "ODYSSEYVK_PANEL_HANDOFF_FD";
 
 inline int inheritedChannel() {
+#ifdef _WIN32
+  return -1;
+#endif
   const char *value = std::getenv(kChannel);
   if (!value) return -1;
   char *end = nullptr;
@@ -39,7 +44,9 @@ inline int inheritedChannel() {
   ::unsetenv(kChannel);
   if (!valid) return -1;
   const int handle = static_cast<int>(fd);
+#ifndef _WIN32
   if (::fcntl(handle, F_SETFD, FD_CLOEXEC) < 0) return -1;
+#endif
   return handle;
 }
 

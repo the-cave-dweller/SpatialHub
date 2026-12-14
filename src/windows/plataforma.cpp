@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <shellapi.h>
 
+#include <cstdlib>
+
 namespace plat {
 
 static std::wstring widen(const std::string &s) {
@@ -101,6 +103,43 @@ bool procesoVivo(long pid, const std::string &prefijo) {
   }
   CloseHandle(h);
   return alive;
+}
+
+void *loadModule(const std::string &file) {
+  const std::wstring w = widen(file);
+  const bool path = file.find_first_of("\\/") != std::string::npos;
+  HMODULE m = LoadLibraryExW(w.c_str(), nullptr, path ? LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+                                                     : LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+  return (void *)m;
+}
+
+void *moduleSymbol(void *module, const char *name) {
+  return module ? (void *)GetProcAddress((HMODULE)module, name) : nullptr;
+}
+
+bool freeModule(void *module) { return module && FreeLibrary((HMODULE)module); }
+
+void prepareEnvironment() {
+  const auto folder = [](const wchar_t *variable) {
+    wchar_t w[32768];
+    const DWORD n = GetEnvironmentVariableW(variable, w, 32768);
+    return n > 0 && n < 32768 ? std::wstring(w, n) : std::wstring();
+  };
+  const auto setIfMissing = [&](const wchar_t *variable, const std::wstring &value) {
+    if (!value.empty() && folder(variable).empty()) SetEnvironmentVariableW(variable, value.c_str());
+  };
+  const std::wstring roaming = folder(L"APPDATA"), local = folder(L"LOCALAPPDATA");
+  setIfMissing(L"XDG_CONFIG_HOME", roaming);
+  if (!local.empty()) {
+    setIfMissing(L"XDG_STATE_HOME", local + L"\\spatialhub");
+    setIfMissing(L"XDG_DATA_HOME", local + L"\\spatialhub");
+  }
+  setIfMissing(L"HOME", folder(L"USERPROFILE"));
+  /* the C runtime keeps its own copy of the environment, which getenv reads: it is told too */
+  for (const wchar_t *v : {L"XDG_CONFIG_HOME", L"XDG_STATE_HOME", L"XDG_DATA_HOME", L"HOME"}) {
+    const std::wstring value = folder(v);
+    if (!value.empty() && !_wgetenv(v)) _wputenv_s(v, value.c_str());
+  }
 }
 
 }  // namespace plat

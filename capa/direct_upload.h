@@ -3,12 +3,17 @@
 // SPATIALHUB_DIRECT_HOST_SLOTS=2 at both ends adds a second independent mailbox.
 // Empty -> Wanted -> Writing -> Ready -> Held -> Wanted. The two completions are GPU transfer fences.
 // Every present without a request goes through v1. Reconnect/resize retires the inode permanently.
+// (Windows) the types only, for the viewer's code that names them: the mailbox is the Linux layer's (shm and
+// VK_EXT_external_memory_host); on Windows the DirectX hook hands frames over by its own region, so no mailbox is made
+// or opened there (create and open answer none).
 #include "direct_share.h"
 #include <fcntl.h>
+#include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/mman.h>
 #include <sys/random.h>
-#include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #include <array>
 #include <cstdlib>
@@ -44,7 +49,11 @@ inline std::string slotName(const std::string &base, unsigned index) { return ba
 inline uint64_t &offeredInode(ShDirectHeader &header, unsigned index) { return index ? header.hostSecondInode : header.hostInode; }
 inline uint64_t token() {
   uint64_t v = 0;
+#ifdef _WIN32
+  return v;
+#else
   return getrandom(&v, sizeof v, GRND_NONBLOCK) == sizeof v ? v : 0;
+#endif
 }
 inline bool transition(Header *h, Phase from, Phase to) {
   uint32_t expected = from;
@@ -68,7 +77,11 @@ struct Region {
       : head(static_cast<Header *>(m)), pages(static_cast<uint8_t *>(m) + SH_DIRECT_HEADER),
         bytes(n), inode(ino), width(w), height(h), format(fmt) {}
   Region(const Region &) = delete;
+#ifdef _WIN32
+  ~Region() = default;   // never made on Windows (see the head of this file)
+#else
   ~Region() { munmap(head, SH_DIRECT_HEADER + bytes); }
+#endif
   uint64_t pixelsSize() const { return uint64_t(width) * height * 4; }
   bool peek(ShDirectFrame &f) const {
     if (retired(head) || __atomic_load_n(&head->phase, __ATOMIC_ACQUIRE) != Ready) return false;
@@ -99,6 +112,13 @@ inline Region *newest(const Regions &regions, uint64_t after, ShDirectFrame &fra
   return best;
 }
 
+#ifdef _WIN32
+inline std::shared_ptr<Region> create(const std::string &, uint64_t, uint32_t, uint32_t, uint32_t, std::string *error = nullptr) {
+  if (error) *error = "the host-memory mailbox is the Linux layer's";
+  return {};
+}
+inline std::shared_ptr<Region> open(const std::string &, uint64_t, uint64_t, int32_t) { return {}; }
+#else
 inline std::shared_ptr<Region> create(const std::string &name, uint64_t nonce, uint32_t w, uint32_t h, uint32_t fmt, std::string *error = nullptr) {
   const uint64_t n = span(w, h);
   const auto fail = [&](const char *step, int e) -> std::shared_ptr<Region> {
@@ -158,4 +178,5 @@ inline std::shared_ptr<Region> open(const std::string &name, uint64_t ino, uint6
   munmap(m, st.st_size);
   return {};
 }
+#endif
 } // namespace directupload

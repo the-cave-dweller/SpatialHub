@@ -12,10 +12,14 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <functional>
-#include <poll.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include "plataforma.h"
+#else
+#include <poll.h>
+#include <sys/wait.h>
+#endif
 
 #include "json_mini.h"
 #include "util.h"
@@ -116,6 +120,12 @@ std::vector<std::string> toolArgs(int a, std::initializer_list<std::string> rest
    errors. Everything the child needs is made before fork(): the panel has threads. False if it did not end with 0 */
 bool run(const std::vector<std::string> &argv, const std::vector<std::string> &env, std::string *out, std::string *err, int seconds,
          const std::function<void(const std::string &)> &onLine = nullptr) {
+#ifdef _WIN32
+  /* (Windows) legendary, gogdl and nile are run by the Linux stores' integration: not on Windows yet */
+  (void)env, (void)out, (void)seconds, (void)onLine;
+  if (err) *err = argv.empty() ? std::string() : argv[0] + ": the stores' tools are not run on Windows yet";
+  return false;
+#else
   if (argv.empty() || argv[0].empty() || argv[0][0] != '/') {
     if (err) *err = argv.empty() ? std::string() : argv[0] + ": not found";
     return false;
@@ -205,6 +215,7 @@ bool run(const std::vector<std::string> &argv, const std::vector<std::string> &e
     *err = last;
   }
   return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+#endif
 }
 
 /* an address with curl (as the rest of the program does), with headers; false if it did not come */
@@ -518,6 +529,11 @@ void updateInstalled(int a) {
 
 /* starts this program again, loose, with those arguments (the refresh, an install) */
 void spawnSelf(const std::vector<std::string> &args) {
+#ifdef _WIN32
+  std::vector<std::string> all = {plat::rutaEjecutable()};
+  all.insert(all.end(), args.begin(), args.end());
+  if (!all.front().empty()) plat::lanzarSuelto(all);
+#else
   char self[4096];
   const ssize_t n = ::readlink("/proc/self/exe", self, sizeof self - 1);
   if (n <= 0) return;
@@ -541,6 +557,7 @@ void spawnSelf(const std::vector<std::string> &args) {
   }
   int st = 0;
   ::waitpid(pid, &st, 0);
+#endif
 }
 
 }  // namespace

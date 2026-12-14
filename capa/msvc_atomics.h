@@ -1,5 +1,6 @@
 /* msvc_atomics.h — the GCC builtins the shared protocols and their readers use (__atomic_load_n, __atomic_store_n,
-   __atomic_thread_fence and the __ATOMIC_* orders, and __builtin_popcount), for MSVC, which does not have them. GCC and
+   __atomic_thread_fence, __atomic_compare_exchange_n, __atomic_add_fetch, __atomic_always_lock_free and the __ATOMIC_*
+   orders, and __builtin_popcount), for MSVC, which does not have them. GCC and
    clang (clang-cl too) have them built in, and then this header defines nothing.
 
    The protocol headers (capa/direct_share.h, capa/protocolo.h's readers) are shared with the Linux layer and stay as
@@ -64,7 +65,34 @@ inline void shMsvcAtomicFence(int order) {
   _ReadWriteBarrier();
 }
 
+/* compare-and-swap and add, for 4- and 8-byte values: a full barrier each, as the Interlocked functions are */
+template <class T, class V>
+inline bool shMsvcAtomicCas(volatile T *p, T *expected, V desired) {
+  static_assert(sizeof(T) == 4 || sizeof(T) == 8, "4 or 8 bytes");
+  if constexpr (sizeof(T) == 8) {
+    const __int64 want = (__int64)*expected, got = _InterlockedCompareExchange64((volatile __int64 *)p, (__int64)(T)desired, want);
+    if (got == want) return true;
+    *expected = (T)got;
+    return false;
+  } else {
+    const long want = (long)*expected, got = _InterlockedCompareExchange((volatile long *)p, (long)(T)desired, want);
+    if (got == want) return true;
+    *expected = (T)got;
+    return false;
+  }
+}
+template <class T, class V>
+inline T shMsvcAtomicAddFetch(volatile T *p, V add) {
+  T seen = shMsvcAtomicLoad(p);
+  while (!shMsvcAtomicCas(p, &seen, (T)(seen + (T)add))) {
+  }
+  return (T)(seen + (T)add);
+}
+
 #define __atomic_load_n(p, order) shMsvcAtomicLoad(p)
+#define __atomic_compare_exchange_n(p, expected, desired, weak, success, failure) shMsvcAtomicCas((p), (expected), (desired))
+#define __atomic_add_fetch(p, v, order) shMsvcAtomicAddFetch((p), (v))
+#define __atomic_always_lock_free(size, p) ((size) <= 8)
 #define __atomic_store_n(p, v, order) shMsvcAtomicStore((p), (v))
 #define __atomic_thread_fence(order) shMsvcAtomicFence(order)
 #define __builtin_popcount(x) ((int)__popcnt((unsigned)(x)))

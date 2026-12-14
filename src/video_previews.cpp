@@ -10,15 +10,29 @@
 #include <fcntl.h>
 #include <map>
 #include <mutex>
+#include <sys/stat.h>
+#include <thread>
+#ifdef _WIN32
+/* (Windows) the previews are ffmpeg's frames through a pipe: not on Windows yet (startReader answers none), so what reads
+   them only has to compile */
+struct pollfd {
+  int fd;
+  short events, revents;
+};
+#define POLLIN 1
+static int poll(pollfd *, unsigned, int) { return -1; }
+static pid_t waitpid(pid_t, int *, int) { return -1; }
+#define WIFEXITED(status) 0
+#define WEXITSTATUS(status) 0
+#else
 #include <poll.h>
 #include <spawn.h>
 #include <sys/resource.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
-#include <thread>
 #include <unistd.h>
 
 extern char **environ;
+#endif
 
 namespace media {
 namespace {
@@ -40,9 +54,14 @@ struct Request {
 };
 
 int startReader(std::vector<std::string> &args, pid_t &child) {
+#ifdef _WIN32
+  (void)args, child = -1;
+  return -1;
+#endif
   std::vector<char *> argv;
   for (auto &arg : args) argv.push_back(arg.data());
   argv.push_back(nullptr);
+#ifndef _WIN32
   int pipeFds[2];
   if (pipe2(pipeFds, O_CLOEXEC) != 0) return -1;
   posix_spawn_file_actions_t actions;
@@ -60,6 +79,7 @@ int startReader(std::vector<std::string> &args, pid_t &child) {
     return -1;
   }
   return pipeFds[0];
+#endif
 }
 
 AudioTrack probeAudio(const std::string &path, const Request &request) {
@@ -181,7 +201,9 @@ struct PreviewCache::Impl {
   }
 
   void run() {
+#ifndef _WIN32
     setpriority(PRIO_PROCESS, 0, 8);
+#endif
     std::unique_lock lock(mutex);
     while (!quit) {
       auto job = entries.find(selected);

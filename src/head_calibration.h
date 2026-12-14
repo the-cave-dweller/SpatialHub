@@ -26,6 +26,9 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#include "plataforma.h"
+#endif
 #include <cstdlib>
 #include <ctime>
 
@@ -239,11 +242,18 @@ inline std::string statePath(const char *name) {
 /* the packaged defaults: next to the program (<prefix>/bin/spatialhub → <prefix>/share/odysseyvk), or SPATIALHUB_HEAD_DEFAULTS */
 inline std::string defaultsPath() {
   if (const char *o = std::getenv("SPATIALHUB_HEAD_DEFAULTS"); o && *o) return o;
+#ifdef _WIN32
+  /* (Windows) beside the program, as the installer lays it out */
+  std::string p = plat::rutaEjecutable();
+  const size_t slash = p.find_last_of("\\/");
+  return slash == std::string::npos ? std::string() : p.substr(0, slash) + "/head-calibration-defaults";
+#else
   char exe[4096] = "";
   const ssize_t n = ::readlink("/proc/self/exe", exe, sizeof exe - 1);
   std::string p = n > 0 ? std::string(exe, (size_t)n) : std::string();
   const size_t bin = p.rfind("/bin/");
   return bin == std::string::npos ? std::string() : p.substr(0, bin) + "/share/odysseyvk/head-calibration-defaults";
+#endif
 }
 
 /* a model as a key: «Odyssey G90XF» → «Odyssey_G90XF» */

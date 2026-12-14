@@ -15,10 +15,14 @@
 #include <limits>
 #include <memory>
 #include <sstream>
-#include <sys/file.h>
 #include <thread>
 #include <tuple>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/file.h>
 #include <unistd.h>
+#endif
 
 static std::string stripAnsi(const std::string &s) {
   std::string o;
@@ -40,6 +44,9 @@ static std::string ksd(const std::string &args, int *status = nullptr) {
 }
 
 bool Panel::available() {
+#ifdef _WIN32
+  return false;   /* kscreen-doctor is KDE's: the Windows outputs are not changed yet (docs/PORT-WINDOWS.md, M1) */
+#endif
   std::string out;
   int rc = runCapture("command -v kscreen-doctor >/dev/null 2>&1 && echo yes || echo no", out);
   return rc == 0 && out.find("yes") != std::string::npos;
@@ -308,9 +315,14 @@ static auto lockSnapshot() {
   std::unique_ptr<FILE, decltype(closeLock)> lock(std::fopen((path + ".lock").c_str(), "ae"), closeLock);
   if (lock) {
     int status;
+#ifdef _WIN32
+    OVERLAPPED whole{};
+    status = LockFileEx((HANDLE)_get_osfhandle(_fileno(lock.get())), LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &whole) ? 0 : -1;
+#else
     do {
       status = ::flock(::fileno(lock.get()), LOCK_EX);
     } while (status != 0 && errno == EINTR);
+#endif
     if (status != 0) lock.reset();
   }
   return lock;
@@ -693,7 +705,17 @@ static bool writeSnapshot(const PanelState &st, std::string *path, std::string *
     return false;
   }
   // Only the locked restore path replaces a pending snapshot, to record its scope.
+#ifdef _WIN32
+  /* Windows: a move that fails when the snapshot is there stands for link() */
+  bool saved = replace && ::rename(staged.c_str(), p.c_str()) == 0;
+  if (!replace) {
+    saved = MoveFileExA(staged.c_str(), p.c_str(), MOVEFILE_COPY_ALLOWED) != 0;
+    const DWORD why = saved ? 0 : GetLastError();
+    errno = why == ERROR_ALREADY_EXISTS || why == ERROR_FILE_EXISTS ? EEXIST : saved ? 0 : EIO;
+  }
+#else
   const bool saved = (replace ? ::rename(staged.c_str(), p.c_str()) : ::link(staged.c_str(), p.c_str())) == 0;
+#endif
   const int status = errno;
   ::unlink(staged.c_str());
   if (!saved) {

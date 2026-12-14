@@ -23,7 +23,9 @@
 #include <iomanip>
 #include <mutex>
 #include <set>
+#ifndef _WIN32
 #include <sys/file.h>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1603,6 +1605,11 @@ public:
     const std::string dir = rutaEstadoOdyssey("steam");
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
+#ifdef _WIN32
+    lock_ = spatialhub_lock_folder(dir.c_str(), true);
+    fd = lock_ ? 0 : -1;
+    if (fd >= 0) return;
+#else
     fd = ::open(dir.c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
       int result;
@@ -1611,14 +1618,22 @@ public:
       ::close(fd);
       fd = -1;
     }
+#endif
     if (err) *err = "Could not lock Steam settings backups in " + dir;
   }
+#ifdef _WIN32
+  ~LocalconfigLock() { spatialhub_unlock_folder(lock_); }
+#else
   ~LocalconfigLock() { if (fd >= 0) ::close(fd); }
+#endif
   LocalconfigLock(const LocalconfigLock &) = delete;
   LocalconfigLock &operator=(const LocalconfigLock &) = delete;
   explicit operator bool() const { return fd >= 0; }
 private:
   int fd = -1;
+#ifdef _WIN32
+  void *lock_ = nullptr;
+#endif
 };
 
 bool guardarLocalconfig(const std::string &ruta, const std::string &txt, const std::string &nuevo, const struct stat &sb, std::string *respaldo,

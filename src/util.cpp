@@ -17,11 +17,16 @@
 #include <fstream>
 #include <sstream>
 #include <fcntl.h>
-#include <unistd.h>
 #include <signal.h>
-#include <sys/file.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <windows.h>
+#include "plataforma.h"
+#else
+#include <unistd.h>
+#include <sys/file.h>
 #include <sys/wait.h>
+#endif
 #include <ctime>
 #include <mutex>
 #include <string>
@@ -105,6 +110,20 @@ std::string shellQuoted(const std::string &s) {
 }
 
 std::string findInPath(const char *cmd) {
+#ifdef _WIN32
+  /* Windows: PATH is separated by ';', and a program is found with its .exe too */
+  const char *winPath = std::getenv("PATH");
+  std::istringstream dirs(winPath ? winPath : "");
+  for (std::string dir; std::getline(dirs, dir, ';');) {
+    if (dir.empty()) continue;
+    for (const char *ext : {"", ".exe"}) {
+      std::error_code ec;
+      const std::string f = dir + "/" + cmd + ext;
+      if (std::filesystem::is_regular_file(std::filesystem::u8path(f), ec)) return f;
+    }
+  }
+  return "";
+#endif
   const char *path = std::getenv("PATH");
   const std::string all = path && *path ? path : "/usr/local/bin:/usr/bin:/bin";
   size_t p = 0;
@@ -248,8 +267,12 @@ const char *entornoOdyssey(const char *nombre) {
 }
 
 std::string rutaConfigOdyssey(const char *nombre) {
+#ifdef _WIN32
+  return confdir::ofHome() + "/" + nombre;   /* %APPDATA%/spatialhub */
+#else
   const char *home = std::getenv("HOME");
   return confdir::in(std::string(home ? home : "/home") + "/.config") + "/" + nombre;
+#endif
 }
 
 std::string rutaAjusteOdyssey(const char *nombre) {
@@ -294,6 +317,12 @@ std::vector<std::string> moveSettingsToConfig() {
 std::string rutaEstadoOdyssey(const char *nombre) {
   const char *xdg = std::getenv("XDG_STATE_HOME");
   std::string dir;
+#ifdef _WIN32
+  /* Windows: %LOCALAPPDATA%/spatialhub/odysseyvk, as XDG_STATE_HOME says once plat::prepareEnvironment has set it (the
+     user's settings are in %APPDATA%, rutaConfigOdyssey) */
+  if (!(xdg && *xdg)) dir = confdir::windowsFolder("LOCALAPPDATA") + "/spatialhub/odysseyvk";
+  else
+#endif
   if (xdg && *xdg)
     dir = std::string(xdg) + "/odysseyvk";
   else {
@@ -309,6 +338,9 @@ std::string rutaEstadoOdyssey(const char *nombre) {
    same map with 35 % less time and 260 MiB less, measured on the RTX 5080). If only the usual one (fp32) is there, that one
    is used until the light one is downloaded. */
 std::string carpetaRedes() {
+#ifdef _WIN32
+  return confdir::windowsFolder("LOCALAPPDATA") + "/spatialhub/models/";   /* the same files as Linux's, from the same place */
+#endif
   const char *home = std::getenv("HOME");
   return std::string(home ? home : "/home") + "/.local/share/odysseyvk/models/";   /* (v1.16) formerly modelos */
 }
@@ -456,6 +488,17 @@ std::string nombrePciIds(const std::string &fabricante, const std::string &model
 namespace {
 /* seconds since the system booted at which this process started (field 22 of /proc/self/stat, in clock ticks); -1 if it
    could not be read */
+#ifdef _WIN32
+/* Windows: the moments are on the wall clock in seconds (FILETIME), this process's start from GetProcessTimes */
+double fileTimeSeconds(const FILETIME &t) { return (double)(((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime) * 1e-7; }
+double inicioProceso() {
+  static const double inicio = [] {
+    FILETIME made{}, ended{}, kernel{}, user{};
+    return GetProcessTimes(GetCurrentProcess(), &made, &ended, &kernel, &user) ? fileTimeSeconds(made) : -1.0;
+  }();
+  return inicio;
+}
+#else
 double inicioProceso() {
   static const double inicio = [] {
     std::ifstream f("/proc/self/stat");
@@ -471,6 +514,7 @@ double inicioProceso() {
   }();
   return inicio;
 }
+#endif
 std::vector<std::pair<std::string, double>> &marcas() {
   static std::vector<std::pair<std::string, double>> m;
   return m;
@@ -483,9 +527,15 @@ std::mutex &cerrojoMarcas() {
 }
 
 void marcaArranque(const char *paso) {
+#ifdef _WIN32
+  FILETIME nowTime{};
+  GetSystemTimePreciseAsFileTime(&nowTime);
+  const double ahora = fileTimeSeconds(nowTime), ini = inicioProceso();
+#else
   timespec ts{};
   clock_gettime(CLOCK_BOOTTIME, &ts);
   const double ahora = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec, ini = inicioProceso();
+#endif
   std::lock_guard<std::mutex> g(cerrojoMarcas());   /* the lens and the scaler mark from their own thread (v1.12) */
   marcas().push_back({paso, ini >= 0.0 ? (ahora - ini) * 1000.0 : -1.0});
 }
@@ -553,14 +603,38 @@ bool readBinaryFile(const std::string &path, std::vector<uint8_t> &out) {
 
 int runCapture(const std::string &cmd, std::string &out) {
   std::array<char, 4096> buf{};
+#ifdef _WIN32
+  FILE *p = _popen(cmd.c_str(), "r");   /* through cmd.exe; the exit code comes back as it is */
+  if (!p) return -1;
+  while (fgets(buf.data(), (int)buf.size(), p)) out += buf.data();
+  return _pclose(p);
+#else
   FILE *p = popen(cmd.c_str(), "r");
   if (!p) return -1;
   while (fgets(buf.data(), (int)buf.size(), p)) out += buf.data();
   int rc = pclose(p);
   return WIFEXITED(rc) ? WEXITSTATUS(rc) : -1;
+#endif
 }
 
 namespace {
+#ifdef _WIN32
+/* Windows: a process's executable from its handle; "/proc/self" (as Linux's callers name it) is this one */
+std::string executableOf(const std::string &proc, std::error_code &error) {
+  if (proc == "/proc/self") return plat::rutaEjecutable();
+  const long pid = std::atol(proc.c_str() + (proc.rfind('/') == std::string::npos ? 0 : proc.rfind('/') + 1));
+  std::string executable;
+  if (HANDLE h = pid > 0 ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid) : nullptr) {
+    wchar_t w[32768];
+    DWORD n = (DWORD)(sizeof w / sizeof w[0]);
+    if (QueryFullProcessImageNameW(h, 0, w, &n) && n > 0) executable = std::filesystem::path(std::wstring(w, n)).u8string();
+    CloseHandle(h);
+  } else {
+    error = std::error_code((int)GetLastError(), std::system_category());
+  }
+  return executable;
+}
+#else
 std::string executableOf(const std::string &proc, std::error_code &error) {
   std::string executable = std::filesystem::read_symlink(proc + "/exe", error).string();
   constexpr std::string_view deleted = " (deleted)";
@@ -568,6 +642,7 @@ std::string executableOf(const std::string &proc, std::error_code &error) {
     executable.resize(executable.size() - deleted.size());
   return executable;
 }
+#endif
 
 bool executableFile(const std::string &path) {
   std::error_code error;
@@ -584,6 +659,11 @@ bool hubidentity::ownsProcess(long pid) {
   const std::string proc = "/proc/" + std::to_string(pid);
   std::error_code error;
   const std::string executable = executableOf(proc, error);
+#ifdef _WIN32
+  /* Windows: the program's name without its folder (backslashes) and its .exe */
+  const std::string name = std::filesystem::u8path(executable).stem().u8string();
+  return !name.empty() && isProgramName(strLower(name));
+#endif
   if (!executable.empty()) return isProgramName(basename(executable));
   // A restricted executable can still have a readable comm. An exited process has no executable to identify.
   if (error != std::errc::permission_denied && error != std::errc::operation_not_permitted) return false;
@@ -592,7 +672,11 @@ bool hubidentity::ownsProcess(long pid) {
 }
 
 std::string hubidentity::mainProgramIn(const std::string &directory) {
+#ifdef _WIN32
+  return programIn(directory, (std::string(kAppId) + ".exe").c_str());
+#else
   return programIn(directory, kAppId);
+#endif
 }
 
 std::string rutaProgramaPrincipal() {
@@ -612,6 +696,9 @@ std::string rutaProgramaPrincipal() {
 }
 
 bool isNativePackage() {
+#ifdef _WIN32
+  return false;   /* Windows: the installer's own update (docs/PORT-WINDOWS.md, M7) */
+#endif
   std::error_code error;
   const auto executable = std::filesystem::read_symlink("/proc/self/exe", error);
   if (error) return false;
@@ -627,8 +714,13 @@ void execPanelDeAjustes(const std::vector<std::string> &args) {
     std::vector<char *> argv;
     for (std::string &arg : command) argv.push_back(arg.data());
     argv.push_back(nullptr);
+#ifdef _WIN32
+    /* Windows has no exec: the panel is started on its own and this process ends */
+    if (plat::lanzarSuelto(command)) std::exit(0);
+#else
     if (command.front().find('/') == std::string::npos) ::execvp(argv[0], argv.data());
     else ::execv(argv[0], argv.data());
+#endif
   };
   const char *heavy = std::getenv("ODYSSEYVK_PANEL_PESADO");
   if (!directory.empty() && !(heavy && heavy[0] == '1')) {
@@ -639,6 +731,9 @@ void execPanelDeAjustes(const std::vector<std::string> &args) {
 }
 
 std::string ensureWaylandEnv() {
+#ifdef _WIN32
+  return {};
+#else
   const char *wd = getenv("WAYLAND_DISPLAY");
   if (wd && *wd) return wd;
   const char *xdg = getenv("XDG_RUNTIME_DIR");
@@ -655,6 +750,7 @@ std::string ensureWaylandEnv() {
   setenv("WAYLAND_DISPLAY", found[0].c_str(), 1);
   setenv("XDG_RUNTIME_DIR", dir.c_str(), 1);
   return found[0];
+#endif
 }
 
 /* the panel pinned on top (experimental branch): noted by the panel's pin and looked at by the viewer, which with the panel
@@ -736,7 +832,11 @@ void setLauncherPosition(const std::string &monitor, const padlauncher::Position
 bool launcherArea(padlauncher::Area *area) {
   std::string text;
   if (!readSmallFile(rutaEstadoOdyssey("launcher-area"), text) || !padlauncher::parseArea(text, area)) return false;
+#ifdef _WIN32
+  return plat::procesoVivo((long)area->pid);   // a launcher that died without clearing it covers nothing
+#else
   return ::kill((pid_t)area->pid, 0) == 0;   // a launcher that died without clearing it covers nothing
+#endif
 }
 void setLauncherArea(const padlauncher::Area *area) {
   const std::string path = rutaEstadoOdyssey("launcher-area");
@@ -803,6 +903,20 @@ std::vector<std::string> pinnedTabsSaved() { return savedTabLayout().pins; }
 
 static bool replaceTabLayout(const std::string &path, const std::string &text) {
   if (text.empty()) return ::unlink(path.c_str()) == 0 || errno == ENOENT;
+#ifdef _WIN32
+  /* Windows: written beside it under this process's number and renamed over it */
+  const std::string aside = path + ".tmp" + std::to_string((long)::getpid());
+  bool wrote = false;
+  if (FILE *f = std::fopen(aside.c_str(), "wb")) {
+    wrote = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    wrote = std::fclose(f) == 0 && wrote;
+  }
+  if (wrote && ::rename(aside.c_str(), path.c_str()) == 0) return true;
+  const int failed = errno;
+  ::unlink(aside.c_str());
+  errno = failed;
+  return false;
+#else
   std::string tmp = path + ".XXXXXX";
   const int fd = ::mkostemp(tmp.data(), O_CLOEXEC);
   if (fd < 0) return false;
@@ -819,6 +933,7 @@ static bool replaceTabLayout(const std::string &path, const std::string &text) {
   ::unlink(tmp.c_str());
   errno = error;
   return false;
+#endif
 }
 
 /* Lock the stable directory inode through the whole read/edit/rename. Panel windows on different screens can edit
@@ -828,9 +943,17 @@ bool updateTabLayout(const std::vector<std::string> &factoryPins, const std::fun
   const auto dir = std::filesystem::path(path).parent_path();
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
+#ifdef _WIN32
+  /* Windows: the session's named mutex stands for the folder's lock */
+  HANDLE lock = ec ? nullptr : CreateMutexW(nullptr, FALSE, L"Local\\spatialhub-pinned-tabs");
+  const bool locked = lock && WaitForSingleObject(lock, 5000) != WAIT_FAILED;
+  const int fd = locked ? 0 : -1;
+#else
   const int fd = ec ? -1 : ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  const bool locked = fd >= 0 && ::flock(fd, LOCK_EX) == 0;
+#endif
   bool saved = false;
-  if (fd >= 0 && ::flock(fd, LOCK_EX) == 0) {
+  if (locked) {
     std::string previous;
     if (readSmallFile(path, previous) || errno == ENOENT) {
       pinnedtabs::Layout layout = pinnedtabs::parseLayout(previous);
@@ -841,7 +964,13 @@ bool updateTabLayout(const std::vector<std::string> &factoryPins, const std::fun
       }
     } else ec.assign(errno, std::generic_category());
   } else if (!ec) ec.assign(errno, std::generic_category());
+#ifdef _WIN32
+  if (locked) ReleaseMutex(lock);
+  if (lock) CloseHandle(lock);
+  (void)fd;
+#else
   if (fd >= 0) ::close(fd);
+#endif
   if (error && ec) *error = ec.message();
   return saved;
 }

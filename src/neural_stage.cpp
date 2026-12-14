@@ -4,9 +4,20 @@
 #include "neural_offload.h"
 #include "neural_switch.h"
 
-#include <dlfcn.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+/* (Windows) the plugin's viewer.dll through the platform layer (docs/PORT-WINDOWS.md «Plugin ABI on Windows») */
+#include "plataforma.h"
+#define RTLD_NOW 0
+#define RTLD_LOCAL 0
+static void *dlopen(const char *file, int) { return plat::loadModule(file); }
+static void *dlsym(void *module, const char *name) { return plat::moduleSymbol(module, name); }
+static const char *dlerror() { return "LoadLibraryExW failed"; }
+static int dlclose(void *module) { return plat::freeModule(module) ? 0 : -1; }
+#else
+#include <dlfcn.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <cstdio>

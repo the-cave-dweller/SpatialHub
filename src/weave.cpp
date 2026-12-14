@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <vector>
 
+#ifndef _WIN32   /* the OpenGL weave; Windows takes only lensCorner, which vkweave.cpp uses too */
 static const char *VERT = R"GLSL(#version 330
 in vec2 pos; in vec2 uv; in vec2 av2; in vec2 av3; in vec3 av4;
 out vec2 fuv; out vec2 v2; out vec2 v3; out vec3 v4;
@@ -165,6 +166,8 @@ void Weave::setCorrectionsFromPng(const std::string &a, const std::string &b) {
   std::fprintf(stderr, "[weave] mapas de corrección del panel cargados (%dx%d)\n", wa, ha);
 }
 
+#endif
+
 CornerAttrs lensCorner(const LensField &field_, const EyePose &eye_, int W_, int H_, double ndcX, double ndcY) {
   const double u = (ndcX + 1.0) * 0.5; /* 0 = left, 1 = right */
   const double v = (ndcY + 1.0) * 0.5; /* 0 = top, 1 = bottom  (and downwards on screen) */
@@ -187,6 +190,7 @@ CornerAttrs lensCorner(const LensField &field_, const EyePose &eye_, int W_, int
   return a;
 }
 
+#ifndef _WIN32
 CornerAttrs Weave::fill(double ndcX, double ndcY) const { return lensCorner(field_, eye_, W_, H_, ndcX, ndcY); }
 
 void Weave::refreshCorners() {
@@ -271,3 +275,4 @@ void Weave::draw(GLuint srcTex) {
   glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   glBindVertexArray(0);
 }
+#endif

@@ -10,17 +10,28 @@
 #include <cstring>
 #include <ctime>
 #include <dirent.h>
+#ifdef _WIN32
+#include "plataforma.h"
+/* (Windows) Lutris's database is Linux's: no sqlite3 is opened */
+#define RTLD_NOW 0
+#define RTLD_LOCAL 0
+static void *dlopen(const char *, int) { return nullptr; }
+static void *dlsym(void *, const char *) { return nullptr; }
+#else
 #include <dlfcn.h>
+#endif
 #include <fcntl.h>
 #include <filesystem>
 #include <map>
 #include <optional>
 #include <set>
 #include <string_view>
-#include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/wait.h>
 #include <unistd.h>
+#ifndef _WIN32
+#include <sys/file.h>
+#include <sys/wait.h>
+#endif
 
 #include "accounts.h"   /* (1.98) Epic, GOG and Amazon */
 #include "json_mini.h"
@@ -1034,12 +1045,24 @@ struct StoreWriteLock {
     const std::string dir = rutaEstadoOdyssey("stores");
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
+#ifdef _WIN32
+    lock = spatialhub_lock_folder(dir.c_str(), wait);
+    if (lock) return true;
+    if (err) *err = dir + ": locked";
+    return false;
+#else
     fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd >= 0 && ::flock(fd, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0) return true;
     if (err) *err = dir + ": " + std::strerror(errno);
     return false;
+#endif
   }
+#ifdef _WIN32
+  void *lock = nullptr;
+  ~StoreWriteLock() { spatialhub_unlock_folder(lock); }
+#else
   ~StoreWriteLock() { if (fd >= 0) ::close(fd); }
+#endif
 };
 bool saveStoreFile(const StoreFile &a, const std::string &txt, std::string *err) {
   if (!a.original.empty()) {
@@ -1273,6 +1296,13 @@ bool launch(const std::string &id, std::string *err) {
   }
   if (err) *err = message;
   if (!message.empty()) std::fprintf(stderr, "[stores] %s\n", message.c_str());
+#ifdef _WIN32
+  /* Windows: started on its own (CreateProcess outlives us; nothing inherited) */
+  if (!plat::lanzarSuelto(argv)) {
+    if (err) *err = "could not start " + (argv.empty() ? std::string("the game") : argv.front());
+    return false;
+  }
+#else
   const pid_t pid = ::fork();
   if (pid < 0) {
     if (err) *err = std::strerror(errno);
@@ -1292,6 +1322,7 @@ bool launch(const std::string &id, std::string *err) {
   }
   int st = 0;
   ::waitpid(pid, &st, 0);
+#endif
   std::printf("[stores] %s: %s\n", id.c_str(), join(argv).c_str());
   std::fflush(stdout);
   return true;

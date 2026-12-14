@@ -9,7 +9,9 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
+#ifndef _WIN32
 #include <sys/wait.h>
+#endif
 #include <unistd.h>
 
 #include <algorithm>
@@ -417,6 +419,12 @@ bool lanzarInstalacion(std::string *err) {
 }
 
 bool lanzarOrden(const char *sub, std::string *err) {
+#ifdef _WIN32
+  /* MAKO FG is Linux's (lsfg-vk): on Windows Weft generates the frames (docs/PORT-WINDOWS.md) */
+  (void)sub;
+  if (err) *err = "MAKO FG is not available on Windows";
+  return false;
+#else
   const std::string bin = rutaProgramaPrincipal();
   const std::string registro = rutaEstadoOdyssey("mako-fg.log");
   const pid_t p = ::fork();
@@ -441,6 +449,7 @@ bool lanzarOrden(const char *sub, std::string *err) {
   while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {
   }
   return true;
+#endif
 }
 
 std::string dllLossless() {

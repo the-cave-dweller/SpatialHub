@@ -22,9 +22,15 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <unistd.h>
+#ifdef _WIN32
+/* (Windows) Steam's running games are not looked for yet (no /proc: none is found); Steam is asked to exit by its own
+   steam://exit, and programs start on their own through the platform layer */
+#include "plataforma.h"
+#else
 #include <sys/wait.h>
 #include <linux/close_range.h>
-#include <unistd.h>
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -76,6 +82,10 @@ inline bool alive(pid_t p) { return p > 0 && ::kill(p, 0) == 0; }
 
 /* starts a program apart from this process (its own session, no terminal), without waiting for it */
 inline bool startApart(const std::vector<std::string> &argv, const std::string &logPath = std::string()) {
+#ifdef _WIN32
+  (void)logPath;
+  return plat::lanzarSuelto(argv);
+#else
   const pid_t p = ::fork();
   if (p < 0) return false;
   if (p == 0) {
@@ -96,10 +106,14 @@ inline bool startApart(const std::vector<std::string> &argv, const std::string &
   int st = 0;
   ::waitpid(p, &st, 0);
   return true;
+#endif
 }
 
 /* runs `steam -shutdown` and waits for it (it only asks the running Steam to exit) */
 inline void askSteamToExit() {
+#ifdef _WIN32
+  plat::abrirDireccion("steam://exit");
+#else
   const pid_t p = ::fork();
   if (p == 0) {
     const int null = ::open("/dev/null", O_RDWR);
@@ -114,6 +128,7 @@ inline void askSteamToExit() {
       if (::waitpid(p, &st, WNOHANG) == p) break;
       std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
+#endif
 }
 
 /* what happened, for the log and for the user */

@@ -148,6 +148,7 @@ inline LensField lensOfThisUnit(bool *given = nullptr, const supported::Monitor 
    and 0.032 turns on average (p95 0.094 and 0.082); the other unit's maps leave 0.037 (0.087). */
 constexpr uint8_t kFlatCorrA = 27, kFlatCorrB = 128;
 
+#ifndef _WIN32   /* the OpenGL weave: Linux's GL viewer only; Windows weaves with Vulkan (vkweave.h) */
 class Weave {
 public:
   bool init(std::string *err);
@@ -187,5 +188,6 @@ private:
   WeaveTuning tune_{};
   LensField field_{};
 };
+#endif
 
 #endif

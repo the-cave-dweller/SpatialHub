@@ -3,7 +3,11 @@
 
 #include "util.h"
 
+#ifdef _WIN32
+#include "plataforma.h"
+#else
 #include <dlfcn.h>
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -33,7 +37,13 @@ struct Nvml {
 Nvml &nvml() {
   static Nvml n = [] {
     Nvml x;
+#ifdef _WIN32
+    /* Windows: the driver puts nvml.dll in System32 */
+    void *lib = plat::loadModule("nvml.dll");
+    const auto dlsym = [](void *m, const char *name) { return plat::moduleSymbol(m, name); };
+#else
     void *lib = dlopen("libnvidia-ml.so.1", RTLD_NOW | RTLD_LOCAL);
+#endif
     if (!lib) return x;
     x.init = (int (*)())dlsym(lib, "nvmlInit_v2");
     x.cuenta = (int (*)(unsigned *))dlsym(lib, "nvmlDeviceGetCount_v2");

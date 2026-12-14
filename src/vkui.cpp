@@ -47,15 +47,26 @@
 #include "kBarlowSemi.h"
 
 namespace {
+#ifdef _WIN32
+/* (Windows) the fonts every Windows has, in its own folder (Segoe UI, Arial; Microsoft YaHei and Meiryo for Chinese and
+   Japanese) */
+const char *kFontPaths[] = {
+    "C:/Windows/Fonts/segoeui.ttf", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/tahoma.ttf",
+};
+#else
 const char *kFontPaths[] = {
     "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/TTF/NotoSans-Regular.ttf",
     "/usr/share/fonts/TTF/LiberationSans-Regular.ttf", "/usr/share/fonts/dejavu/DejaVuSans.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 };
+#endif
 constexpr int kFontPx = 26;   /* baked size of the atlas; the square is scaled afterwards */
 /* the typeface of the Chinese and Japanese languages (v1.07): DejaVu does not bring those letters. It is a collection
    (.ttc) with one face per language; the one with JP or SC in its name is chosen. */
 const char *kCjkPaths[] = {
+#ifdef _WIN32
+    "C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/meiryo.ttc", "C:/Windows/Fonts/YuGothR.ttc",
+#endif
     "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
     "/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc",

@@ -10,8 +10,13 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
+
+#ifdef _WIN32
+namespace shregion { class Region; }   /* (Windows) the hook's depth region: a numbered section (capa/shared_region.h) */
+#endif
 
 #include "game_depth_frame.h"
 #include "depth_prediction.h"
@@ -118,6 +123,9 @@ private:
   uint8_t *base_ = nullptr;
   size_t tam_ = 0;
   uint64_t inodo_ = 0;
+#ifdef _WIN32
+  std::unique_ptr<shregion::Region> region_;
+#endif
   uint64_t ultimoSeq_ = 0;
   bool porUso_ = false, flat_ = false;
   bool flatCapped_ = false;   /* (3.0.24) the layer was last asked for the probe rate (kFlatProbeFps) */

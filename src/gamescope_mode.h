@@ -12,11 +12,13 @@
 #include <map>
 #include <string>
 #include <vector>
+#ifndef _WIN32   /* gamescope is Linux's: on Windows no process is a gamescope and no Xwayland answers */
 #include <dirent.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
+#endif
 
 #include "game_command.h"
 #include "util.h"
@@ -153,6 +155,15 @@ inline std::string steamAppInside(long gamescope) {
 }
 
 /* a connection to that Xwayland, only for this */
+#ifdef _WIN32
+class X {
+ public:
+  bool open(const std::string &) { return false; }
+  Size rootSize() { return {}; }
+  bool setCardinals(const char *, const std::vector<uint32_t> &) { return false; }
+  bool tap(uint8_t, uint8_t) { return false; }
+};
+#else
 class X {
  public:
   ~X() {
@@ -260,6 +271,7 @@ class X {
     return false;
   }
 };
+#endif
 
 /* `scaler`: -1 = as it is, 2 = fit, 3 = fill, 4 = stretch (gamescope's numbers) */
 inline bool set(const std::string &display, Size s, int scaler = -1) {

@@ -5,14 +5,23 @@
 #include "motas.h"
 #include "depth_reduce.h"
 
+#ifdef _WIN32
+#include "../capa/msvc_atomics.h"   /* before the protocol headers, for MSVC */
+#endif
 #include "../capa/depth_device.h"
 
+#ifdef _WIN32
+#include "../capa/shared_region.h"
+#include "plataforma.h"
+#include <filesystem>
+#else
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -26,8 +35,55 @@
 namespace {
 std::string nombreShm() {
   if (const char *e = std::getenv("ODYSSEYVK_PROFUNDIDAD_SHM")) return e;
+#ifdef _WIN32
+  return "/odysseyvk-profundidad-" + shregion::userTag();   /* the session's number, as the DirectX hook names it */
+#else
   return "/odysseyvk-profundidad-" + std::to_string((long)getuid());
+#endif
 }
+#ifdef _WIN32
+/* (Windows, docs/PORT-WINDOWS.md M5) the DirectX hook writes the depth region as a numbered section of the session: a
+   section cannot be made again under its name, so a game that needs a bigger one takes the next number and leaves the old
+   one. This finds the first one in use by a living game (its magic and version, and its pid alive); `number` says which */
+bool liveSection(shregion::Region &region, unsigned *number = nullptr) {
+  const std::string base = nombreShm();
+  for (unsigned n = 1; n <= shregion::kVersions; n++) {
+    if (!region.open(shregion::versioned(base, n), true, ODVK_PROF_CABECERA)) continue;
+    const volatile OdvkProfCabecera *h = (const volatile OdvkProfCabecera *)region.data();
+    if (h->magia == ODVK_PROF_MAGIA && h->version >= 4 && h->version <= ODVK_PROF_VERSION && h->pid > 0 && plat::procesoVivo((long)h->pid)) {
+      if (number) *number = n;
+      return true;
+    }
+    region.close();
+  }
+  return false;
+}
+/* a copy of the first `bytes` of a living game's header, false without one */
+bool liveHeader(OdvkProfCabecera &h, size_t bytes, unsigned *number, uint64_t *size);
+}  // namespace
+long gameLayerPid() {
+  OdvkProfCabecera h{};
+  return liveHeader(h, sizeof h, nullptr, nullptr) && h.version == ODVK_PROF_VERSION ? (long)h.pid : 0;
+}
+std::string processName(long pid) {
+  std::string name;
+  if (HANDLE p = pid > 0 ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid) : nullptr) {
+    wchar_t w[32768];
+    DWORD n = (DWORD)(sizeof w / sizeof w[0]);
+    if (QueryFullProcessImageNameW(p, 0, w, &n) && n > 0) name = std::filesystem::path(std::wstring(w, n)).stem().u8string();
+    CloseHandle(p);
+  }
+  return name;
+}
+namespace {
+bool liveHeader(OdvkProfCabecera &h, size_t bytes, unsigned *number, uint64_t *size) {
+  shregion::Region region;
+  if (!liveSection(region, number)) return false;
+  std::memcpy(&h, region.data(), std::min(bytes, sizeof h));
+  if (size) *size = region.size();
+  return true;
+}
+#endif
 uint64_t monotonoNs() {
   timespec t{};
   clock_gettime(CLOCK_MONOTONIC, &t);
@@ -62,20 +118,30 @@ GameDepth gameDepthMode() {
 void ponerFuenteJuego(int source) { g_depthSource.store(source < 0 || source > 2 ? 2 : source); }
 int fuenteJuego() { return g_depthSource.load(); }
 uint64_t gameDepthSeq() {
+#ifdef _WIN32
+  OdvkProfCabecera wh{};
+  return liveHeader(wh, sizeof wh, nullptr, nullptr) && wh.version == ODVK_PROF_VERSION ? wh.ultimoSeq : 0;
+#else
   const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
   if (fd < 0) return 0;
   OdvkProfCabecera h{};
   const bool ok = ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h;
   ::close(fd);
   return ok && h.magia == ODVK_PROF_MAGIA && h.version == ODVK_PROF_VERSION ? h.ultimoSeq : 0;
+#endif
 }
 bool gameLayerPresent() {
+#ifdef _WIN32
+  OdvkProfCabecera wh{};
+  return liveHeader(wh, sizeof wh, nullptr, nullptr) && wh.version == ODVK_PROF_VERSION;
+#else
   const int fd = shm_open(nombreShm().c_str(), O_RDONLY, 0);
   if (fd < 0) return false;
   OdvkProfCabecera h{};
   const bool ok = ::pread(fd, &h, sizeof h, 0) == (ssize_t)sizeof h;
   ::close(fd);
   return ok && h.magia == ODVK_PROF_MAGIA && h.version == ODVK_PROF_VERSION && h.pid > 0 && !(::kill((pid_t)h.pid, 0) != 0 && errno == ESRCH);
+#endif
 }
 float GamePresentRate::sample(long capturePid, long gamePid, long long gameStart, double now) {
   auto unavailable = [&]() { *this = {}; return -1.0f; };
@@ -88,15 +154,26 @@ float GamePresentRate::sample(long capturePid, long gamePid, long long gameStart
     for (int hop = 0; hop < 40 && parent > 1 && parent != capturePid; ++hop) parent = gsmode::parentOf(parent);
     if (parent != capturePid) return unavailable();
   }
+  OdvkProfCabecera header{};
+  constexpr size_t end = offsetof(OdvkProfCabecera, presentes) + sizeof(header.presentes);
+#ifdef _WIN32
+  /* the section's number and size stand for the inode */
+  struct {
+    uint64_t st_dev = 0, st_ino = 0, st_size = 0;
+  } st;
+  unsigned number = 0;
+  uint64_t bytes = 0;
+  const bool valid = liveHeader(header, end, &number, &bytes) && header.pid == gamePid;
+  st.st_ino = number, st.st_size = bytes;
+#else
   const int fd = shm_open(nombreShm().c_str(), O_RDONLY | O_CLOEXEC, 0);
   if (fd < 0) return unavailable();
   struct stat st{};
-  OdvkProfCabecera header{};
-  constexpr size_t end = offsetof(OdvkProfCabecera, presentes) + sizeof(header.presentes);
   const bool valid = fstat(fd, &st) == 0 && st.st_nlink && st.st_size >= ODVK_PROF_CABECERA &&
                      pread(fd, &header, end, 0) == (ssize_t)end && header.magia == ODVK_PROF_MAGIA &&
                      header.version >= 4 && header.version <= ODVK_PROF_VERSION && header.pid == gamePid;
   close(fd);
+#endif
   if (!valid) return unavailable();
   const uint64_t count = header.presentes;
   if (capturePid != capture_ || gamePid != game_ || gameStart != gameStart_ || uint64_t(st.st_dev) != device_ ||
@@ -146,8 +223,12 @@ bool hudPlano() {
 ProfundidadJuego::~ProfundidadJuego() { cerrar(); }
 
 void ProfundidadJuego::cerrar() {
+#ifdef _WIN32
+  region_.reset();
+#else
   if (base_) munmap(base_, tam_);
   if (fd_ >= 0) ::close(fd_);
+#endif
   base_ = nullptr;
   fd_ = -1;
   tam_ = 0;
@@ -156,6 +237,25 @@ void ProfundidadJuego::cerrar() {
   resetAlignment();
 }
 
+#ifdef _WIN32
+bool ProfundidadJuego::abrir() {
+  /* open: is its game still writing it? (it leaves it for a bigger one, or ends) */
+  if (base_) {
+    const volatile OdvkProfCabecera *h = (const volatile OdvkProfCabecera *)base_;
+    if (h->magia == ODVK_PROF_MAGIA && h->pid > 0 && plat::procesoVivo((long)h->pid)) return true;
+    cerrar();
+  }
+  const double t = segundos();
+  if (t - ultimoIntento_ < 1.0) return false;
+  ultimoIntento_ = t;
+  auto region = std::make_unique<shregion::Region>();
+  unsigned number = 0;
+  if (!liveSection(*region, &number)) return false;
+  base_ = region->data(), tam_ = (size_t)region->size(), inodo_ = number;
+  region_ = std::move(region);
+  return true;
+}
+#else
 bool ProfundidadJuego::abrir() {
   const std::string nombre = nombreShm();
   /* open: is it still the same one? (the game remakes it if the size changes, and deletes it on closing) */
@@ -187,6 +287,7 @@ bool ProfundidadJuego::abrir() {
   base_ = (uint8_t *)p;
   return true;
 }
+#endif
 
 /* (v1.45) Which of the last three depths is the one of this image. The image reaches us later than the depth: the frame
    generation holds each real frame until the next one, and then it goes through the compositor and the capture; the depth
@@ -341,11 +442,18 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   if (c->magia != ODVK_PROF_MAGIA || c->version != ODVK_PROF_VERSION) return unavailable();
   /* the game is alive. If it died without deleting it (Cyberpunk exits without destroying its Vulkan device: MEASURED, 24 MB
      were left in /dev/shm), the viewer deletes it */
+#ifdef _WIN32
+  if (c->pid <= 0 || !plat::procesoVivo((long)c->pid)) {   /* a section goes with its last user: nothing to delete */
+    cerrar();
+    return false;
+  }
+#else
   if (c->pid <= 0 || (::kill((pid_t)c->pid, 0) != 0 && errno == ESRCH)) {
     cerrar();
     shm_unlink(nombreShm().c_str());
     return false;
   }
+#endif
   const uint64_t readAt = monotonoNs();
   depthdevice::publish(c, readAt);
   c->lectorLatido = readAt;   /* «I am reading»: the layer copies while this is less than 2 s old */

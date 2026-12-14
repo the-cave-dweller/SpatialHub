@@ -13,15 +13,26 @@
 #include <string>
 #include <fcntl.h>
 #include <signal.h>
+#ifndef _WIN32
 #include <sys/mman.h>
+#endif
 #include <unistd.h>
 
 #include "../capa/protocolo.h"
 #include "util.h"
 
+#ifdef _WIN32
+/* (Windows) profjuego.cpp: the game of the DirectX hook's numbered depth section, and a process's executable name */
+long gameLayerPid();
+std::string processName(long pid);
+#endif
+
 namespace depthmem {
 
 /* the process of the game that is writing its depth in the shared memory (the layer's), 0 = none or it is gone */
+#ifdef _WIN32
+inline long layerPid() { return gameLayerPid(); }
+#else
 inline long layerPid() {
   const char *e = std::getenv("ODYSSEYVK_PROFUNDIDAD_SHM");
   const std::string name = e ? std::string(e) : "/odysseyvk-profundidad-" + std::to_string((long)getuid());
@@ -33,10 +44,19 @@ inline long layerPid() {
   if (!ok || h.magia != ODVK_PROF_MAGIA || h.version != ODVK_PROF_VERSION || h.pid <= 0) return 0;
   return ::kill((pid_t)h.pid, 0) == 0 ? (long)h.pid : 0;
 }
+#endif
 
 /* how a game is called in the file: the SteamAppId of its process («730390») or, without one, its executable's name */
 inline std::string keyOf(long pid) {
   if (pid <= 0) return {};
+#ifdef _WIN32
+  /* (Windows) a process's environment is not read: its executable's name without .exe (the Steam appid comes later, from
+     the game's Steam launch, docs/PORT-WINDOWS.md) */
+  std::string exe = processName(pid);
+  for (char &c : exe)
+    if (c == '=' || c == '\n') c = '_';
+  return exe;
+#endif
   std::string env;
   /* (v1.49) a process that is leaving has no environment any more: it says nothing (its executable's name, cut to 15 letters,
      was taken for another game) */

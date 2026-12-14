@@ -12,10 +12,12 @@
    bench (frames a second, age, torn ones, a picture of one). */
 #include <fcntl.h>
 #include <signal.h>
-#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
+#ifndef _WIN32   /* (Windows) no region is opened: the DirectX hook gives these frames (src/windows/dx/hook_source.h) */
+#include <sys/mman.h>
 #include <unistd.h>
+#endif
 
 #include <cerrno>
 #include <cstdio>
@@ -79,6 +81,10 @@ class Reader {
   /* The region of the game `pid`, opened if it is there (looked for at most twice a second, and again if the game made a new
      one under the same name). False while the game has none: it was not armed, or it has no device yet */
   bool open(long pid) {
+#ifdef _WIN32
+    pid_ = pid;
+    return false;
+#else
     const uint64_t now = nowNs();
     if (pid != pid_) close(), pid_ = pid, looked_ = 0;
     if (pid_ <= 0) return false;
@@ -121,6 +127,7 @@ class Reader {
     fd_ = fd, h_ = (ShDirectHeader *)m;
     last_ = 0, generation_ = 0;
     return true;
+#endif
   }
 
   /* stops asking and lets go of the region */
@@ -177,6 +184,9 @@ class Reader {
     if (!h_ || !on()) return false;
     const uint64_t g = h_->generation;
     if (g != generation_ || !slots_) {
+#ifdef _WIN32
+      return false;
+#else
       if (slots_) munmap(slots_, slotsBytes_);
       slots_ = nullptr, slotsBytes_ = 0;
       const uint64_t total = h_->total, slotSize = h_->slotSize;
@@ -190,6 +200,7 @@ class Reader {
       if (m == MAP_FAILED) return false;
       slots_ = (uint8_t *)m, slotsBytes_ = total - SH_DIRECT_HEADER, slotSize_ = slotSize, generation_ = g;
       if (h_->generation != g) return false;   /* laid out again meanwhile: the next turn */
+#endif
     }
     return shDirectLatest(h_, slots_, slotsBytes_, last_, f) != 0;
   }
@@ -249,12 +260,14 @@ class Reader {
   }
   void unmap() {
     releaseHost();
+#ifndef _WIN32
     if (h_) {
       __atomic_store_n(&h_->readerWants, 0u, __ATOMIC_RELEASE);
       munmap(h_, SH_DIRECT_HEADER);
     }
     if (slots_) munmap(slots_, slotsBytes_);
     if (fd_ >= 0) ::close(fd_);
+#endif
     h_ = nullptr, slots_ = nullptr, slotsBytes_ = 0, slotSize_ = 0, fd_ = -1, generation_ = 0, last_ = 0;
   }
 

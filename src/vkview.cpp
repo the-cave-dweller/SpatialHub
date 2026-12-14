@@ -120,7 +120,13 @@
 #include "pad_profiles.h"
 #include "pad_guide.h"
 #include "virtual_input.h"
+#ifdef _WIN32
+/* the evdev codes VirtualInput takes (src/windows/virtual_input.cpp turns them into Windows keys) that the viewer sends */
+#define KEY_VOLUMEDOWN 114
+#define KEY_VOLUMEUP 115
+#else
 #include <linux/input-event-codes.h>
+#endif
 #include "hdr_watch.h"
 #include "vkweave.h"
 #include "attract.h"   /* (2.4.1) kHeadUp: Full 3D mode's up and down, as the covers' */
@@ -165,17 +171,44 @@ struct wl_region;
 #include <mutex>
 #include <atomic>
 #include <chrono>
-#include <poll.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <sys/stat.h>
+#ifndef _WIN32
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/mman.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
+#endif
 
 static void vkGlfwError(int code, const char *desc) { std::fprintf(stderr, "[glfw %d] %s\n", code, desc); }
 
 namespace {
+
+#ifndef HAVE_WAYLAND_WM
+/* Overlay::cursorStyle without the overlay: 2 the controller's pointer, else serve.conf's `cursor_3d` (0 the desktop's,
+   1 the hub's, 2 the controller's), read again when the file changes, at most once a second */
+static int cursorStyleSetting(bool controller) {
+  if (controller) return 2;
+  static int on = 1;
+  static auto at = std::chrono::steady_clock::now() - std::chrono::seconds(10);
+  static std::filesystem::file_time_type mark{};
+  const auto now = std::chrono::steady_clock::now();
+  if (now - at >= std::chrono::seconds(1)) {
+    at = now;
+    std::error_code ec;
+    const auto m = std::filesystem::last_write_time(ajuste::rutaServeConf(), ec);
+    if (!ec && m != mark) {
+      mark = m;
+      const auto conf = ajuste::leerServeConf();
+      const auto it = conf.find("cursor_3d");
+      const std::string v = it == conf.end() ? std::string() : strLower(it->second);
+      on = v == "no" || v == "0" ? 0 : v == "mando" ? 2 : 1;
+    }
+  }
+  return on;
+}
+#endif
 
 #if defined(HAVE_CAPTURE) && defined(HAVE_WAYLAND_WM)
 /* Compare KWin's window and output scheduling while the video stays the same. The output stream is measured only.
@@ -473,6 +506,10 @@ struct VkUi {
 /* closing signal (systemctl stop, kill, or serve itself): the session has to leave through the front door to give the panel
    back its mode, turn the lens off and turn the scaler off. If it died of a plain SIGTERM, the monitor stayed in 3D mode
    and the lens on. */
+#ifdef _WIN32
+/* (Windows) no SIGUSR1: the Full 3D hand-off that sends it is Linux's. A number no signal has keeps its comparisons below */
+#define SIGUSR1 (-10)
+#endif
 static volatile std::sig_atomic_t gTerm = 0;
 static void onTermSignal(int signal) {
   if (signal != SIGUSR1 || !gTerm) gTerm = signal;
@@ -567,6 +604,11 @@ static std::vector<std::string> viewerPanelArgs(const VkUi *viewer, SettingsPage
 static void abrirPanelDeAjustes(VkUi *viewer = nullptr, SettingsPage page = SettingsPage::Hub, bool fromPad = false) {
   if (viewer && viewer->opts && !viewer->opts->desktop && !viewer->opts->captureUuid.empty()) sobreJuego(*viewer);
   const auto args = viewerPanelArgs(viewer, page, fromPad);
+#ifdef _WIN32
+  /* (Windows) the settings panel is not built there yet (docs/PORT-WINDOWS.md, M8) */
+  std::printf("[panel] the settings panel is not on Windows yet (%zu arguments asked)\n", args.size());
+  std::fflush(stdout);
+#else
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::setsid();
@@ -583,6 +625,7 @@ static void abrirPanelDeAjustes(VkUi *viewer = nullptr, SettingsPage page = Sett
     int stHijo = 0;
     ::waitpid(pid, &stHijo, 0);
   }
+#endif
 }
 static bool g_cantosFinos = true;   /* v0.89: the map goes as it is and the shader looks for each eye's view */
 static double g_fpsVisto = 0.0, g_mapaMs = 0.0;   /* for the `estado`: the performance tab shows it */
@@ -1600,6 +1643,9 @@ static double headParallaxGain() {
 static bool composeInGamescope(pid_t game) {
   std::string env, display;
   if (game <= 0) return false;
+#ifdef _WIN32
+  return false;   /* gamescope is Linux's */
+#else
   const std::string process = "/proc/" + std::to_string((long)game);
   if (!readSmallFile(process + "/environ", env)) return false;
   for (size_t a = 0; a < env.size();) {
@@ -1630,6 +1676,7 @@ static bool composeInGamescope(pid_t game) {
   while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {
   }
   return true;
+#endif
 }
 /* (v1.48) the game under the 3D, as it goes in the memory of depth modes: the Steam appid of its window, the one in the
    environment of the process that writes the depth or of the one with the window (gamescope's), or the executable's name */
@@ -2248,6 +2295,11 @@ static bool g_gameMakoIn = false;   /* (2.6.32) and with MAKO's layer in it (lau
 /* (v1.18) what the layer's counter counts, below MAKO (capa/protocolo.h, OdvkFgCuenta): the region of the running game, and
    its real and generated frames per second, taken from the two counts each second. False if there is none */
 static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bool *conSalida, int *modoPresenta, reflexstate::GameRates &native) {
+#ifdef _WIN32
+  /* MAKO FG's counter is the Linux layer's (capa/protocolo.h, OdvkFgCuenta): no MAKO on Windows */
+  (void)pid, (void)t, (void)reales, (void)generados, (void)conSalida, (void)modoPresenta, (void)native;
+  return false;
+#else
   static long pidVisto = -1;
   static bool salidaViva = false;
   static const OdvkFgCuenta *c = nullptr;
@@ -2314,6 +2366,7 @@ static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bo
   *reales = r, *generados = g, *conSalida = salidaViva;
   *modoPresenta = (int)c->modoPresenta - 1;   /* (v1.27) -1 = the layer does not say it (one earlier than 1.27) */
   return true;
+#endif
 }
 
 /* (v1.18) when installing MAKO FG was asked for from the menu (seconds since 1970), until the installation says how it
@@ -4576,7 +4629,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   const bool deferOptics = managedCapture && !opts.no3d && !opts.noLens && !opts.legado;
   std::signal(SIGTERM, onTermSignal);
   std::signal(SIGINT, onTermSignal);
+#ifndef _WIN32
   if (managedCapture && !opts.desktop) std::signal(SIGUSR1, onTermSignal);
+#endif
   const bool coordinateVideoCover = deferOptics && !opts.desktop &&
       panelhandoff::notify(panelChannel.get(), panelhandoff::Control::WaitForVideoFrame);
   marcaArranque("hasta el visor");
@@ -6374,6 +6429,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     ui.media = &media;
     std::fflush(stdout);
   }
+#else
+  /* without the compositor's capture (Windows: the frame sources below give the game's frames) */
+  uint64_t lastFrameCount = 0;
+  double ultimoPresente = 0.0;
+  bool importWarned = false;
+  Mpris media;
 #endif
 
   std::vector<uint8_t> testPx;
@@ -12787,7 +12848,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
     const bool padCursor = ui.hud.state().pad || ui.hud.state().padPointer;
+#ifdef HAVE_WAYLAND_WM
     const int style = Overlay::cursorStyle(padCursor);
+#else
+    const int style = cursorStyleSetting(padCursor);
+#endif
     static bool hubCursor = false;
 #ifdef HAVE_WAYLAND_WM
     if (ui.velo) ui.velo->controllerCursor(padCursor);

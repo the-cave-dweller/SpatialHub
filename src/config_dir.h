@@ -24,6 +24,19 @@ inline std::string in(const std::string &config) {
   const std::string now = config + "/" + kName, old = config + "/" + kOldName;
   return !std::filesystem::is_directory(now, ec) && std::filesystem::is_directory(old, ec) ? old : now;
 }
+#ifdef _WIN32
+/* Windows: the settings are in %APPDATA%\spatialhub (the folder the DirectX hook reads too), with forward slashes, which
+   Windows takes and the path checks of the common code look for */
+inline std::string windowsFolder(const char *variable) {
+  const char *v = std::getenv(variable);
+  std::string s = v && *v ? v : ".";
+  for (char &c : s)
+    if (c == '\\') c = '/';
+  return s;
+}
+inline std::string ofHome() { return in(windowsFolder("APPDATA")); }
+inline std::string ofXdg() { return ofHome(); }
+#else
 inline std::string ofHome() {
   const char *h = std::getenv("HOME");
   return in(std::string(h ? h : "/home") + "/.config");
@@ -33,6 +46,7 @@ inline std::string ofXdg() {
   const char *x = std::getenv("XDG_CONFIG_HOME"), *h = std::getenv("HOME");
   return in(x && *x ? std::string(x) : std::string(h ? h : "") + "/.config");
 }
+#endif
 
 /* serve.conf, where every reader looks: the same file as rutaConfigOdyssey("serve.conf") (util.cpp) and the service's
    loadServeCfg, which go by HOME and not by XDG_CONFIG_HOME */

@@ -16,8 +16,12 @@
 #include <set>
 #include <sstream>
 #include <system_error>
+#ifdef _WIN32
+#include <windows.h>
+#else
 #include <sys/file.h>
 #include <unistd.h>
+#endif
 
 namespace ajuste {
 
@@ -395,9 +399,16 @@ bool fijarEnServeConf(const std::map<std::string, std::string> &settings, std::s
     return false;
   }
   int locked;
+#ifdef _WIN32
+  /* Windows: the lock file's first byte, held until it is closed */
+  OVERLAPPED whole{};
+  locked = LockFileEx((HANDLE)_get_osfhandle(_fileno(lock.get())), LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &whole) ? 0 : -1;
+  if (locked != 0) errno = EACCES;
+#else
   do {
     locked = ::flock(::fileno(lock.get()), LOCK_EX);
   } while (locked != 0 && errno == EINTR);
+#endif
   if (locked != 0) {
     if (err) *err = "Could not lock the settings: " + std::string(std::strerror(errno));
     return false;

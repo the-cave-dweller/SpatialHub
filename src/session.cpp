@@ -10,7 +10,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifndef _WIN32
 #include <unistd.h>
+#endif
 
 static const char *rotW(int r) {
   const char *w = Panel::rotationWord(r);

@@ -26,5 +26,20 @@ bool abrirDireccion(const std::string &url);
 
 /* That process is still alive and its name starts with `prefijo` (empty: any name) */
 bool procesoVivo(long pid, const std::string &prefijo = std::string());
+#ifdef _WIN32
+/* (Windows) a library by its file name (UTF-8), looked up beside the program, then where Windows looks
+   (LoadLibraryExW with LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS); null if it is not there.
+   Linux's callers keep their dlopen; docs/PORT-WINDOWS.md «Plugin ABI on Windows» */
+void *loadModule(const std::string &file);
+/* one of its functions by name, or null */
+void *moduleSymbol(void *module, const char *name);
+/* lets it go */
+bool freeModule(void *module);
+/* (Windows) the folders the common code finds through the XDG variables and HOME, set when they are not: XDG_CONFIG_HOME
+   %APPDATA% (the settings in %APPDATA%\spatialhub, as config_dir.h names them), XDG_STATE_HOME and XDG_DATA_HOME
+   %LOCALAPPDATA%\spatialhub (the state in its odysseyvk folder, as on Linux), HOME %USERPROFILE%. Called first by each
+   program, before any path is asked for; what it sets is inherited by what they start */
+void prepareEnvironment();
+#endif
 
 }  // namespace plat

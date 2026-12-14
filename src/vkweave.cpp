@@ -26,7 +26,9 @@
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
+#ifndef _WIN32
 #include <poll.h>
+#endif
 #include <cerrno>
 
 #include "hoyos.h"
@@ -1806,6 +1808,11 @@ VkWeave::MemoryUpload VkWeave::sourceFromDma(const GpuFrame &f, std::shared_ptr<
     if (err) *err = "Foreign queue ownership for DMA-BUF is unavailable";
     return MemoryUpload::Failed;
   }
+#ifdef _WIN32
+  (void)f;
+  if (err) *err = "DMA-BUF is Linux's";   /* Windows: the frame sources give shared textures (sourceFromFrame) */
+  return MemoryUpload::Failed;
+#else
   // A readable DMA-BUF has no pending implicit writer. Holding the PipeWire slot prevents a subsequent write.
   struct pollfd ready{f.fd, POLLIN, 0};
   const int result = poll(&ready, 1, 0);
@@ -1841,6 +1848,7 @@ VkWeave::MemoryUpload VkWeave::sourceFromDma(const GpuFrame &f, std::shared_ptr<
   MemoryUpload uploaded = uploadCapture(nullptr, f.w, f.h, f.stride, format, err, {}, nullptr, &img, std::move(lease));
   dev_->destroyImg(img);
   return uploaded;
+#endif
 }
 
 VkWeave::MemoryUpload VkWeave::sourceFromFrame(const framesrc::Frame &f, std::shared_ptr<const void> lease, std::string *err) {
