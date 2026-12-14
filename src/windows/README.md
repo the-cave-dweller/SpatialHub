@@ -8,6 +8,7 @@ where the interface is the same. The plan, the seams and the milestones are in
 |---|---|---|
 | `plataforma.cpp` | `plataforma.h`: processes, opening addresses, the executable's path | done (from the out-of-tree `windows-port`, v1.63) |
 | `stubs/` | seams that link and answer "not available": notify, bandeja, mpris, scaler, ircam, idle | replaced one by one by real files next to `plataforma.cpp` |
+| `dx/` | our own DirectX hook (M5): DXGI/D3D11/D3D12 hooks, the launcher's injection, the proxy `dxgi.dll`, the in-game ReShade FX runtime (D3D11) and the viewer's import of the hook's frames | written; passes `tools/windows/syntax_check.sh`, not yet compiled by MSVC |
 
 Built by `cmake/platform-windows.cmake` (`-DSPATIALHUB_PLATFORM=windows`, the default on a Windows host) and by the
 `Build on Windows` workflow. A real implementation goes beside `plataforma.cpp` with the interface's name (for example

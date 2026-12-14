@@ -1,8 +1,15 @@
 # Windows port: master plan
 
-Status (2026-12-06): **M0 in progress** on `claude/windows-plan`. Linux is the published platform. This file is the plan
-for Windows: where the code goes, how it builds and ships, which existing Windows work is folded in, and the milestones
-with what Rodolfo checks on Windows at each one. Deeper documents are linked from each section.
+Status (2026-12-13): **M0 in progress**; **M5, our own DirectX hook, written** on `claude/windows-dx-hook` (with
+`claude/windows-plan`'s commits in it). Linux is the published platform. This file is the plan for Windows: where the code
+goes, how it builds and ships, which existing Windows work is folded in, and the milestones with what Rodolfo checks on
+Windows at each one. Deeper documents are linked from each section.
+
+**What is only written, not compiled yet.** There is no Windows toolchain on the Linux machine. Everything under
+`src/windows/dx/` and `tools/windows/dx_launch.cpp`, and the `_WIN32` branches added to common files, pass
+`tools/windows/syntax_check.sh` (clang's front end against Wine's Windows and C/C++ headers) but have never been compiled
+by MSVC or linked, let alone run. The Windows CI job is their first build; the checklists below are their first run. The
+platform-neutral parts are compiled and tested on Linux (the tests are listed under each section).
 
 ## Decision: one repository
 
@@ -35,7 +42,7 @@ src/posix/           what Linux shares with macOS (not used on Windows)
 src/windows/         Windows implementations, same file names as src/linux for the same interface
 src/windows/stubs/   seams not written yet: they link and answer "not available" (M0)
 src/windows/tests/   Windows smoke tests and recorders (Codex's, kept at their path)
-src/windows/depth/   native DirectX depth sources: ReShade add-on and NGX hooks (M5)
+src/windows/dx/      our own DirectX hook (M5): DXGI/D3D11/D3D12 hooks, injector, proxy dxgi.dll, in-game FX runtime, viewer import
 capa/                the Vulkan layer; on Windows a DLL for Vulkan and DXVK games (M6)
 cmake/shaders.cmake  GLSL -> SPIR-V -> header, shared by both platforms
 cmake/platform-windows.cmake   the Windows build
@@ -54,8 +61,9 @@ vcpkg.json           Windows dependencies (manifest mode; Linux ignores it)
 | `wm.h`: windows, fullscreen, outputs | KWin window protocol | `EnumWindows`, `SetWindowPos`, WinEvent hooks; monitors and EDID through `QueryDisplayConfig` | M1 |
 | `overlay.h`: card, panel, veil without focus | wlr-layer-shell | a `WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_NOACTIVATE` window | M1, M8 |
 | compositor and 3D desktop (`desk_session`, `full3d_kde`) | KWin, Plasma plugin | no compositor hook: the viewer captures the 3D monitor (WGC on its `HMONITOR`) and presents fullscreen on it; per-window Full 3D later, from per-window WGC | M1, later |
-| depth sources (`depth.h`) | estimated (ONNX Runtime), Vulkan layer under Proton | estimated (ONNX Runtime with DirectML); native DX through a ReShade add-on or NGX hooks (GITC-Uplift style, MIT); the Vulkan layer for Vulkan and DXVK games | M1, M5, M6 |
-| game launch and integrations (`stores`, `integraciones`, `anticheat`) | Steam line with variables, gamescope, MAKO | Steam launch options `spatialhub game %command%` (Windows Steam supports them); Steam's path from the registry; per-game DXVK copy; the same anticheat list | M5, M6 |
+| depth sources (`depth.h`) | estimated (ONNX Runtime), Vulkan layer under Proton | estimated (ONNX Runtime with DirectML); native DX through our own DirectX hook (`src/windows/dx`, same `capa/protocolo.h` region); the Vulkan layer for Vulkan and DXVK games | M1, M5, M6 |
+| frames of a game (`frame_source.h`) | KWin screencast, or the layer's direct frames | the hook's frames with their present times (shared textures, or host slots across cards); Windows Graphics Capture without injection | M1, M5 |
+| game launch and integrations (`stores`, `integraciones`, `anticheat`) | Steam line with variables, gamescope, MAKO | Steam launch options `spatialhub game %command%` (today `spatialhub-dx-launch.exe %command%`): the game starts suspended and the hook is loaded into it; proxy `dxgi.dll` as the fallback; the same anticheat list (no injection there); Steam's path from the registry; per-game DXVK copy | M5, M6 |
 | service and autostart (`service.h`) | `systemd --user`, or `spatialhub service` | `spatialhub service` as a per-user process started from the HKCU `Run` key; single instance by named mutex; AF_UNIX sockets exist on Windows 10 1803+ | M7 |
 | `notify.h`, `bandeja.h` | portal, StatusNotifierItem | WinRT toasts (AUMID from the Start-menu shortcut), `Shell_NotifyIcon` | M8 |
 | `atajos.h`, `mpris.h`, `gamepad.h`, `virtual_input.h` | KGlobalAccel, MPRIS, evdev/uinput | `RegisterHotKey`, GlobalSystemMediaTransportControls, XInput/GameInput or SDL3, `SendInput` | M8 |
@@ -99,7 +107,12 @@ ctest --test-dir build -C Release --output-on-failure
 
 `.github/workflows/windows.yml` ("Build on Windows") runs on `windows-latest` for pushes to `main` and
 `claude/windows-**`, and by hand. Matrix: MSVC and clang-cl. It caches vcpkg's binary archives, configures with
-`-DSPATIALHUB_PLATFORM=windows`, builds and runs CTest. It publishes nothing until M7.
+`-DSPATIALHUB_PLATFORM=windows`, builds and runs CTest. It publishes nothing until M7; since M5 it keeps `spatialhub-dx.dll`,
+`dxgi.dll` and `spatialhub-dx-launch.exe` as a run artifact (`spatialhub-dx-msvc`, `spatialhub-dx-clang-cl`) for testing.
+
+Without Windows at hand, `tools/windows/syntax_check.sh [FILES]` parses Windows-only files on Linux with clang against
+Wine's headers (`SHADERSP=BUILD/shadersp` for files that include generated shader headers). It catches syntax, type and
+declaration errors, not link or MSVC-only ones.
 
 ### Installer, update and releases
 
@@ -163,6 +176,178 @@ PC on real Windows 11 with the Odyssey.
 | `windows-port/build.py`, `tools/install.py`, `start.ps1` | out of tree | superseded | CMake + vcpkg and the installer (M7) | — |
 | `windows-port/xr/` (two views of a game through OpenXR) | out of tree | keep | another game source next to the depth sources (after M5) | a D3D11 OpenXR app shows two real views |
 
+## The viewer on Windows stays Vulkan
+
+Decided 2026-12-13 (Rodolfo: «¿hay alguna especie de cosa que pueda suplir a Vulkan en el visor? Para no inyectarle Vulkan
+a todo»): the viewer is our own process, so nothing is injected into games for it, and Vulkan ships with every Windows GPU
+driver. Weft, the viewer's ReShade FX chain and the neural viewer module are the same code as on Linux; what reaches the
+game is only the DirectX hook below (and, for Vulkan games, the layer at M6). Nothing is lost for frame generation:
+Weft works on the frames the viewer gets, and the hook gives it every frame the game presents with its present time.
+
+What was checked for Linux-only dependencies, and what was done (all with Linux unchanged: `build.ninja` is the same
+apart from `cmake/shaders.cmake` as a configure dependency, and the full build has no warnings):
+
+| Piece | State on Windows |
+|---|---|
+| Weft (`weft.cpp`, `weft_compose.cpp`, `weft_remote.cpp`) | portable (M0 core) |
+| Weft's driver `fgvideo.cpp` | MAKO FG's Linux host (posix_spawn, socket, fd passing) under `#ifdef`: MAKO answers «not here», Weft is the engine. Compiles; links once `mako.cpp` and `util.cpp` join the core |
+| Weft's depth and motion readers (`game_depth_reader.h`, `game_motion.h`) | `_WIN32` branches: shared clock, the session's numbered sections. `weft_test depthreader` passes on Linux |
+| Effects chain on the card (`efectos_vk.cpp`) | portable (M0 core); its uniform values now in `effects_uniforms.h`, shared with the hook |
+| Effects settings and compiling (`efectos.cpp`) | neutral part moved to `effects_core.h` (settings parser and writer, route plan, folders, macros); the rest of its system calls under `_WIN32`. Compiles; links once `util.cpp` and `ajuste.cpp` join |
+| reshadefx | portable; its HLSL generator vendored for the hook (Windows build only) |
+| Neural viewer module's ABI (`neural_viewer.h`) | plain C and Vulkan: portable |
+| Neural host (`neural_stage.cpp`, `neural_switch.h`, `neural_plugin_ctl.h`, `neural_forge_ctl.h`, `neural_in_game.h`, `neural_viewer_host.h`) | **not yet**: `dlopen` (M4's `plat::loadModule`), `dirent`, `stat` nanoseconds, `getuid`, `access` |
+| Main depth reader (`profjuego.cpp`, `depth_memory.h`) | **not yet**: five `shm_open` sites; same change as `game_depth_reader.h` (numbered sections) |
+| `pngLoadRGBA` (in `glutil.cpp`, an OpenGL file) used by `efectos_vk.cpp` | **not yet**: on Windows a WIC loader like the hook's (`fx_runtime_d3d11.cpp`, `loadImage`) |
+| `vkdev.cpp` | **not yet**: on Windows it must enable `VK_KHR_external_memory_win32`, `VK_KHR_external_semaphore_win32` and timeline semaphores for the hook's shared textures |
+
+## M5 — our own DirectX hook
+
+Decided 2026-12-13 (Rodolfo: «procura que la parte de los efectos de reshade y todo la reescribas, igual que como la
+escribiste desde cero aquí»): no ReShade add-on and no code from ReShade, GITC-Uplift or others; written from scratch in
+`src/windows/dx/` (ideas taken where useful, as ReShade's «copy before clear»). It replaces the old plan's «ReShade add-on
+or NGX hooks».
+
+### How it is put together
+
+| File | What it does |
+|---|---|
+| `dxgi_hook.cpp` | `install()`: swaps DXGI's factory methods (`CreateSwapChain`, `...ForHwnd`, `...ForCoreWindow`, `...ForComposition`); every new swapchain gets `Present`, `Present1`, `ResizeBuffers`, `ResizeBuffers1` and `Release` swapped and its device goes to its backend. One hook per process (named mutex) |
+| `d3d11_hook.cpp` | the immediate context's `OMSetRenderTargets`(`AndUnorderedAccessViews`), `Draw*` (all seven) and `ClearDepthStencilView` feed the depth tracker; the chosen depth is copied before the clear that ends the frame's heaviest segment, or at the present; at each present the effects run, then the frame and the depth are copied for the viewer |
+| `d3d12_hook.cpp` | D3D12 through command lists: depth views known from `CreateDepthStencilView`; each list logs `OMSetRenderTargets`, draws, `ClearDepthStencilView` and the depth's `ResourceBarrier` states; the log is replayed into the tracker when the game's queue executes the list; the depth copy is recorded into the game's own list at a clear or at `Close`; the frame copy goes in a list of ours on the game's queue before `Present` |
+| `publisher.cpp` | the channels to the viewer and a worker thread for the big copies |
+| `fx_runtime_d3d11.cpp` | the in-game ReShade FX runtime (below) |
+| `inject.cpp`, `tools/windows/dx_launch.cpp` | the launcher: game started suspended, hook loaded by a remote `LoadLibraryW`, `SpatialHubDxInstall` run in a remote thread, game resumed; waits for the game and returns its exit code |
+| `proxy_dxgi.cpp`, `dxgi_proxy.def` | the fallback `dxgi.dll` next to the game's executable: carries the whole hook; the factory functions are ours, every other export is a jump thunk to the system's `dxgi.dll` filled at load |
+| `hook_source.cpp` | the viewer's side (Frame sources, below) |
+| `common.cpp`, `formats.h`, `hooks.h` | log (`%LOCALAPPDATA%\spatialhub\logs\dx-hook-<pid>.log`), vtable swap, settings from the launcher's environment, DXGI↔Vulkan formats, vtable indices |
+
+Neutral and tested on Linux:
+- `capa/depth_pick.h` — which depth surface is the scene: work drawn into it (vertices, plus 64 per draw call), size against
+  the back buffer (render scales count: DLSS, FSR, dynamic resolution), multisampled ones out, D16 a little less; copy at the
+  end of the heaviest segment between clears; reversed Z voted from the clear value; switches only after a 1.5× lead for 4
+  frames; `ListRule` for D3D12. `tools/test_depth_pick.sh`: 89 checks.
+- `capa/dx_share.h` — the hook's region and protocol; `capa/host_slots.h` — `direct_share.h`'s frame slots and
+  `protocolo.h`'s depth slots written from the processor with the Linux layer's order. `tools/test_dx_share.sh`: 82 checks,
+  a writer and a reader racing in two threads (no torn frame in 200 000), the depth read back by `game_depth_reader.h`.
+- `capa/shared_region.h` — named shared memory and the shared clock on POSIX and Windows. `tools/test_shared_region.sh`.
+
+### What reaches the viewer
+
+- **Same card** (the viewer's Vulkan device has the game's adapter LUID): three textures created shareable
+  (`D3D11_RESOURCE_MISC_SHARED_NTHANDLE`, or `D3D12_HEAP_FLAG_SHARED`) and a shared fence, named
+  `Local\spatialhub-dx-<pid>-<generation>-c<slot>` and `...-fence`. The viewer imports them once per generation with
+  `VK_KHR_external_memory_win32` (D3D11_TEXTURE or D3D12_RESOURCE handles, dedicated allocations) and the fence as a
+  timeline semaphore with `VK_KHR_external_semaphore_win32`. A three-slot hold protocol (Dekker's handshake on the slot and
+  the viewer's hold) keeps the hook from overwriting the frame the viewer is copying. Nothing crosses the bus.
+- **Another card** (game on the 4090, monitor on the 5080): the frame is read back to the processor (a ring of three
+  readback textures, mapped two presents later, copied by the worker) into `capa/direct_share.h`'s slots with its seqlock.
+  On Windows the slots live in their own section per generation, `Local\spatialhub-direct-<pid>.g<generation>`, because a
+  section cannot grow. 8-bit back buffers only; 10-bit and HDR go SHARED or not at all for now.
+- **D3D12 cross-adapter heap**: reserved in the protocol (`SH_DX_PATH_CROSS`), not written. Vulkan cannot import a heap of
+  another adapter, so the viewer would open it with a small D3D12 device of its own on its card and copy it into a texture
+  it shares with Vulkan. Worth it only if the host path is too slow at 4K.
+- **The depth** keeps `capa/protocolo.h`'s layout (VkFormat codes, three slots, seqAntes/seqDespues, reader heartbeat and FPS
+  cap; `origen` 1, no HUD mask), so the viewer's depth readers are the Linux ones. On Windows the region is a numbered
+  section of the session, `Local\odysseyvk-profundidad-<session>.<n>`: a section cannot be made again under its name while
+  the viewer holds it, so a game that needs a bigger one leaves the old one with its magic at 0 and takes the next number;
+  readers look through them for their game's pid.
+- The viewer asks through the hook's region `Local\spatialhub-dx-<pid>`: its LUID, the paths it takes, a heartbeat and a
+  cap. The hook copies only while the viewer asks and was heard from in the last two seconds.
+
+### When nothing is injected
+
+- The game's folder carries an anticheat (`capa/anticheat.h`, the Linux list): the launcher starts the game without the hook,
+  and a hook that got in anyway (a proxy `dxgi.dll` copied by hand) stays inert. The viewer then takes the game through
+  Windows Graphics Capture.
+- 32-bit games (the hook is 64-bit; a 32-bit build is future work), `SPATIALHUB_DX=0`, a missing DLL.
+- Not handled yet: games that run elevated (a non-elevated launcher cannot start them; their sections would not be
+  writable by the viewer), Store/UWP games (AppContainer), D3D12 games that draw with render passes
+  (`BeginRenderPass`, which bypasses `OMSetRenderTargets` and `ClearDepthStencilView`), multisampled depth, D3D10 and D3D9.
+- DLSS-exact depth (what the game hands DLSS, as `origen` 0 on Linux) needs NGX hooks: a later step, written from scratch too.
+
+### M6 — what the Vulkan layer needs on Windows (notes only)
+
+`capa/` registered as an implicit layer (`HKCU\Software\Khronos\Vulkan\ImplicitLayers`, a JSON manifest beside the DLL);
+its `shm_open`/`mmap` (depth, direct frames, motion, the FG counter) on `capa/shared_region.h` with numbered sections; its
+`dlopen` of the neural plugin on `LoadLibraryExW`; `VK_EXT_external_memory_host` exists on Windows (NVIDIA and AMD), so the
+card can still write the regions directly; `getpid`/`getuid`/`/proc` in `process_role.h` and `crash_timeline.h` behind
+`_WIN32`; the anticheat check unchanged. DXVK games get it through DXVK's own Vulkan device.
+
+### Checklist on Windows (Rodolfo)
+
+From the CI run's artifact (or a local build), with the 4090 driving the Odyssey:
+- [ ] The "Build on Windows" run is green for MSVC and clang-cl, CTest included (`core-check`, `depth_pick`, `frame_source`,
+      `shared_region`, `dx_share`, `effects_core`).
+- [ ] A D3D11 game without anticheat, from Steam with `"<path>\spatialhub-dx-launch.exe" %command%` in its launch options:
+      it starts normally, and `%LOCALAPPDATA%\spatialhub\logs\dx-hook-<pid>.log` says `installed`, `D3D11 swapchain followed`
+      and, after a few seconds of play, `depth: WxH, format N` with the game's render size.
+- [ ] The same with a D3D12 game: `D3D12 methods swapped`, `D3D12 swapchain followed`, `depth: ...`.
+- [ ] Resizing the game's window and alt-tabbing out of fullscreen do not crash it; quitting the game leaves no
+      `spatialhub-dx-launch.exe` behind, and Steam shows the game as stopped.
+- [ ] A game on the anticheat list started the same way: `spatialhub-dx-launch` prints `without the hook: the game's
+      folder carries ...` and the game runs untouched (no dx-hook log for its pid).
+- [ ] The proxy: `dxgi.dll` copied next to a D3D11 game's `.exe`, launched from Steam without launch options: the log says
+      `installed`; removing the file brings the game back to normal.
+- [ ] Once the viewer builds (M1): the game woven on the Odyssey from the hook's frames (log: `frames path: shared
+      textures`), and with the game on the 5080 (log: `host memory`, reason `the viewer is on another card`); the depth
+      drives the 3D.
+
+## Effects in the game (our runtime)
+
+On Linux `effectRoute[A] = game` hands effect A to a third-party Vulkan layer (vkDaedalus or vkBasalt, `efectos.cpp`'s
+`textoCapa`). On Windows the route goes to our own runtime inside the hook, `src/windows/dx/fx_runtime_d3d11.cpp`, started
+with `spatialhub-dx-launch.exe --effects` (SPATIALHUB_DX_EFFECTS=game; `spatialhub game` will pass it from the game's
+route setting).
+
+- **Shared with the viewer**: the settings files and their parser, the route plan and the folder lookup
+  (`src/effects_core.h`), the compile steps (`src/effects_compile.h`) and the uniform values, special uniforms included
+  (`src/effects_uniforms.h`). The viewer's `efectos.cpp` and `efectos_vk.cpp` call the same code, so a setting means the
+  same in both. `tools/test_effects_core.sh`: 63 checks, including the viewer's macro list as it was before the move and a
+  test effect compiled to HLSL and to SPIR-V with its uniform buffer filled.
+- **Its own**: reshadefx's HLSL generator (shader model 5.0), `d3dcompiler_47.dll` loaded at run time, one constant buffer per
+  effect at b0, textures at their t-registers and sampler states at their s-registers as the generator bound them, render
+  targets and mips, `source` textures through WIC, the back buffer copied to A/B textures of its typeless family (UNORM and
+  sRGB views) and back, the game's context state saved and restored around the passes.
+- **The depth is the game's own**: the hook's depth copy as the DEPTH texture, `RESHADE_DEPTH_INPUT_IS_REVERSED` from the
+  tracker's vote, ReShade's far plane (1000). So depth effects can run in the game here, where the Linux layer has
+  `depthCapture = off`; the route plan holds nothing back for depth.
+- Not yet: compute passes, 3D textures and the stencil (skipped and logged, as in the viewer); 16-bit HDR back buffers;
+  **D3D12**: `fx_runtime_d3d12.h` holds the interface and the plan (one root signature, a PSO per pass, ring-allocated
+  descriptor heaps, the back buffer from PRESENT and back), not written.
+
+Checklist on Windows:
+- [ ] A D3D11 game with one effect set to «game» in its effects settings (`%APPDATA%\spatialhub\effects\<appid>.conf`) and
+      the folder `%APPDATA%\spatialhub\reshade\Shaders`: launched with `--effects`, the log says `effects in the game: 1` and
+      `effects running in the game: <name> (N passes)`, and the effect shows in the game's own window.
+- [ ] Changing a slider value in the settings file changes the picture within a second, without a recompile in the log.
+- [ ] A depth effect (MXAO, or DisplayDepth) shows the game's real depth, the right way round.
+
+## Frame sources
+
+`src/frame_source.h` is the seam between where a game's frames come from and Weft (`FgVideo::nuevoReal(src, ahora)`):
+- **Hook** (`src/windows/dx/hook_source.cpp`): every presented frame exactly once with its present time on the machine's
+  shared clock (QueryPerformanceCounter, which `steady_clock` also reads with MSVC); the image imported from the shared
+  texture with the semaphore value to wait for (`Frame::acquireFromExternal`: the viewer acquires it from
+  `VK_QUEUE_FAMILY_EXTERNAL`), or the host slots' pixels for the viewer's upload path.
+- **Wgc**: Windows Graphics Capture when nothing is injected; Codex's `src/windows/capture.cpp` implements it as a
+  `FrameSource` (stamped with WGC's `SystemRelativeTime` through `framesrc::wgcTimeNs`). Not written here.
+- `framesrc::choose`: the hook when it is alive and the game is not on the anticheat list, WGC otherwise.
+- `framesrc::PresentClock`: the game's interval as the median of present times, and each frame put on that grid (arrival
+  jitter out, real hitches kept), for Weft's moments. `tools/test_frame_source.sh`: 22 checks.
+
+## What is left, in order
+
+1. The Windows CI run: fix what MSVC and clang-cl find in `src/windows/dx`, `efectos.cpp`, `fgvideo.cpp` and the tests.
+2. Rodolfo's first run of the hook (checklist above): the logs say what each step found.
+3. The viewer on Windows (M1, with Codex): `vkdev.cpp`'s Windows extensions, `profjuego.cpp`'s depth region on numbered
+   sections, the hook source wired into the viewer's loop next to Codex's WGC source, `util.cpp` and `ajuste.cpp` into the
+   core, `pngLoadRGBA` on WIC.
+4. The neural host on Windows (M4): `plat::loadModule` and the five neural headers' system calls.
+5. D3D12 in-game effects (`fx_runtime_d3d12.h`'s plan).
+6. NGX hooks for DLSS-exact depth; D3D12 render passes; a 32-bit hook build; the cross-adapter heap if the host path is
+   too slow.
+
 ## Milestones
 
 Each one ends with a checklist Rodolfo runs on Windows: his PC, Windows 11, the RTX 4090 on the Odyssey and the RTX 5080
@@ -205,14 +390,15 @@ CI. Then the POSIX callers of the common code move behind interfaces, one file p
 - [ ] The neural plugin installs from its Windows zip; its page shows in the hub.
 - [ ] The viewer runs the neural pass; the compare line shows it against the plain picture.
 
-### M5 — game depth on native DirectX
+### M5 — game depth and frames through our own DirectX hook
 
-A ReShade add-on (the depth buffer through ReShade's add-on API) and, for DLSS games, NGX hooks in the GITC-Uplift
-style.
+Written (see «M5 — our own DirectX hook» above for the design and the step-by-step checklist).
 
-- [ ] A DX11 game and a DX12 game without anticheat: depth reaches the viewer and the game shows in 3D.
-- [ ] A DLSS game: the depth matches the DLSS output, and DLSS keeps working.
+- [ ] A DX11 game and a DX12 game without anticheat: frames and depth reach the viewer and the game shows in 3D.
+- [ ] The game on the 5080 and the monitor on the 4090 (or the reverse): the frames come through host memory.
+- [ ] Effects routed to the game run in it (D3D11).
 - [ ] A game on the anticheat list is left alone, and the hub says why.
+- [ ] Later: a DLSS game with NGX hooks, its depth matching the DLSS output.
 
 ### M6 — DXVK option per game
 
@@ -245,5 +431,8 @@ commits, what passed and what is pending, and announces before touching a shared
   M1 and M8), its test harness and the `docs/WINDOWS-*.md` notes. First step: rebase
   `codex/windows-native-candidate` onto `claude/windows-plan` (or onto `main` once merged) as `codex/windows-port`,
   moving its targets into `cmake/platform-windows.cmake`.
-- **Together**: M5 (depth on native DirectX) and the Windows sessions with Rodolfo.
+- **Claude** also wrote M5's DirectX hook (`src/windows/dx/`, 2026-12-13) and the frame-source seam
+  (`src/frame_source.h`). **Codex**: the WGC source behind that seam, in `src/windows/capture.cpp`, is yours; the hook's
+  files do not touch `src/windows/*` outside `dx/`.
+- **Together**: the viewer's wiring of both sources (M1) and the Windows sessions with Rodolfo.
 - This file is shared: each one updates the sections of its own milestones.
