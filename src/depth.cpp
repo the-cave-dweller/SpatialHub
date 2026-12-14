@@ -1913,6 +1913,13 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       std::printf("[depth] CPU only: FP32 at 252 input (about 4x faster)\n");
       std::fflush(stdout);
     }
+#ifdef _WIN32
+    /* (Windows) MEASURED in the Windows CI job (14 Dec 2026, ONNX Runtime 1.24.4 with DirectML, the FP16 network on the CPU):
+       the session does not open, «Attempting to get index by a name which does not exist: InsertedPrecisionFreeCast_...
+       for node: /blocks.0/norm1/Mul/SimplifiedLayerNormFusion/». The casts the CPU needs around FP16 and that fusion do not
+       go together in that build (Linux's 1.29 opens it). Without the fusion it opens; the FP32 network has no such casts */
+    im->so.AddConfigEntry("optimization.disable_specified_optimizers", "SimplifiedLayerNormFusion");
+#endif
     const long mib = ramDisponibleMiB();
     if (mib >= 0 && mib < 1500) {
       std::printf("[conversor] la memoria de sistema esta justa (%ld MB disponibles): el conversor se "
