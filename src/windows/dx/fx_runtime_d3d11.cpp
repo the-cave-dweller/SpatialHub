@@ -125,6 +125,8 @@ struct Job {
   std::string key;
   int w = 0, h = 0;
   bool reversed = false;
+  unsigned colorFormat = 28;   /* the back buffer's, as BUFFER_COLOR_FORMAT */
+  int colorBits = 8;
   std::vector<efectos::Efecto> list;
   std::vector<std::string> includeFolders, textureFolders;
   std::vector<std::shared_ptr<Built>> built;
@@ -144,6 +146,7 @@ void compileJob(const std::shared_ptr<Job> &job, const std::map<std::string, std
     }
     efectos::core::MacroInput in;
     in.renderer = efectos::core::kRendererD3D11, in.width = job->w, in.height = job->h, in.depthReversed = job->reversed;
+    in.colorFormat = job->colorFormat, in.colorBits = job->colorBits;
     auto gen = efectos::core::hlslGenerator();
     b->compiled = efectos::core::compile(file->second, in, e.defs, job->includeFolders, *gen);
     if (!b->compiled.ok) {
@@ -360,9 +363,9 @@ struct FxRuntimeD3D11::Impl {
         }
     log("effects in the game: %zu from %s", chain.size(), path.empty() ? "(no settings file)" : path.c_str());
   }
-  std::string keyFor(int w, int h, bool reversed) const {
+  std::string keyFor(int w, int h, bool reversed, DXGI_FORMAT family) const {
     if (chain.empty()) return {};
-    std::string k = std::to_string(w) + "x" + std::to_string(h) + (reversed ? "r" : "n");
+    std::string k = std::to_string(w) + "x" + std::to_string(h) + (reversed ? "r" : "n") + "f" + std::to_string((unsigned)family);
     for (const efectos::Efecto &e : chain) {
       k += "|" + e.nombre;
       for (const auto &d : e.defs) k += "@" + d.first + "=" + d.second;
@@ -632,7 +635,7 @@ void FxRuntimeD3D11::run(ID3D11Device *device, ID3D11DeviceContext *context, ID3
     d.loggedFormat = true;
     return;
   }
-  const std::string key = d.keyFor((int)bd.Width, (int)bd.Height, depthReversed);
+  const std::string key = d.keyFor((int)bd.Width, (int)bd.Height, depthReversed, cf.family);
   if (key.empty()) {
     if (!d.effects.empty()) release(), d.device = device;
     return;
@@ -645,6 +648,8 @@ void FxRuntimeD3D11::run(ID3D11Device *device, ID3D11DeviceContext *context, ID3
   if (key != d.builtKey && !d.job) {
     auto j = std::make_shared<Job>();
     j->key = key, j->w = (int)bd.Width, j->h = (int)bd.Height, j->reversed = depthReversed, j->list = d.chain;
+    /* BUFFER_COLOR_FORMAT and BUFFER_COLOR_BIT_DEPTH as ReShade gives them: the back buffer's typed format */
+    j->colorFormat = (unsigned)cf.copy, j->colorBits = cf.family == DXGI_FORMAT_R10G10B10A2_TYPELESS ? 10 : 8;
     j->includeFolders = d.includeFolders, j->textureFolders = d.textureFolders;
     d.job = j;
     std::thread([j, files = d.files] { compileJob(j, files); }).detach();

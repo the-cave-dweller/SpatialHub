@@ -233,11 +233,16 @@ struct MacroInput {
   bool depthReversed = true;
   bool depthUpsideDown = false;
   float farPlane = 1000.0f;
+  /* BUFFER_COLOR_FORMAT (ReShade's format number, DXGI's) and BUFFER_COLOR_BIT_DEPTH: the viewer's rgba8, or the game's back
+     buffer (a UE4 game's is 10-bit: r10g10b10a2, 24) */
+  unsigned colorFormat = 28;
+  int colorBits = 8;
 };
 
 /* the macros, in the order they are defined, as (name, value) */
 inline std::vector<std::pair<std::string, std::string>> baseMacros(const MacroInput &in) {
   char renderer[16], farPlane[32];
+  const std::string format = std::to_string(in.colorFormat), bits = std::to_string(in.colorBits);
   std::snprintf(renderer, sizeof renderer, "0x%x", in.renderer);
   std::snprintf(farPlane, sizeof farPlane, "%.1f", (double)in.farPlane);
   return {
@@ -253,9 +258,9 @@ inline std::vector<std::pair<std::string, std::string>> baseMacros(const MacroIn
       {"BUFFER_HEIGHT", std::to_string(in.height)},
       {"BUFFER_RCP_WIDTH", "(1.0 / BUFFER_WIDTH)"},
       {"BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)"},
-      {"BUFFER_COLOR_FORMAT", "28"},   /* rgba8 */
-      {"BUFFER_COLOR_DEPTH", "8"},
-      {"BUFFER_COLOR_BIT_DEPTH", "8"},
+      {"BUFFER_COLOR_FORMAT", format},
+      {"BUFFER_COLOR_DEPTH", bits},
+      {"BUFFER_COLOR_BIT_DEPTH", bits},
       {"BUFFER_COLOR_SPACE", "1"},     /* srgb */
       {"RESHADE_DEPTH_INPUT_IS_REVERSED", in.depthReversed ? "1" : "0"},
       {"RESHADE_DEPTH_INPUT_IS_UPSIDE_DOWN", in.depthUpsideDown ? "1" : "0"},

@@ -113,6 +113,11 @@ void macros() {
   game.renderer = core::kRendererD3D11, game.width = 2560, game.height = 1440, game.depthReversed = false;
   const auto m = core::baseMacros(game);
   CHECK(m[3].second == "0xb000" && m[7].second == "2560" && m[15].second == "0");
+  CHECK(m[11].second == "28" && m[13].second == "8");
+  /* a 10-bit back buffer (UE4's default), as ReShade names it */
+  game.colorFormat = 24, game.colorBits = 10;
+  const auto ten = core::baseMacros(game);
+  CHECK(ten[11] == std::make_pair(std::string("BUFFER_COLOR_FORMAT"), std::string("24")) && ten[12].second == "10" && ten[13].second == "10");
 }
 
 void folders(const fs::path &root) {
