@@ -174,11 +174,15 @@ public:
   Intake &operator=(const Intake &) = delete;
 
   /* the sources this system has; nullptr = none. Not owned: detach (attach(nullptr, nullptr)) before destroying them. A
-     lease still out when its source is detached is let go without calling it */
+     lease still out when its source is detached is let go without calling it. Attaching starts over: the next turn picks
+     again, and the frame numbers and the clock are the new sources' */
   void attach(FrameSource *hook, FrameSource *wgc) {
-    hook_ = hook, wgc_ = wgc;
+    hold_->live[0] = hold_->live[1] = nullptr;
+    hold_ = std::make_shared<Hold>();
     hold_->live[0] = hook, hold_->live[1] = wgc;
-    if (!hook_ && !wgc_) kind_ = Kind::None;
+    hook_ = hook, wgc_ = wgc;
+    kind_ = Kind::None;
+    restart();
   }
   bool attached() const { return hook_ || wgc_; }
 
@@ -190,8 +194,7 @@ public:
     if (wgc_) wgc_->beat(wants && k == Kind::Wgc, refreshHz);
     if (k == kind_) return false;
     kind_ = k;
-    lastSeq_ = 0, lastIndex_ = 0;
-    clock_.reset(), lags_ = {}, lagCount_ = 0, lagNext_ = 0, lastMoment_ = -1.0;
+    restart();
     return true;
   }
   Kind kind() const { return kind_; }
@@ -256,6 +259,11 @@ public:
   }
 
 private:
+  /* another source: its frame numbers and its clock start from nothing */
+  void restart() {
+    lastSeq_ = 0, lastIndex_ = 0;
+    clock_.reset(), lags_ = {}, lagCount_ = 0, lagNext_ = 0, lastMoment_ = -1.0;
+  }
   static constexpr size_t kLags = 15;
   struct Hold {
     FrameSource *live[2] = {nullptr, nullptr};

@@ -353,7 +353,7 @@ Checklist on Windows:
   hook or WGC with `choose` each turn, hands out each frame with a lease that gives it back to its source once the viewer's
   copy is done (no other frame of that source meanwhile), counts presents the source did not hand over and the
   present-to-pickup delay, and gives Weft each frame's moment: its present time on the game's grid, at the least recent
-  distance from arrival, on the viewer's clock. `tools/test_frame_source.sh`: 258 checks.
+  distance from arrival, on the viewer's clock. `tools/test_frame_source.sh`: 260 checks.
 - In the viewer (`vkview.cpp`, Windows only): the sources are opened for the game behind the viewer's window (its HWND's
   process: `dxhook::gamePidOfWindow`, `SPATIALHUB_DX_PID` for tests) and, while one gives frames, they replace the window's
   capture. `VkWeave::sourceFromFrame` copies a frame into the weaver's source on its queue: the submission waits for the

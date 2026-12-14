@@ -156,6 +156,12 @@ void intakeChoiceAndHolding() {
   in.attach(nullptr, nullptr);
   lease.reset();
   CHECK(wgc.released.empty() && in.kind() == Kind::None);
+  /* another game (the sources opened again): its frame numbers start over, and the first one is taken */
+  FakeSource next(Kind::Hook);
+  in.attach(&next, nullptr);
+  CHECK(in.turn(true, true, true, 165.0) && in.kind() == Kind::Hook);
+  next.present(1, 20 * kMs, 22 * kMs, 1);
+  CHECK(in.take(g, lease) && g.timing.seq == 1);
 }
 
 void intakeMoments() {

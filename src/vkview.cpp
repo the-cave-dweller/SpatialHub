@@ -5179,6 +5179,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   std::unique_ptr<framesrc::FrameSource> hookSource, wgcSource;
   framesrc::Intake frameIntake;     /* after the sources, so it lets go of them first */
   long framesPid = 0;          /* the game the sources are open for: the hook's region and the depth's owner */
+#ifdef _WIN32
+  uint64_t hookHostSeq = 0;    /* the hook's newest frame taken through host memory (the game on another card) */
+#endif
   double frameMoment = -1.0;   /* Weft's moment for the real frame fgVideoReal is given; -1 = the turn's clock */
   uint64_t frameDepthSeq = 0;  /* the hook's number of that frame, which its depth carries too; 0 = not the hook's */
   static const int weftDepthMode = [] {
@@ -8792,7 +8795,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           wv.finishCaptureCopies();   /* no copy may still read the old sources' textures */
           frameIntake.attach(nullptr, nullptr);
           hookSource.reset(), wgcSource.reset();
-          framesPid = pid;
+          framesPid = pid, hookHostSeq = 0;
           if (!dev.win32External() || !dev.timelineSemaphores()) {
             if (!cannotImport)
               std::printf("[frames] %s cannot import shared textures (%s): no frames from the DirectX hook or Windows Graphics Capture\n",
@@ -8975,14 +8978,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef _WIN32
       /* the hook on another card than the viewer's: its frames come through host memory, uploaded as the Linux direct frames */
       auto *hook = static_cast<dxhook::HookFrameSource *>(hookSource.get());
-      static uint64_t hostSeq = 0;
       ShDirectFrame df{};
       if (frameIntake.kind() == framesrc::Kind::Hook && hook && hook->path() == SH_DX_PATH_HOST && tocaPaso && wv.hazTomaCuadro() &&
-          wv.neuralAcceptCapture() && hook->latestPixels(hostSeq, df)) {
+          wv.neuralAcceptCapture() && hook->latestPixels(hookHostSeq, df)) {
         const auto upload = wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, df.format == SH_DIRECT_RGBA8, &err,
                                                  [&] { return hook->pixelsDone(df); });
         if (upload == VkWeave::MemoryUpload::Queued) {
-          hostSeq = df.seq;
+          hookHostSeq = df.seq;
           framesrc::Frame h;
           h.kind = framesrc::Kind::Hook, h.width = df.width, h.height = df.height;
           h.timing.seq = df.seq, h.timing.presentNs = df.presentNs, h.timing.arrivalNs = shregion::monotonicNs();
