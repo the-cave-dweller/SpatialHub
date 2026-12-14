@@ -67,6 +67,7 @@ add_library(spatialhub_core STATIC
   src/efectos_vk.cpp
   src/efectos.cpp      # compiles on Windows; links once util.cpp and ajuste.cpp join the core (M0 queue)
   src/fgvideo.cpp      # Weft's driver; MAKO answers «not here» on Windows; links once mako.cpp and util.cpp join
+  src/vkdev.cpp        # the viewer's device: on Windows with the Win32 external memory and semaphore extensions
   src/idioma.cpp
   src/json_mini.cpp
   src/scene_pass.cpp

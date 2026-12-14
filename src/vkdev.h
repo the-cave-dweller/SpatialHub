@@ -1,6 +1,7 @@
 /* vkdev.h — Vulkan instance, device and queues + DMA-BUF import.
    All the drawing of the project goes through Vulkan: the frame KWin delivers arrives as a DMA-BUF (with NVIDIA's modifier)
-   and is imported straight into a VkImage, without going through the CPU. */
+   and is imported straight into a VkImage, without going through the CPU. On Windows there is no DMA-BUF: the device is made
+   with the Win32 external memory and semaphore extensions instead, for the frame sources' shared textures (frame_source.h) */
 #ifndef ODYSSEY_VKDEV_H
 #define ODYSSEY_VKDEV_H
 
@@ -59,6 +60,11 @@ public:
   bool storageExtendedFormats() const { return storageExtendedFormats_; }
   /* (2.6.17) VK_KHR_present_id and VK_KHR_present_wait are on: a present can be waited for until it is on screen */
   bool presentWait() const { return presentWait_; }
+  /* timeline semaphores are on (Vulkan 1.2): Weft's and MAKO FG's, and the shared fences of the frame sources */
+  bool timelineSemaphores() const { return timeline_; }
+  /* Windows: VK_KHR_external_memory_win32 and VK_KHR_external_semaphore_win32 are on, so the DirectX hook's and Windows
+     Graphics Capture's shared textures and fences can be imported (src/frame_source.h). Always false on Linux */
+  bool win32External() const { return win32External_; }
 
   VkInstance instance() const { return inst_; }
   VkPhysicalDevice phys() const { return phys_; }
@@ -129,7 +135,7 @@ private:
   VkInstance inst_ = VK_NULL_HANDLE;
   VkPhysicalDevice phys_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;
-  bool storageExtendedFormats_ = false, presentWait_ = false;
+  bool storageExtendedFormats_ = false, presentWait_ = false, timeline_ = false, win32External_ = false;
   std::function<void(VkInstance, VkPhysicalDevice, Wish &)> ask_;
   bool wishGranted_ = false;
   std::vector<std::string> enabledExtensions_;

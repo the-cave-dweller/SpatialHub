@@ -1,18 +1,22 @@
 /* vkdev.cpp — implementation of VkDev (see vkdev.h). */
 #include "vkdev.h"
 
+#ifdef _WIN32
+/* Windows (docs/PORT-WINDOWS.md, M1): no DMA-BUF and no capabilities to drop; the frames come from the DirectX hook's and
+   Windows Graphics Capture's shared textures (src/frame_source.h), imported with the Win32 external memory extensions */
+#else
 #include <linux/capability.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-#include "frame.h"
-
 #include <fcntl.h>
 #include <sys/stat.h>
-#include <unistd.h>
+#endif
+#include "frame.h"
 
 #include <cstddef>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 const char *vkResultName(VkResult r) {
@@ -238,11 +242,24 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
                has("VK_KHR_external_memory_fd");
 
   std::vector<const char *> names = extraDevExts;
+#ifdef _WIN32
+  /* Windows: the DirectX hook's and WGC's shared textures (D3D11_TEXTURE and D3D12_RESOURCE NT handles) and their shared
+     fence, imported as a timeline semaphore (D3D12_FENCE handle), src/windows/dx/hook_source.h. Timeline semaphores are
+     asked for below, as on Linux */
+  const char *memoryWin32 = "VK_KHR_external_memory_win32", *semaphoreWin32 = "VK_KHR_external_semaphore_win32";
+  for (const char *o : {memoryWin32, semaphoreWin32})
+    if (has(o)) names.push_back(o);
+  win32External_ = has(memoryWin32) && has(semaphoreWin32);
+  if (!win32External_)
+    std::printf("[vulkan] %s lacks %s: the game's frames cannot be imported from the DirectX hook or Windows Graphics Capture\n",
+                devName_.c_str(), has(memoryWin32) ? semaphoreWin32 : memoryWin32);
+#else
   /* (v1.18) VK_KHR_external_semaphore_fd: the timeline shared with mako-fg-host (fgvideo.h) */
   const char *opt[] = {"VK_EXT_external_memory_dma_buf", "VK_EXT_image_drm_format_modifier",
                        "VK_KHR_external_memory_fd", "VK_EXT_queue_family_foreign", "VK_KHR_external_semaphore_fd"};
   for (const char *o : opt)
     if (has(o)) names.push_back(o);
+#endif
   /* (2.6.20) VK_EXT_external_memory_host: ordinary memory taken by its address. Two cards share no image, but both can take
      the same pages, so what one reads back the other uploads with no copy in between (weft_remote.h) */
   if (has(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME)) {
@@ -296,6 +313,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     f2.pNext = &hay;
     vkGetPhysicalDeviceFeatures2(phys_, &f2);
     f12.timelineSemaphore = hay.timelineSemaphore;
+    timeline_ = hay.timelineSemaphore == VK_TRUE;
   }
   f13.pNext = &f12;
   VkPhysicalDeviceVulkan11Features f11{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES};   /* (2.7.5) empty unless a module asks (below) */
@@ -411,6 +429,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   } else if (quiereAlta || quiereTR) {
     prioridadNota_ = "la tarjeta no ofrece VK_KHR_global_priority";
   }
+#ifndef _WIN32
   {
     /* The queue already has its priority, or it is not going to have it: the permission (CAP_SYS_NICE, from odysseyvk-priority) is not
        needed for anything else. It is dropped, and the process becomes readable again (/proc, debugger) like any other.
@@ -421,6 +440,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     std::memset(datos, 0, sizeof datos);
     if (held && ::geteuid() != 0 && syscall(SYS_capset, &cab, datos) == 0) prctl(PR_SET_DUMPABLE, 1, 0, 0, 0);
   }
+#endif
   if (rDev != VK_SUCCESS) {
     qci.pNext = nullptr;
     di.enabledExtensionCount = static_cast<uint32_t>(names.size());
@@ -563,7 +583,12 @@ static VkResult allocImportFd(VkDevice dev, VkImg &out, VkDeviceSize size, uint3
     VkImportMemoryFdInfoKHR imp{};
     imp.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR;
     imp.handleType = ht;
+#ifdef _WIN32
+    (void)srcFd;
+    imp.fd = -1;   /* no DMA-BUF on Windows: importImage refuses before this */
+#else
     imp.fd = ::dup(srcFd);
+#endif
     if (imp.fd < 0) {
       if (probados) *probados += "dup() del fd falló ";
       return VK_ERROR_INITIALIZATION_FAILED;
@@ -661,6 +686,11 @@ bool VkDev::canImport(const GpuFrame &f, VkFormat *fmt, std::string *err) const 
 
 bool VkDev::importImage(const GpuFrame &f, VkImg &out, std::string *err, bool exigirConsulta) {
   if (!ok()) return false;
+#ifdef _WIN32
+  (void)out, (void)exigirConsulta;
+  setErr("no DMA-BUF on Windows", err);
+  return false;
+#endif
   if (f.fd < 0) {
     setErr("el fotograma no trae DMA-BUF", err);
     return false;
@@ -712,8 +742,10 @@ bool VkDev::importImage(const GpuFrame &f, VkImg &out, std::string *err, bool ex
 
   /* The real size of the DMA-BUF buffer comes from the fd itself (PRIME ones carry st_size). */
   VkDeviceSize size = (VkDeviceSize)f.stride * (VkDeviceSize)f.h + (VkDeviceSize)f.offset;
+#ifndef _WIN32
   struct stat st;
   if (::fstat(f.fd, &st) == 0 && st.st_size > 0) size = (VkDeviceSize)st.st_size;
+#endif
 
   /* Image requirements: with modifier tiling the "2" variant has to be used, and a DMA-BUF's memory almost always has to be
      a dedicated allocation. */
@@ -763,6 +795,11 @@ bool VkDev::importImage(const GpuFrame &f, VkImg &out, std::string *err, bool ex
 /* Second attempt: import the DMA-BUF without telling the driver the modifier (OPTIMAL tiling). NVIDIA's drivers do not
    recognise the modifier KWin publishes, but sometimes accept the fd this way. */
 bool VkDev::importImageImplicit(const GpuFrame &f, VkImg &out, std::string *info, std::string *err) {
+#ifdef _WIN32
+  (void)out, (void)info;
+  setErr("no DMA-BUF on Windows", err);
+  return false;
+#endif
   if (!ok() || f.fd < 0) {
     setErr("no hay DMA-BUF que importar", err);
     return false;
@@ -812,8 +849,10 @@ bool VkDev::importImageImplicit(const GpuFrame &f, VkImg &out, std::string *info
     }
   }
   VkDeviceSize size = (VkDeviceSize)f.stride * (VkDeviceSize)f.h + (VkDeviceSize)f.offset;
+#ifndef _WIN32
   struct stat st;
   if (::fstat(f.fd, &st) == 0 && st.st_size > 0) size = (VkDeviceSize)st.st_size;
+#endif
   if (req.size > size) size = req.size;
 
   std::string probados2;
