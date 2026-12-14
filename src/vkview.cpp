@@ -8829,9 +8829,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         /* the anticheat check the launcher and the hook ask too (anticheat::hookAllowed): the game's executable, its
            Steam appid once known, VAC and the catalog, and SPATIALHUB_DX=0. Asked again only when the game or its appid
-           changes, since VAC reads Steam's whole appinfo.vdf */
+           changes, on a thread of its own: it may walk the game's folders, read thousands of appmanifests and Steam's whole
+           appinfo.vdf, which on a cold disk would stall the view as the game starts. Until its answer the hook is left out
+           (WGC gives the frames). An answer for a game no longer shown is waited for apart and dropped */
+        struct VerdictAsk {
+          long pid = 0;
+          std::string appid;
+          bool before = true;   /* the verdict applied before the ask, for the log */
+          std::future<anticheat::Verdict> answer;
+        };
         static long verdictPid = -1;
         static std::string verdictAppid;
+        static std::optional<VerdictAsk> verdictAsk;
+        static std::vector<std::future<anticheat::Verdict>> verdictsDropped;   /* a std::async future blocks when destroyed */
+        verdictsDropped.erase(std::remove_if(verdictsDropped.begin(), verdictsDropped.end(),
+                                             [](const std::future<anticheat::Verdict> &x) {
+                                               return x.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+                                             }),
+                              verdictsDropped.end());
         if (pid != verdictPid || ui.appJuego != verdictAppid) {
           verdictPid = pid, verdictAppid = ui.appJuego;
           std::string exe;
@@ -8849,13 +8864,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           /* a store ID that is not Steam's says nothing here: the core then finds the appid from the install folder */
           const std::string steamAppid = anticheat::isAppid(ui.appJuego) ? ui.appJuego : std::string();
-          const anticheat::Verdict v = pid > 0 || !steamAppid.empty() ? anticheat::hookAllowed(steamAppid, exe) : anticheat::Verdict{};
-          if (v.allowed != framesHookAllowed || pid > 0) {
-            std::printf("[frames] game process %ld%s%s: %s\n", pid, ui.appJuego.empty() ? "" : ", appid ", ui.appJuego.c_str(),
-                        v.allowed ? "the hook may give its frames" : ("the hook is left out, " + v.reason).c_str());
+          if (verdictAsk && verdictAsk->answer.valid()) verdictsDropped.push_back(std::move(verdictAsk->answer));
+          verdictAsk.reset();
+          if (pid > 0 || !steamAppid.empty()) {
+            verdictAsk.emplace();
+            verdictAsk->pid = pid, verdictAsk->appid = ui.appJuego, verdictAsk->before = framesHookAllowed;
+            verdictAsk->answer = std::async(std::launch::async, [steamAppid, exe] { return anticheat::hookAllowed(steamAppid, exe); });
+            framesHookAllowed = false;
+          } else {
+            framesHookAllowed = anticheat::Verdict{}.allowed;
+          }
+        }
+        if (verdictAsk && verdictAsk->answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+          const anticheat::Verdict v = verdictAsk->answer.get();
+          if (v.allowed != verdictAsk->before || verdictAsk->pid > 0) {
+            std::printf("[frames] game process %ld%s%s: %s\n", verdictAsk->pid, verdictAsk->appid.empty() ? "" : ", appid ",
+                        verdictAsk->appid.c_str(), v.allowed ? "the hook may give its frames" : ("the hook is left out, " + v.reason).c_str());
             std::fflush(stdout);
           }
           framesHookAllowed = v.allowed;
+          verdictAsk.reset();
         }
       }
     }
