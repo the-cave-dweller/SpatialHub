@@ -243,6 +243,7 @@ struct VkFns {
   PFN_vkDestroySemaphore destroySemaphore = nullptr;
   PFN_vkImportSemaphoreWin32HandleKHR importSemaphore = nullptr;
   PFN_vkGetMemoryWin32HandlePropertiesKHR handleProperties = nullptr;
+  PFN_vkGetSemaphoreCounterValue counterValue = nullptr;
 
   bool load(const VulkanDevice &vk) {
     if (!vk.instance || !vk.physical || !vk.device) return false;
@@ -269,10 +270,12 @@ struct VkFns {
     WGC_DEVICE(destroySemaphore, "vkDestroySemaphore");
     WGC_DEVICE(importSemaphore, "vkImportSemaphoreWin32HandleKHR");
     WGC_DEVICE(handleProperties, "vkGetMemoryWin32HandlePropertiesKHR");
+    WGC_DEVICE(counterValue, "vkGetSemaphoreCounterValue");
+    if (!counterValue) WGC_DEVICE(counterValue, "vkGetSemaphoreCounterValueKHR");
 #undef WGC_INSTANCE
 #undef WGC_DEVICE
     return properties2 && memoryProperties && createImage && destroyImage && imageRequirements && allocate && freeMemory &&
-           bindImage && createView && destroyView && createSemaphore && destroySemaphore && importSemaphore;
+           bindImage && createView && destroyView && createSemaphore && destroySemaphore && importSemaphore && counterValue;
   }
 };
 
@@ -1052,9 +1055,21 @@ bool WgcFrameSource::latest(uint64_t after, framesrc::Frame &out) {
     d.ring.release(s.seq);
     return false;
   }
+  /* The capture thread publishes a slot right after it submits the copy, so the copy usually has not run on the card yet. Such a
+     frame is not handed out: the wait on the fence would sit on the viewer's one queue, in front of the weave and the present,
+     while our D3D11 context waits for the game's time slice. It is taken on a later turn (or a newer one is), as the hook does */
+  const bool vulkanImage = d.haveVulkan && d.importedGen == d.gen.id;
+  if (vulkanImage) {
+    uint64_t reached = 0;
+    if (d.fn.counterValue(d.vk.device, d.fence, &reached) == VK_SUCCESS && reached < s.fenceValue) {
+      d.ring.release(s.seq);
+      d.st.notReady++;
+      return false;
+    }
+  }
   out = framesrc::Frame{};
   out.kind = framesrc::Kind::Wgc;
-  if (d.haveVulkan && d.importedGen == d.gen.id) {
+  if (vulkanImage) {
     out.image = d.images[slot], out.view = d.views[slot];
     out.wait = d.fence, out.waitValue = s.fenceValue;
     out.acquireFromExternal = true;

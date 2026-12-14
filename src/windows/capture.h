@@ -74,6 +74,7 @@ struct Stats {
   uint64_t skippedHeld = 0;    /* no free slot (the viewer held two) */
   uint64_t skippedIdle = 0;    /* the viewer did not want frames */
   uint64_t taken = 0;          /* handed to the viewer */
+  uint64_t notReady = 0;       /* turns that found the newest slot's copy not yet done on the card (taken a turn later) */
   uint64_t generations = 0;    /* sets of shared textures made (size or format changes) */
   double copyMeanMs = 0.0, copyP99Ms = 0.0, copyMaxMs = 0.0;   /* on the card, over the last 256 timed copies */
   uint64_t copiesTimed = 0;
