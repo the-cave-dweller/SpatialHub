@@ -2,6 +2,7 @@
 #include "efectos.h"
 
 #include "ajuste.h"
+#include "effects_core.h"   /* the platform-neutral part, shared with the Windows hook's runtime */
 #include "reescala_fx.h"   /* (v1.18) the .fx of the video upscaling */
 #include "util.h"
 
@@ -79,19 +80,7 @@ std::string carpeta() {
   return fs::is_directory(propia, ec) ? propia : std::string();
 }
 
-static std::vector<std::string> subcarpetas(const std::string &base) {
-  std::vector<std::string> v;
-  std::error_code ec;
-  if (!fs::is_directory(base, ec)) return v;
-  v.push_back(base);
-  for (fs::recursive_directory_iterator it(base, fs::directory_options::skip_permission_denied, ec), fin; it != fin;
-       it.increment(ec)) {
-    if (ec) break;
-    if (it->is_directory(ec)) v.push_back(it->path().string());
-  }
-  std::sort(v.begin() + 1, v.end());
-  return v;
-}
+static std::vector<std::string> subcarpetas(const std::string &base) { return core::folderTree(base); }
 std::vector<std::string> carpetasSombreadores() {
   const std::string c = carpeta();
   return c.empty() ? std::vector<std::string>{} : subcarpetas(c + "/Shaders");
@@ -102,15 +91,7 @@ std::vector<std::string> carpetasTexturas() {
 }
 
 std::map<std::string, std::string> disponibles() {
-  std::map<std::string, std::string> m;
-  for (const std::string &d : carpetasSombreadores()) {   /* Shaders/ first: the nearest one wins */
-    std::error_code ec;
-    for (const auto &e : fs::directory_iterator(d, ec)) {
-      if (!e.is_regular_file(ec) || e.path().extension() != ".fx") continue;
-      m.emplace(e.path().stem().string(), e.path().string());
-    }
-  }
-  return m;
+  return core::fxFiles(carpetasSombreadores());   /* Shaders/ first: the nearest one wins */
 }
 
 bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err) {
@@ -196,66 +177,13 @@ bool sacarDePapelera(const std::string &nombre, std::string *destino, std::strin
 }
 
 std::string rutaTextura(const std::string &nombre) {
-  if (!nombre.empty() && nombre[0] == '/') return fileExists(nombre) ? nombre : std::string();
-  for (const std::string &d : carpetasTexturas())
-    if (fileExists(d + "/" + nombre)) return d + "/" + nombre;
-  /* some packs leave them next to the shaders */
-  for (const std::string &d : carpetasSombreadores())
-    if (fileExists(d + "/" + nombre)) return d + "/" + nombre;
-  return {};
+  return core::findTexture(nombre, carpetasTexturas(), [] { return carpetasSombreadores(); }, [](const std::string &r) { return fileExists(r); });
 }
 
 /* ---- the settings ---- */
-const std::string *Efecto::valor(const std::string &clave) const {
-  for (const auto &kv : valores)
-    if (kv.first == clave) return &kv.second;
-  return nullptr;
-}
-void Efecto::fijar(const std::string &clave, const std::string &v) {
-  for (auto &kv : valores)
-    if (kv.first == clave) {
-      kv.second = v;
-      return;
-    }
-  valores.push_back({clave, v});
-}
-Efecto *Ajustes::buscar(const std::string &nombre) {
-  for (Efecto &e : lista)
-    if (e.nombre == nombre) return &e;
-  return nullptr;
-}
-bool Ajustes::algoQueAplicar() const {
-  if (!puestos) return false;
-  for (const Efecto &e : lista)
-    if (e.activo) return true;
-  return false;
-}
-
 EffectPartition partitionEffects(const std::vector<Efecto> &chain, EffectRoute inherited,
                                  const std::map<std::string, std::string> &gameFiles, const std::set<std::string> &depthEffects) {
-  EffectPartition plan;
-  std::set<std::string_view> gameNames;
-  for (const Efecto &effect : chain) {
-    if (!effect.activo) continue;
-    const EffectRoute requested = effect.route == EffectRoute::Inherit ? inherited : effect.route;
-    if (requested == EffectRoute::Game) {
-      const auto file = gameFiles.find(effect.nombre);
-      EffectRouteIssue issue = EffectRouteIssue::None;
-      if (depthEffects.count(effect.nombre)) issue = EffectRouteIssue::ViewerDepth;
-      else if (effect.nombre == kReescalado || file == gameFiles.end() || file->second.empty()) issue = EffectRouteIssue::GameUnavailable;
-      else if (!plan.viewer.empty()) issue = EffectRouteIssue::ChainOrder;
-      if (issue == EffectRouteIssue::None) {
-        plan.game.push_back(effect.nombre);
-        gameNames.insert(effect.nombre);
-        continue;
-      }
-      if (effect.route == EffectRoute::Game) return {{}, {}, issue, effect.nombre};
-    }
-    // Routes are keyed by effect name, including in older chains that list a name more than once.
-    if (gameNames.count(effect.nombre)) return {{}, {}, EffectRouteIssue::ChainOrder, effect.nombre};
-    plan.viewer.push_back(effect.nombre);
-  }
-  return plan;
+  return core::plan(chain, inherited, gameFiles, depthEffects);
 }
 
 Ajustes deFabrica() {
@@ -280,77 +208,10 @@ std::string rutaAjustes(const std::string &appid) {
   return rutaConfigOdyssey("effects") + "/" + (appid.empty() ? std::string("all") : appid) + ".conf";
 }
 
-static std::vector<std::string> partir(const std::string &s, char sep) {
-  std::vector<std::string> v;
-  std::string t;
-  std::stringstream ss(s);
-  while (std::getline(ss, t, sep))
-    if (!strTrim(t).empty()) v.push_back(strTrim(t));
-  return v;
-}
-
-/* (v1.18) a number from the file, with a point or a comma; `si_no` if it is not one */
-static float numeroDe(const std::string &v, float si_no) {
-  std::string t = v;
-  for (char &c : t)
-    if (c == ',') c = '.';
-  char *fin = nullptr;
-  const float x = std::strtof(t.c_str(), &fin);
-  return (fin && fin != t.c_str()) ? x : si_no;
-}
-
-static constexpr std::string_view effectRoutePrefix = "effectRoute[";
-
 static bool leerArchivo(const std::string &ruta, Ajustes &a) {
   std::ifstream f(ruta);
   if (!f) return false;
-  a = Ajustes{};
-  std::vector<std::string> orden, apagados;
-  std::map<std::string, Efecto> porNombre;
-  std::string l, beamTiming;
-  while (std::getline(f, l)) {
-    l = strTrim(l);
-    if (l.empty() || l[0] == '#') continue;
-    const size_t ig = l.find('=');
-    if (ig == std::string::npos) continue;
-    const std::string k = strTrim(l.substr(0, ig)), v = strTrim(l.substr(ig + 1));
-    if (k == "puestos") a.puestos = v == "si" || v == "1" || v == "true";
-    /* (v1.18) ShaderBeam (haz.h), before the «Effect.Value» part */
-    else if (k == "shaderbeam") {
-      a.haz.enabledChoice = true;
-      a.haz.puesto = v == "si" || v == "1" || v == "true";
-    }
-    else if (k == "shaderbeam.modo") a.haz.modo = v == "bfi" ? haz::BfiSimple : haz::Crt;
-    else if (k == "shaderbeam.hz") a.haz.hz = haz::topar(numeroDe(v, a.haz.hz), haz::kHzMin, haz::kHzMax);
-    else if (k == "shaderbeam.ganancia") a.haz.ganancia = haz::topar(numeroDe(v, a.haz.ganancia), haz::kGananciaMin, haz::kGananciaMax);
-    else if (k == "shaderbeam.gamma") a.haz.gamma = haz::topar(numeroDe(v, a.haz.gamma), haz::kGammaMin, haz::kGammaMax);
-    else if (k == "shaderbeam.barrido") a.haz.barrido = (int)haz::topar(numeroDe(v, (float)a.haz.barrido), 0.0f, 4.0f);
-    else if (k == "shaderbeam.auto") a.haz.automatico = !(v == "no" || v == "0" || v == "false");   /* (v1.70) */
-    else if (k == "shaderbeam.timing") beamTiming = v;
-    else if (k == "shaderbeam.monitor") a.haz.monitor = !(v == "no" || v == "0" || v == "false");   /* (v1.71) */
-    else if (k == "shaderbeam.depura") a.haz.depura = v == "si" || v == "1" || v == "true";
-    else if (k == "effects") orden = partir(v, ':');
-    else if (k == "disabledEffects") apagados = partir(v, ':');
-    else if (k.compare(0, effectRoutePrefix.size(), effectRoutePrefix) == 0 && k.back() == ']') {
-      const std::string name = k.substr(effectRoutePrefix.size(), k.size() - effectRoutePrefix.size() - 1);
-      if (!name.empty() && (v == "game" || v == "viewer"))
-        porNombre[name].route = v == "game" ? EffectRoute::Game : EffectRoute::Viewer;
-    }
-    else if (const size_t at = k.find('@'); at != std::string::npos && at > 0) porNombre[k.substr(0, at)].defs.push_back({k.substr(at + 1), v});
-    else if (const size_t pt = k.find('.'); pt != std::string::npos && pt > 0) porNombre[k.substr(0, pt)].valores.push_back({k.substr(pt + 1), v});
-    /* `CRT = /path/CRT.fx` (vkBasalt's way): the path is not needed, it is looked up by name in the folder */
-  }
-  if (beamTiming == "output" || beamTiming == "manual" || beamTiming == "bfi") {
-    a.haz.timingChoice = true;
-    a.haz.modo = beamTiming == "bfi" ? haz::BfiSimple : haz::Crt;
-    if (beamTiming != "bfi") a.haz.automatico = beamTiming == "output";
-  }
-  for (const std::string &n : orden) {
-    Efecto e = porNombre.count(n) ? porNombre[n] : Efecto{};
-    e.nombre = n;
-    e.activo = std::find(apagados.begin(), apagados.end(), n) == apagados.end();
-    a.lista.push_back(std::move(e));
-  }
+  core::parse(f, a);
   return true;
 }
 
@@ -401,38 +262,6 @@ static void refreshLayers(const std::string &appid) {
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err) {
   std::error_code ec;
   fs::create_directories(fs::path(ruta).parent_path(), ec);
-  std::ostringstream o;
-  o << "# OdysseyVK: the ReShade effects " << deQuien << " (written by the panel; like vkBasalt's)\n";
-  o << "puestos = " << (a.puestos ? "si" : "no") << "\n";
-  /* (v1.18) ShaderBeam (haz.h) */
-  {
-    char t[280];
-    if (a.haz.enabledChoice) o << "shaderbeam = " << (a.haz.puesto ? "si" : "no") << '\n';
-    if (a.haz.timingChoice) {
-      const char *timing = a.haz.modo == haz::BfiSimple ? "bfi" : a.haz.automatico ? "output" : "manual";
-      o << "shaderbeam.timing = " << timing << '\n';
-    }
-    std::snprintf(t, sizeof t, "shaderbeam.modo = %s\nshaderbeam.hz = %.1f\nshaderbeam.ganancia = %.2f\n"
-                               "shaderbeam.gamma = %.2f\nshaderbeam.barrido = %d\nshaderbeam.auto = %s\nshaderbeam.monitor = %s\n",
-                  a.haz.modo == haz::BfiSimple ? "bfi" : "crt", (double)a.haz.hz,
-                  (double)a.haz.ganancia, (double)a.haz.gamma, a.haz.barrido, a.haz.automatico ? "si" : "no", a.haz.monitor ? "si" : "no");
-    o << t;
-    if (a.haz.depura) o << "shaderbeam.depura = si\n";   /* the debug view: only written when on */
-  }
-  std::string orden, apagados;
-  for (const Efecto &e : a.lista) {
-    orden += (orden.empty() ? "" : ":") + e.nombre;
-    if (!e.activo) apagados += (apagados.empty() ? "" : ":") + e.nombre;
-  }
-  o << "effects = " << orden << "\n";
-  o << "disabledEffects = " << apagados << "\n";
-  for (const Efecto &e : a.lista) {
-    o << "\n# " << e.nombre << "\n";
-    if (e.route != EffectRoute::Inherit)
-      o << effectRoutePrefix << e.nombre << "] = " << (e.route == EffectRoute::Game ? "game" : "viewer") << '\n';
-    for (const auto &kv : e.valores) o << e.nombre << "." << kv.first << " = " << kv.second << "\n";
-    for (const auto &kv : e.defs) o << e.nombre << "@" << kv.first << " = " << kv.second << "\n";
-  }
   // Two editors may save different snapshots. Only a complete snapshot may replace the profile.
   std::string tmp = ruta + ".nuevo.XXXXXX";
   const int fd = ::mkstemp(tmp.data());
@@ -447,7 +276,7 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
     if (err) *err = "Could not open a temporary profile for " + ruta;
     return false;
   }
-  const std::string contents = o.str();
+  const std::string contents = core::text(deQuien, a);
   const bool written = std::fwrite(contents.data(), 1, contents.size(), file) == contents.size();
   const bool closed = std::fclose(file) == 0;
   if (!written || !closed) {
@@ -603,47 +432,13 @@ long long firma(const std::string &appid) {
 }
 
 /* ---- compiling ---- */
-/* __RESHADE__ like vkDaedalus's (6.8.0): the ReShade level whose contract the compiler fulfils */
+/* the viewer's macros (effects_core.h): Vulkan, the back buffer's size and the viewer's depth (255 = near, reversed, far plane
+   at 1000: shaders/efx_prof.frag) */
 static void macrosBase(reshadefx::preprocessor &pp, int ancho, int alto) {
-  pp.add_macro_definition("__RESHADE__", "60800");
-  pp.add_macro_definition("__RESHADE_PERFORMANCE_MODE__", "0");
-  pp.add_macro_definition("__RESHADE_PERMUTATION__", "0");
-  pp.add_macro_definition("__RENDERER__", "0x20000");   /* Vulkan */
-  pp.add_macro_definition("__VENDOR__", "0x10de");
-  pp.add_macro_definition("__DEVICE__", "0");
-  pp.add_macro_definition("__APPLICATION__", "0");
-  pp.add_macro_definition("BUFFER_WIDTH", std::to_string(ancho));
-  pp.add_macro_definition("BUFFER_HEIGHT", std::to_string(alto));
-  pp.add_macro_definition("BUFFER_RCP_WIDTH", "(1.0 / BUFFER_WIDTH)");
-  pp.add_macro_definition("BUFFER_RCP_HEIGHT", "(1.0 / BUFFER_HEIGHT)");
-  pp.add_macro_definition("BUFFER_COLOR_FORMAT", "28");   /* rgba8 */
-  pp.add_macro_definition("BUFFER_COLOR_DEPTH", "8");
-  pp.add_macro_definition("BUFFER_COLOR_BIT_DEPTH", "8");
-  pp.add_macro_definition("BUFFER_COLOR_SPACE", "1");     /* srgb */
-  /* The depth: the viewer's, 255 = near. With IS_REVERSED, 1 - d, and with the far plane at 1 ReShade.fxh's linearisation
-     (d / (F - d (F - 1))) leaves it as it is: 0 near, 1 far, as each effect expects */
-  pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_REVERSED", "1");
-  pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_UPSIDE_DOWN", "0");
-  pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_MIRRORED", "0");
-  pp.add_macro_definition("RESHADE_DEPTH_INPUT_IS_LOGARITHMIC", "0");
-  pp.add_macro_definition("RESHADE_DEPTH_LINEARIZATION_FAR_PLANE", "1000.0");   /* ReShade's default: see shaders/efx_prof.frag */
-  pp.add_macro_definition("RESHADE_DEPTH_MULTIPLIER", "1");
-  pp.append_string("#define tex2Doffset(s, coords, offset) tex2D(s, coords, offset)\n"
-                   "#define tex2Dlodoffset(s, coords, offset) tex2Dlod(s, coords, offset)\n"
-                   "#define tex2DgatherRoffset(s, coords, offset) tex2DgatherR(s, coords, offset)\n"
-                   "#define tex2DgatherGoffset(s, coords, offset) tex2DgatherG(s, coords, offset)\n"
-                   "#define tex2DgatherBoffset(s, coords, offset) tex2DgatherB(s, coords, offset)\n"
-                   "#define tex2DgatherAoffset(s, coords, offset) tex2DgatherA(s, coords, offset)\n"
-                   "#define tex2Dgather(s, t, c) tex2Dgather##c(s, t)\n"
-                   "#define tex2Dgatheroffset(s, t, o, c) tex2Dgather##c(s, t, o)\n"
-                   "#define tex2Dgather0 tex2DgatherR\n"
-                   "#define tex2Dgather1 tex2DgatherG\n"
-                   "#define tex2Dgather2 tex2DgatherB\n"
-                   "#define tex2Dgather3 tex2DgatherA\n"
-                   "#define ddx_fine(x) ddx(x)\n"
-                   "#define ddy_fine(x) ddy(x)\n"
-                   "#define ddx_coarse(x) ddx(x)\n"
-                   "#define ddy_coarse(x) ddy(x)\n");
+  core::MacroInput in;
+  in.renderer = core::kRendererVulkan, in.width = ancho, in.height = alto;
+  for (const auto &[name, value] : core::baseMacros(in)) pp.add_macro_definition(name, value);
+  pp.append_string(core::kMacroText);
 }
 
 /* preprocess and parse: the module (with or without SPIR-V) */

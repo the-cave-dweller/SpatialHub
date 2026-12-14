@@ -60,8 +60,19 @@ struct Efecto {
   bool activo = true;   /* its pill */
   std::vector<std::pair<std::string, std::string>> valores;   /* «Gamma» → «2.493», «Angle[0]» → «0.005» */
   std::vector<std::pair<std::string, std::string>> defs;      /* «PI» → «3.1415927» (the effect's #define) */
-  const std::string *valor(const std::string &clave) const;
-  void fijar(const std::string &clave, const std::string &v);
+  const std::string *valor(const std::string &clave) const {
+    for (const auto &kv : valores)
+      if (kv.first == clave) return &kv.second;
+    return nullptr;
+  }
+  void fijar(const std::string &clave, const std::string &v) {
+    for (auto &kv : valores)
+      if (kv.first == clave) {
+        kv.second = v;
+        return;
+      }
+    valores.push_back({clave, v});
+  }
   EffectRoute route = EffectRoute::Inherit;
 };
 struct Ajustes {
@@ -69,8 +80,17 @@ struct Ajustes {
   std::vector<Efecto> lista;     /* in the order they are applied */
   bool propio = false;           /* (when reading) they come from the game's file, not from everybody's */
   haz::Ajustes haz;              /* (v1.18) ShaderBeam (haz.h): it is not a ReShade effect, it runs in the weave on every refresh */
-  Efecto *buscar(const std::string &nombre);
-  bool algoQueAplicar() const;
+  Efecto *buscar(const std::string &nombre) {
+    for (Efecto &e : lista)
+      if (e.nombre == nombre) return &e;
+    return nullptr;
+  }
+  bool algoQueAplicar() const {
+    if (!puestos) return false;
+    for (const Efecto &e : lista)
+      if (e.activo) return true;
+    return false;
+  }
 };
 
 enum class EffectRouteIssue { None, GameUnavailable, ViewerDepth, ChainOrder };
