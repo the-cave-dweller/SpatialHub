@@ -472,7 +472,7 @@ captures. CTest on Windows: `core-check`, `depth_pick`, `frame_source`, `shared_
   Today the viewer would present through Vulkan's swapchain, which does not pace on NVIDIA's Windows default.
 - **W3 steps 2-3**: the hook's reduced depth in the shared slot and the fence-driven drain. HDR sources are clipped to 8 bits
   until Weft has an FP16 variant.
-- **UI and panel (M8)**: `spatialhub-panel`, the hub, overlay, tray, toasts, shortcuts, controllers; Native depth greyed out
+- ~~**UI and panel (M8)**~~: `spatialhub-panel` builds on `claude/windows-ui` (see «The hub and panel on Windows (M8)» below); still left: tray, toasts, shortcuts; Native depth greyed out
   with `Verdict.reason` under anticheat.
 - **Service (M7)**: `spatialhub service` from the HKCU `Run` key, single instance.
 - **Installer and update (M7)**: Inno Setup, the release assets, `spatialhub update`. The CI artifact does not carry
@@ -519,6 +519,52 @@ waits for the SR+ protocol to leave `src/posix/lens.cpp`), the scaler, the monit
 controllers, global shortcuts, MPRIS, the settings panel and hub (M8), video previews (ffmpeg through a pipe), Steam's running
 games for «close and apply», head tracking (OpenCV, the cameras), the neural plugin's Windows module name (M4), the DXGI
 presenter (W2: today Vulkan's swapchain), and nothing of it has run on a card: only CI builds it.
+
+## The hub and panel on Windows (M8, `claude/windows-ui`, 2026-12-14)
+
+`spatialhub-panel.exe` is Linux's panel: `panel_main.cpp`, `panel_ajustes.cpp`, `preferencias.cpp` and the hub's drawing in `vkui.cpp`,
+with the same pages, the Games library, the controller's wheel (`--pad-wheel`) and the same Spanish strings. The pill and the HUD were
+already the viewer's (M1); the viewer now starts the panel beside itself (`abrirPanelDeAjustes`). What is Windows' own:
+
+| Seam | Windows | Where |
+|---|---|---|
+| `overlay.h` (card, wheel, panel, veil) | layered, topmost, non-activating windows; the Hud paints on the processor into a premultiplied bitmap given to `UpdateLayeredWindowIndirect`, only the part that changed; transparent pixels let the mouse through; the veil is a whole-monitor window at an opacity of 1/255 (its clicks are `kClicFuera`). The panel's pointer (tabs, tiles and cards dragged, sliders, the list's bar, the letters, the window moved and resized) follows `linux/overlay.cpp` step for step; keys are named as xkb names them, with what they type | `src/windows/overlay.cpp` |
+| `wm.h` (windows) | `EnumWindows`: process, title, place, states; the id is the handle as a number (`capture3d --uuid`); a Steam game is `steam_app_<appid>` (its executable under a library's `steamapps\common\<installdir>`), so per-game settings are found by the same id as under Proton; `excludeOwnFromCapture` is `WDA_EXCLUDEFROMCAPTURE` | `src/windows/wm.cpp` |
+| monitors (`pantallas::lista`) | `QueryDisplayConfig`'s active paths: the GDI name as the connector (`DISPLAY1`), the friendly name, place, size, refresh, DPI, and the EDID from the monitor's device key, so per-monitor settings keep their EDID keys | `src/windows/displays.cpp` |
+| `gamepad.h` | XInput's four slots, Guide through `XInputGetStateEx` (ordinal 100); the same `Edges`, stick directions, trigger hysteresis, bindings and A/B swap; no exclusive mode on Windows, so `grab` is only noted | `src/windows/gamepad.cpp`, `src/xinput_pad.h` |
+| Steam's library | the registry's Steam folder, `libraryfolders.vdf`, the appmanifests, the covers in `appcache\librarycache` (folder per game, hash folders, the older flat `<appid>_library_600x900.jpg`), and the games added by hand (`userdata\<user>\config\shortcuts.vdf`, binary) with their grid covers, listed by the 64-bit id Steam starts them with. The parser is shared with Linux (`juegosSteam`); covers decode through WIC | `src/game_library.h`, `src/windows/game_library.cpp` |
+| launching | `steam://rungameid/<id>` through the shell; a game whose settings want what the hook brings (its own depth, effects in the game, Weft) gets `"…\spatialhub-dx-launch.exe" [--effects] %command%` in its Steam launch options (Windows' Steam takes no `NAME=value` words), and the launcher asks `anticheat::hookAllowed` itself. Integraciones finds Steam's folder in the registry and Steam running as `steam.exe` | `src/integraciones.cpp`, `src/dx_launch_line.h` |
+| panel requests (close, wake, toggle) | named events of the session instead of SIGTERM, SIGUSR1, SIGUSR2 | `src/panel_ajustes.cpp`, `plataforma.h` |
+| helpers (curl, the extractor) | `posix_spawn`/`waitpid` in the POSIX shim (`CreateProcessW`) | `src/windows/posix_compat.*` |
+| Plasma's features (video wallpapers, screen savers, lock screen, KWin's keyboard), the service manager, the webcam list | «not here»: the hub greys or leaves them out, as on a Linux desktop without KDE | `src/windows/stubs/` |
+
+A GUI program (no console window): started from the desktop, its output goes to `%LOCALAPPDATA%\spatialhub\odysseyvk\panel.log`.
+
+### Roles
+
+`role = auto | viewer | provider | off` in `serve.conf`, `SPATIALHUB_ROLE` over it (`src/vm_role.h`, the coexistence design). `viewer` is
+everything, as on Linux (bare-metal Windows runs camera tracking, depth, Weft, effects and the weave itself); `provider` is the game's side
+for a Linux SpatialHub that shows the VM's screen: no interface, no presenter, no capture, lens/scaler/camera closed, the hook and its
+anticheat check on; `off` is nothing. `auto` gives provider only for a detected virtual machine: another hypervisor's vendor (also KVM
+behind Hyper-V's enlightenments, CPUID 0x40000100), a virtual machine's firmware strings, or Guesthouse's guest agent. Windows' own
+hypervisor (memory integrity) and a machine with only remote displays stay viewer. `spatialhub-panel role` prints the decision and why;
+the panel exits without an interface in provider and off. The viewer's own gate (presenter, capture) is `vmrole::here()` for the
+presenter's branch to call. The VM-specific interface (the Linux hub talking to the guest) is not written: its design is separate.
+
+### Tests
+
+CTest on Windows (and the same `tools/test_*.sh` on Linux, without a display): `game_library` (fixtures in
+`tools/fixtures/steam_library`, the binary `shortcuts.vdf` built by the test), `vm_role` (every case, plus what the runner is detected
+as, printed), `xinput_pad`, `dx_launch_line`; and `panel_version`, `panel_role`, `panel_games` (the whole panel on the Games tab over the
+fixtures' Steam, painted and dumped to a PNG by its script, then closed).
+
+### Not working on Windows yet
+
+The covers at rest and the controller's carousel in Juegos (their layer: the panel stays as it is), the desktop's depth beam, the pad
+window frame, the compositor's blur and appearance (the panel animates by repainting); the tray icon, toasts, global shortcuts
+(`RegisterHotKey`), media keys; non-XInput controllers (GameInput or SDL); webcams and head tracking; the other stores (Heroic, Lutris
+and Faugus are Linux's; Epic, GOG and EA manifests on Windows are not read yet); `spatialhub report capture`, `headstream`, the HDR screen
+test and plugin updates (Linux's CLI); and none of it has run on a display: only CI builds it.
 
 ## What is left, in order
 
@@ -604,6 +650,10 @@ Written (see «M5 — our own DirectX hook» above for the design and the step-b
 - [ ] `spatialhub-panel` opens on the 3D monitor without taking the focus; the card and veil show over a game.
 - [ ] Tray icon, toasts, global shortcuts, controller navigation and media pause work.
 - [ ] Features Windows does not have yet show gray, with the reason.
+- [ ] Juegos lists the Steam games of every library and the games added to Steam by hand, with their covers; a cover starts its game
+      through Steam, and a game with its own depth on gets the hook's launcher in its Steam launch options.
+- [ ] The Odyssey and the CRT show in the panel's monitor chips with their names; per-monitor settings keep their place.
+- [ ] In the Guesthouse VM, `spatialhub-panel role` says `provider (auto)` and the panel does not open; on bare metal, `viewer`.
 
 ## Coordination with Codex
 
