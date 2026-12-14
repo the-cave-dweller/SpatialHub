@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <optional>
 
 namespace {
@@ -224,7 +225,8 @@ ProfundidadJuego::~ProfundidadJuego() { cerrar(); }
 
 void ProfundidadJuego::cerrar() {
 #ifdef _WIN32
-  region_.reset();
+  delete region_;
+  region_ = nullptr;
 #else
   if (base_) munmap(base_, tam_);
   if (fd_ >= 0) ::close(fd_);
@@ -252,7 +254,7 @@ bool ProfundidadJuego::abrir() {
   unsigned number = 0;
   if (!liveSection(*region, &number)) return false;
   base_ = region->data(), tam_ = (size_t)region->size(), inodo_ = number;
-  region_ = std::move(region);
+  region_ = region.release();
   return true;
 }
 #else

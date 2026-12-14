@@ -129,7 +129,8 @@ inline int usleep(unsigned long us) {
 
 /* struct stat with POSIX's nanosecond times (st_mtim, st_ctim, st_atim: whole seconds on Windows), for stat, fstat and
    lstat: the common code compares them to see a file changed. Declared before the names are taken, like the rest */
-struct spatialhub_stat : public ::_stat64 {
+typedef struct _stat64 spatialhub_stat_base;   /* the struct: the name alone is its function, which hides it */
+struct spatialhub_stat : public spatialhub_stat_base {
   struct timespec st_atim, st_mtim, st_ctim;
 };
 inline int spatialhub_fill_stat(int result, spatialhub_stat *st) {

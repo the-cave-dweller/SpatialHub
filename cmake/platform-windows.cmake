@@ -113,7 +113,8 @@ target_include_directories(spatialhub_core PUBLIC src ${SP_DIR})
 target_compile_definitions(spatialhub_core PUBLIC ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
 target_link_libraries(spatialhub_core PUBLIC Vulkan::Headers reshadefx)
 # the POSIX names of the common code (see the head of this file): the core's files and the viewer's
-set(_spatialhub_posix_compat "/FI${CMAKE_SOURCE_DIR}/src/windows/posix_compat.h")
+# (/bigobj: vkview.cpp's sections outgrow the default object format)
+set(_spatialhub_posix_compat "/FI${CMAKE_SOURCE_DIR}/src/windows/posix_compat.h" /bigobj)
 target_compile_options(spatialhub_core PRIVATE ${_spatialhub_posix_compat})
 target_include_directories(spatialhub_core BEFORE PRIVATE src/windows/posix_include)
 

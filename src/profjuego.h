@@ -10,7 +10,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <string>
 #include <vector>
 
@@ -124,7 +123,7 @@ private:
   size_t tam_ = 0;
   uint64_t inodo_ = 0;
 #ifdef _WIN32
-  std::unique_ptr<shregion::Region> region_;
+  shregion::Region *region_ = nullptr;   /* owned; complete only in profjuego.cpp, so no unique_ptr in this header */
 #endif
   uint64_t ultimoSeq_ = 0;
   bool porUso_ = false, flat_ = false;
