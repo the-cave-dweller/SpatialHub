@@ -1,42 +1,20 @@
 /* fx_runtime_d3d11.cpp — our ReShade FX runtime on D3D11 (fx_runtime_d3d11.h). Written from scratch on reshadefx's module
-   description; the parts that are not D3D11 are the viewer's own (effects_core.h, effects_compile.h, effects_uniforms.h).
-   Windows only. */
+   description; what is not D3D11 is shared with the D3D9 runtime (fx_common.h) and the viewer (effects_core.h,
+   effects_compile.h, effects_uniforms.h). Windows only. */
 #include "fx_runtime_d3d11.h"
 
 #include "formats.h"
+#include "fx_common.h"
 
-#include "../../effects_compile.h"
-#include "../../effects_uniforms.h"
-
-#include <d3dcompiler.h>
-#include <wincodec.h>
-
-#include <atomic>
-#include <chrono>
-#include <filesystem>
-#include <fstream>
-#include <map>
 #include <random>
 #include <thread>
 
 namespace dxhook {
 namespace {
 
-namespace fs = std::filesystem;
 using reshadefx::effect_module;
-
-using D3DCompileFn = HRESULT(WINAPI *)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO *, ID3DInclude *, LPCSTR, LPCSTR, UINT, UINT,
-                                       ID3DBlob **, ID3DBlob **);
-
-D3DCompileFn compiler() {
-  static D3DCompileFn fn = [] {
-    HMODULE m = LoadLibraryW(L"d3dcompiler_47.dll");
-    return m ? (D3DCompileFn)(void *)GetProcAddress(m, "D3DCompile") : nullptr;
-  }();
-  return fn;
-}
-
-double nowS() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+using fx::Built;
+using fx::Job;
 
 /* ---- what reshadefx describes, as D3D11 takes it ---- */
 struct TexFormat {
@@ -82,110 +60,10 @@ D3D11_BLEND blendOf(reshadefx::blend_factor b) {
   }
   return D3D11_BLEND_ONE;
 }
-const reshadefx::annotation *annotation(const std::vector<reshadefx::annotation> &v, const char *n) {
-  return efectos::uniforms::annotation(v, n);
-}
 int textureIndex(const effect_module &m, const std::string &name) {
   for (size_t i = 0; i < m.textures.size(); i++)
     if (m.textures[i].unique_name == name) return (int)i;
   return -1;
-}
-
-/* an image file (a LUT, a noise texture) as RGBA8, through the Windows Imaging Component */
-bool loadImage(const std::string &path, std::vector<uint8_t> &rgba, uint32_t &w, uint32_t &h) {
-  Com<IWICImagingFactory> wic;
-  if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, __uuidof(IWICImagingFactory), wic.putVoid()))) return false;
-  Com<IWICBitmapDecoder> dec;
-  Com<IWICBitmapFrameDecode> frame;
-  Com<IWICFormatConverter> conv;
-  if (FAILED(wic->CreateDecoderFromFilename(wide(path).c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, dec.put())) ||
-      FAILED(dec->GetFrame(0, frame.put())) || FAILED(wic->CreateFormatConverter(conv.put())) ||
-      FAILED(conv->Initialize(frame.get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)))
-    return false;
-  UINT iw = 0, ih = 0;
-  conv->GetSize(&iw, &ih);
-  if (!iw || !ih || iw > 16384 || ih > 16384) return false;
-  rgba.resize((size_t)iw * ih * 4);
-  if (FAILED(conv->CopyPixels(nullptr, iw * 4, (UINT)rgba.size(), rgba.data()))) return false;
-  w = iw, h = ih;
-  return true;
-}
-
-/* ---- what the compile thread makes ---- */
-struct Built {
-  std::string name;
-  efectos::Efecto settings;
-  efectos::core::Compiled compiled;
-  std::map<std::string, Com<ID3DBlob>> bytecode;   /* entry point → DXBC */
-  std::map<int, std::vector<uint8_t>> images;      /* module texture → RGBA8 of its `source` file */
-  std::map<int, std::pair<uint32_t, uint32_t>> imageSizes;
-  std::string error;
-};
-struct Job {
-  std::string key;
-  int w = 0, h = 0;
-  bool reversed = false;
-  unsigned colorFormat = 28;   /* the back buffer's, as BUFFER_COLOR_FORMAT */
-  int colorBits = 8;
-  std::vector<efectos::Efecto> list;
-  std::vector<std::string> includeFolders, textureFolders;
-  std::vector<std::shared_ptr<Built>> built;
-  std::atomic<bool> ready{false};
-};
-
-void compileJob(const std::shared_ptr<Job> &job, const std::map<std::string, std::string> &files) {
-  const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-  for (const efectos::Efecto &e : job->list) {
-    auto b = std::make_shared<Built>();
-    b->name = e.nombre, b->settings = e;
-    const auto file = files.find(e.nombre);
-    if (file == files.end()) {
-      b->error = "not in the effects folder";
-      job->built.push_back(b);
-      continue;
-    }
-    efectos::core::MacroInput in;
-    in.renderer = efectos::core::kRendererD3D11, in.width = job->w, in.height = job->h, in.depthReversed = job->reversed;
-    in.colorFormat = job->colorFormat, in.colorBits = job->colorBits;
-    auto gen = efectos::core::hlslGenerator();
-    b->compiled = efectos::core::compile(file->second, in, e.defs, job->includeFolders, *gen);
-    if (!b->compiled.ok) {
-      b->error = b->compiled.error.substr(0, 300);
-      job->built.push_back(b);
-      continue;
-    }
-    const D3DCompileFn d3dCompile = compiler();
-    for (const auto &[entry, type] : b->compiled.module.entry_points) {
-      if (type == reshadefx::shader_type::compute) continue;
-      const std::string &code = b->compiled.code[entry];
-      Com<ID3DBlob> blob, errors;
-      const char *target = type == reshadefx::shader_type::vertex ? "vs_5_0" : "ps_5_0";
-      if (!d3dCompile || FAILED(d3dCompile(code.data(), code.size(), e.nombre.c_str(), nullptr, nullptr, entry.c_str(), target,
-                                           D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, blob.put(), errors.put()))) {
-        b->error = d3dCompile ? std::string("HLSL of ") + entry + ": " +
-                                    (errors ? std::string((const char *)errors->GetBufferPointer(), errors->GetBufferSize()).substr(0, 300) : "")
-                              : "no d3dcompiler_47.dll";
-        break;
-      }
-      b->bytecode[entry] = blob;
-    }
-    const effect_module &m = b->compiled.module;
-    for (size_t t = 0; t < m.textures.size() && b->error.empty(); t++)
-      if (const auto *src = annotation(m.textures[t].annotations, "source")) {
-        auto exists = [](const std::string &p) {
-          std::error_code ec;
-          return fs::is_regular_file(p, ec);
-        };
-        const std::string path = efectos::core::findTexture(src->value.string_data, job->textureFolders,
-                                                            [&] { return job->includeFolders; }, exists);
-        uint32_t w = 0, h = 0;
-        if (path.empty() || !loadImage(path, b->images[(int)t], w, h)) b->error = "texture " + src->value.string_data + " missing or unreadable";
-        else b->imageSizes[(int)t] = {w, h};
-      }
-    job->built.push_back(b);
-  }
-  if (SUCCEEDED(co)) CoUninitialize();
-  job->ready = true;
 }
 
 /* ---- the context's state our passes change, put back as the game left it ---- */
@@ -295,14 +173,7 @@ struct FxRuntimeD3D11::Impl {
   };
 
   ID3D11Device *device = nullptr;   /* the one the objects below were made on */
-  /* the settings, read again when their file changes */
-  efectos::Ajustes settings;
-  fs::file_time_type stamp{};
-  std::string settingsPath;
-  double lastCheck = -10.0;
-  std::vector<efectos::Efecto> chain;   /* the effects routed to the game, in order */
-  std::map<std::string, std::string> files;
-  std::vector<std::string> includeFolders, textureFolders;
+  fx::Chain chain;                  /* the settings and the effects routed to the game */
   bool depthWanted = false;
   /* the compile job and the built chain */
   std::shared_ptr<Job> job;
@@ -322,65 +193,21 @@ struct FxRuntimeD3D11::Impl {
   };
   Timing timing[4];
   int timingNext = 0;
-  double gpuSum = 0.0, cpuSum = 0.0;
-  uint32_t gpuCount = 0, cpuCount = 0;
+  fx::Cost cost;
   std::mt19937 rng{12345};
   bool loggedFormat = false;
 
   /* ---- settings ---- */
   void readSettings() {
-    const double t = nowS();
-    if (t - lastCheck < 1.0) return;
-    lastCheck = t;
-    const Settings &cfg = dxhook::settings();
-    std::string path;
-    for (const std::string &id : {cfg.appid, std::string()}) {
-      const std::string p = cfg.configDir + "/effects/" + (id.empty() ? std::string("all") : id) + ".conf";
-      std::error_code ec;
-      if (fs::is_regular_file(p, ec)) {
-        path = p;
-        break;
-      }
-    }
-    std::error_code ec;
-    const fs::file_time_type now = path.empty() ? fs::file_time_type{} : fs::last_write_time(path, ec);
-    if (path == settingsPath && now == stamp) return;
-    settingsPath = path, stamp = now;
-    settings = efectos::Ajustes{};
-    if (!path.empty()) {
-      std::ifstream in(fs::path(wide(path)));
-      efectos::core::parse(in, settings);
-    }
-    includeFolders = efectos::core::folderTree(cfg.effectsFolder + "/Shaders");
-    textureFolders = efectos::core::folderTree(cfg.effectsFolder + "/Textures");
-    files = efectos::core::fxFiles(includeFolders);
-    chain.clear();
-    if (settings.algoQueAplicar()) {
-      /* the hook was launched with the game's route at «game» (SPATIALHUB_DX_EFFECTS=game); our runtime has the depth, so no
-         effect is held back for it */
-      const efectos::EffectPartition plan = efectos::core::plan(settings.lista, efectos::EffectRoute::Game, files, {});
-      if (!plan.valid()) log("effects: the route plan stops at %s", plan.effect.c_str());
-      for (const std::string &n : plan.game)
-        if (const efectos::Efecto *e = settings.buscar(n)) chain.push_back(*e);
-    }
+    if (!chain.read()) return;
     /* values change without compiling: the next frame carries them */
     for (Effect &e : effects)
-      for (const efectos::Efecto &s : chain)
+      for (const efectos::Efecto &s : chain.list)
         if (s.nombre == e.built->name) {
           e.built->settings = s;
           efectos::uniforms::fillValues(e.data, e.built->compiled.module, s);
           e.dirty = true;
         }
-    log("effects in the game: %zu from %s", chain.size(), path.empty() ? "(no settings file)" : path.c_str());
-  }
-  std::string keyFor(int w, int h, bool reversed, DXGI_FORMAT family) const {
-    if (chain.empty()) return {};
-    std::string k = std::to_string(w) + "x" + std::to_string(h) + (reversed ? "r" : "n") + "f" + std::to_string((unsigned)family);
-    for (const efectos::Efecto &e : chain) {
-      k += "|" + e.nombre;
-      for (const auto &d : e.defs) k += "@" + d.first + "=" + d.second;
-    }
-    return k;
   }
 
   /* ---- device objects ---- */
@@ -557,13 +384,9 @@ struct FxRuntimeD3D11::Impl {
         continue;
       tm.pending = false;
       if (dj.Disjoint || !dj.Frequency || t1q < t0q) continue;
-      gpuSum += (double)(t1q - t0q) * 1000.0 / (double)dj.Frequency, gpuCount++;
+      cost.gpu((double)(t1q - t0q) * 1000.0 / (double)dj.Frequency);
     }
-    if (cpuCount >= 600) {
-      log("effects: %.3f ms a frame on the card, %.3f ms on the processor (average of %u frames)", gpuCount ? gpuSum / gpuCount : -1.0,
-          cpuSum / cpuCount, cpuCount);
-      gpuSum = cpuSum = 0.0, gpuCount = cpuCount = 0;
-    }
+    cost.maybeLog();
   }
   /* the slot this frame's queries go in, or null while it still waits for the card */
   Timing *startTiming(ID3D11DeviceContext *c) {
@@ -587,7 +410,7 @@ struct FxRuntimeD3D11::Impl {
     const auto cpuStart = std::chrono::steady_clock::now();
     readTimings(c);
     Timing *tm = startTiming(c);
-    const double t = nowS();
+    const double t = fx::nowS();
     if (t0 < 0.0) t0 = t;
     efectos::uniforms::Frame fr;
     fr.sinceStart = t - t0, fr.delta = last < 0.0 ? 1.0 / 60.0 : std::max(0.0, t - last), fr.count = ++frames, fr.depthReady = depth != nullptr;
@@ -661,7 +484,7 @@ struct FxRuntimeD3D11::Impl {
       c->End(tm->disjoint.get());
       tm->pending = true;
     }
-    cpuSum += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStart).count(), cpuCount++;
+    cost.cpu(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - cpuStart).count());
   }
 };
 
@@ -673,7 +496,7 @@ bool FxRuntimeD3D11::wantsDepth() const { return d_->depthWanted && !d_->effects
 void FxRuntimeD3D11::release() {
   d_->effects.clear();
   for (Impl::Timing &tm : d_->timing) tm = Impl::Timing{};
-  d_->gpuSum = d_->cpuSum = 0.0, d_->gpuCount = d_->cpuCount = 0;
+  d_->cost.reset();
   d_->a = Impl::Tex{}, d_->b = Impl::Tex{};
   d_->raster.reset(), d_->noDepth.reset();
   d_->builtKey.clear();
@@ -693,7 +516,7 @@ void FxRuntimeD3D11::run(ID3D11Device *device, ID3D11DeviceContext *context, ID3
     d.loggedFormat = true;
     return;
   }
-  const std::string key = d.keyFor((int)bd.Width, (int)bd.Height, depthReversed, cf.family);
+  const std::string key = d.chain.keyFor((int)bd.Width, (int)bd.Height, depthReversed, (unsigned)cf.family);
   if (key.empty()) {
     if (!d.effects.empty()) release(), d.device = device;
     return;
@@ -705,12 +528,12 @@ void FxRuntimeD3D11::run(ID3D11Device *device, ID3D11DeviceContext *context, ID3
   }
   if (key != d.builtKey && !d.job) {
     auto j = std::make_shared<Job>();
-    j->key = key, j->w = (int)bd.Width, j->h = (int)bd.Height, j->reversed = depthReversed, j->list = d.chain;
+    j->key = key, j->w = (int)bd.Width, j->h = (int)bd.Height, j->reversed = depthReversed, j->list = d.chain.list;
     /* BUFFER_COLOR_FORMAT and BUFFER_COLOR_BIT_DEPTH as ReShade gives them: the back buffer's typed format */
     j->colorFormat = (unsigned)cf.copy, j->colorBits = cf.family == DXGI_FORMAT_R10G10B10A2_TYPELESS ? 10 : 8;
-    j->includeFolders = d.includeFolders, j->textureFolders = d.textureFolders;
+    j->includeFolders = d.chain.includeFolders, j->textureFolders = d.chain.textureFolders;
     d.job = j;
-    std::thread([j, files = d.files] { compileJob(j, files); }).detach();
+    std::thread([j, files = d.chain.files] { fx::compileJob(j, files); }).detach();
   }
   if (d.effects.empty() || d.builtKey != key || d.a.w != bd.Width || d.a.h != bd.Height || d.backFamily != cf.family) return;
   d.draw(context, backBuffer, depth);
