@@ -24,7 +24,9 @@
 #include "json_mini.h"
 #include "util.h"
 
-extern char **environ;
+#ifndef _WIN32
+extern char **environ;   /* (Windows: the POSIX shim's, src/windows/posix_compat.h) */
+#endif
 
 namespace accounts {
 
