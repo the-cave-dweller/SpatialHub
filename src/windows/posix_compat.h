@@ -3,7 +3,7 @@
    of the core, so the common files keep their calls and only put `#ifndef _WIN32` around the POSIX headers they include.
 
    What is here does the same thing on both systems, or the nearest that is harmless: names (ssize_t, pid_t, strcasecmp,
-   localtime_r, O_CLOEXEC, getuid, fsync, timegm), the access() modes, mkstemp, mkdir with a mode, readdir, kill, stat
+   localtime_r, O_CLOEXEC, getuid, fsync, timegm, popen), the access() modes, mkstemp, mkdir with a mode, readdir, kill, stat
    with st_mtim, a monotonic clock_gettime on QueryPerformanceCounter, setenv and unsetenv, usleep.
    One thing is a fix and not a name: glibc's "e" in an fopen mode (close-on-exec, "we", "re") is not a mode the Microsoft C
    runtime knows, and an unknown mode stops the process (its invalid-parameter handler); fopen here drops the "e" (Windows
@@ -112,6 +112,13 @@ inline int fchmod(int, mode_t) { return 0; }
 void *spatialhub_lock_folder(const char *folder, bool wait);
 void spatialhub_unlock_folder(void *lock);
 
+/* popen and pclose through cmd.exe; the exit status comes back as the program's code (Wine's headers, which
+   tools/windows/syntax_check.sh parses with, have them already) */
+#ifndef __WINE_STDIO_H
+inline FILE *popen(const char *command, const char *mode) { return _popen(command, mode); }
+inline int pclose(FILE *f) { return _pclose(f); }
+#endif
+
 inline int strcasecmp(const char *a, const char *b) { return _stricmp(a, b); }
 inline int strncasecmp(const char *a, const char *b, size_t n) { return _strnicmp(a, b, n); }
 inline struct tm *localtime_r(const time_t *t, struct tm *out) { return localtime_s(out, t) == 0 ? out : nullptr; }
@@ -194,12 +201,19 @@ using ::spatialhub_fopen;
 
 /* rename that replaces (see above). The macro takes every `rename(`, std::filesystem's too, so those are forwarded as they
    were; they are declared before it, as is everything of <cstdio> and <filesystem> */
-inline int spatialhub_rename(const char *from, const char *to) {
+inline int spatialhub_rename_path(const std::filesystem::path &from, const std::filesystem::path &to) {
   std::error_code ec;
-  std::filesystem::rename(std::filesystem::u8path(from), std::filesystem::u8path(to), ec);
+  std::filesystem::rename(from, to, ec);
   if (ec) errno = ec.value();
   return ec ? -1 : 0;
 }
+/* narrow names are UTF-8 (the program's code page, spatialhub.manifest); a std::filesystem::path's c_str() is wide */
+inline int spatialhub_rename(const char *from, const char *to) {
+  return spatialhub_rename_path(std::filesystem::u8path(from), std::filesystem::u8path(to));
+}
+inline int spatialhub_rename(const char *from, const wchar_t *to) { return spatialhub_rename_path(std::filesystem::u8path(from), to); }
+inline int spatialhub_rename(const wchar_t *from, const char *to) { return spatialhub_rename_path(from, std::filesystem::u8path(to)); }
+inline int spatialhub_rename(const wchar_t *from, const wchar_t *to) { return spatialhub_rename_path(from, to); }
 namespace std {
 using ::spatialhub_rename;
 namespace filesystem {
