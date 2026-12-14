@@ -3,13 +3,18 @@
    clang (clang-cl too) have them built in, and then this header defines nothing.
 
    The protocol headers (capa/direct_share.h, capa/protocolo.h's readers) are shared with the Linux layer and stay as
-   they are; a Windows file includes this before them. x64 only, as the Windows build (cmake/platform-windows.cmake):
-   there a plain aligned load is an acquire and a plain store a release, so only the compiler has to be kept from
-   moving them (and a sequentially consistent fence is a real one). */
+   they are; a Windows file includes this before them. On x64 and x86 a plain aligned load is an acquire and a plain store
+   a release, so only the compiler has to be kept from moving them (and a sequentially consistent fence is a real one).
+   x86 (the 32-bit DirectX hook, cmake/platform-windows.cmake) splits a plain 8-byte access in two, so there the 8-byte
+   ones go through one SSE2 move, which an aligned 8-byte value takes whole. */
 #pragma once
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
+#include <stdint.h>
+#if defined(_M_IX86)
+#include <emmintrin.h>
+#endif
 
 #ifndef __ATOMIC_RELAXED
 #define __ATOMIC_RELAXED 0
@@ -22,6 +27,15 @@
 
 template <class T>
 inline T shMsvcAtomicLoad(const volatile T *p) {
+#if defined(_M_IX86)
+  if constexpr (sizeof(T) == 8) {
+    const __m128i x = _mm_loadl_epi64((const __m128i *)(uintptr_t)p);
+    T v;
+    _mm_storel_epi64((__m128i *)&v, x);
+    _ReadWriteBarrier();
+    return v;
+  }
+#endif
   const T v = *p;
   _ReadWriteBarrier();
   return v;
@@ -29,12 +43,24 @@ inline T shMsvcAtomicLoad(const volatile T *p) {
 template <class T, class V>
 inline void shMsvcAtomicStore(volatile T *p, V v) {
   _ReadWriteBarrier();
+#if defined(_M_IX86)
+  if constexpr (sizeof(T) == 8) {
+    const T t = (T)v;
+    _mm_storel_epi64((__m128i *)(uintptr_t)p, _mm_loadl_epi64((const __m128i *)&t));
+    _ReadWriteBarrier();
+    return;
+  }
+#endif
   *p = (T)v;
   _ReadWriteBarrier();
 }
 inline void shMsvcAtomicFence(int order) {
   _ReadWriteBarrier();
+#if defined(_M_IX86)
+  if (order == __ATOMIC_SEQ_CST) _mm_mfence();
+#else
   if (order == __ATOMIC_SEQ_CST) __faststorefence();
+#endif
   _ReadWriteBarrier();
 }
 

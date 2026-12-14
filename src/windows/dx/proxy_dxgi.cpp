@@ -6,41 +6,31 @@
    (dxgi_hook.cpp needs no device of its own for that). D3D12's methods are taken from a small device only when d3d12.dll is
    already in the process: a D3D11 game never loads it.
 
-   Every other export is a jump through an address filled in at load: six bytes of `jmp [rip+0]` and the eight-byte address of
-   the system's function, in an executable section of our own, made writable only while DllMain fills the addresses in (MSVC
-   ignores a `write` attribute on an executable section).
-   No signature is needed, so the undocumented exports d3d11.dll uses pass through untouched. An export the system's dxgi.dll
-   does not have answers E_NOTIMPL. Windows only. */
+   Every other export is a jump to the system's function through an address filled in at load (proxy_thunk.h), so the
+   undocumented exports d3d11.dll uses pass through untouched. An export the system's dxgi.dll does not have answers
+   E_NOTIMPL. Built for x64 and x86 (32-bit D3D10 and D3D11 games). Windows only. */
 #include "hooks.h"
+#include "proxy_thunk.h"
 
 #include <dxgi1_3.h>
+
+using dxproxy::Thunk;
 
 namespace {
 
 HMODULE g_system = nullptr;
 
 HMODULE systemDxgi() {
-  if (g_system) return g_system;
-  wchar_t dir[MAX_PATH];
-  const UINT n = GetSystemDirectoryW(dir, MAX_PATH);
-  if (n == 0 || n >= MAX_PATH) return nullptr;
-  g_system = LoadLibraryW((std::wstring(dir, n) + L"\\dxgi.dll").c_str());
+  if (!g_system) g_system = dxproxy::systemModule(L"dxgi.dll");
   return g_system;
 }
 
 extern "C" HRESULT WINAPI missingExport() { return E_NOTIMPL; }
 
-#pragma pack(push, 1)
-struct Thunk {
-  unsigned char jump[6];   /* FF 25 00 00 00 00: jmp qword ptr [rip+0] */
-  void *target;
-};
-#pragma pack(pop)
-
 }  // namespace
 
 #pragma section(".shthk", read, execute)
-#define SH_THUNK(name) extern "C" __declspec(allocate(".shthk")) Thunk thunk_##name = {{0xFF, 0x25, 0, 0, 0, 0}, (void *)&missingExport};
+#define SH_THUNK(name) extern "C" __declspec(allocate(".shthk")) Thunk thunk_##name = SH_THUNK_INIT;
 SH_THUNK(ApplyCompatResolutionQuirking)
 SH_THUNK(CompatString)
 SH_THUNK(CompatValue)
@@ -65,7 +55,6 @@ namespace {
 
 void fillThunks() {
   HMODULE sys = systemDxgi();
-  if (!sys) return;
   struct Entry {
     const char *name;
     Thunk *thunk;
@@ -78,14 +67,7 @@ void fillThunks() {
                            SH_ENTRY(DXGIReportAdapterConfiguration), SH_ENTRY(PIXBeginCapture), SH_ENTRY(PIXEndCapture),
                            SH_ENTRY(PIXGetCaptureState), SH_ENTRY(SetAppCompatStringPointer), SH_ENTRY(UpdateHMDEmulationStatus)};
 #undef SH_ENTRY
-  for (const Entry &e : entries) {
-    FARPROC p = GetProcAddress(sys, e.name);
-    DWORD old = 0;
-    if (!p || !VirtualProtect(e.thunk, sizeof(Thunk), PAGE_EXECUTE_READWRITE, &old)) continue;
-    e.thunk->target = (void *)p;
-    VirtualProtect(e.thunk, sizeof(Thunk), old, &old);
-    FlushInstructionCache(GetCurrentProcess(), e.thunk, sizeof(Thunk));
-  }
+  for (const Entry &e : entries) dxproxy::fill(e.thunk, sys ? (void *)GetProcAddress(sys, e.name) : nullptr);
 }
 
 template <class F>
