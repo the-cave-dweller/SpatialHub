@@ -1,12 +1,15 @@
 /* prueba_anticheat.cpp — recognising a game's anticheat (capa/anticheat.h): by the names in its folder and, for VAC, by
    Steam's cache (appinfo.vdf, here a fake one in its three formats). Without Steam or games: everything in a temporary
    folder that is deleted at the end. g++ -std=c++17 -O1 -Icapa tools/prueba_anticheat.cpp -o /tmp/anticheat &&
-   /tmp/anticheat   (the temporary folder, in $TMPDIR or /tmp) */
+   /tmp/anticheat   (the temporary folder, in $TMPDIR or /tmp).
+   The second half is the Windows side (docs/PORT-WINDOWS.md, M-A): the same core on the layouts of Windows games (Unreal's
+   <root>\<Project>\Binaries\Win64 with EasyAntiCheat\ or BattlEye\ at the root, steamapps\common, a second library, VAC,
+   the catalog) and the one question, hookAllowed. The paths use the host's separator; nothing here needs Windows. */
 #include "anticheat.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <unistd.h>
 
 namespace fs = std::filesystem;
 
@@ -89,6 +92,147 @@ static std::string appinfo(uint32_t formato) {
   return s;
 }
 
+
+/* ---- Windows layouts: where the executable is not where the anticheat is ---- */
+static void manifest(const fs::path &steamapps, const std::string &appid, const std::string &installdir) {
+  fs::create_directories(steamapps);
+  std::ofstream(steamapps / ("appmanifest_" + appid + ".acf"))
+      << "\"AppState\"\n{\n\t\"appid\"\t\t\"" << appid << "\"\n\t\"installdir\"\t\t\"" << installdir << "\"\n}\n";
+}
+
+static void windowsLayouts(const fs::path &base) {
+  using namespace anticheat;
+  const fs::path steam = base / "Steam";
+  const fs::path common = steam / "steamapps" / "common";
+  auto verdict = [&](const fs::path &exe, const std::string &appid = "", const fs::path &root = fs::path(), const fs::path &catalog = fs::path()) {
+    Query q;
+    q.exe = exe, q.appid = appid, q.steamRoot = root, q.catalogFile = catalog;
+    return hookAllowed(q);
+  };
+
+  /* Unreal: the executable in <root>\Game\Binaries\Win64, the anticheat at <root> */
+  toca(common / "UeEac/Game/Binaries/Win64/Game-Win64-Shipping.exe"), toca(common / "UeEac/Engine/Binaries/ThirdParty/x.dll");
+  toca(common / "UeEac/EasyAntiCheat/Settings.json"), toca(common / "UeEac/start_protected_game.exe");
+  manifest(steam / "steamapps", "1111", "UeEac");
+  const fs::path ueExe = common / "UeEac/Game/Binaries/Win64/Game-Win64-Shipping.exe";
+  MIRA(enCarpeta(ueExe.parent_path()).empty(), "the old scan of the executable's folder alone sees nothing in an Unreal layout");
+  Verdict v = verdict(ueExe);
+  MIRA(!v.allowed && v.anticheat == "EasyAntiCheat" && v.source == "files", "Unreal under steamapps/common: EasyAntiCheat/ above Binaries/Win64 is found from the path alone");
+  v = verdict(ueExe, "1111", steam);
+  MIRA(!v.allowed && v.anticheat == "EasyAntiCheat", "the same, with the appid and Steam's folder given");
+  v = verdict(common / "UeEac/UeEac.exe");
+  MIRA(!v.allowed && v.anticheat == "EasyAntiCheat", "the launcher stub at the game's root");
+
+  toca(common / "UeBe/Game/Binaries/Win64/Game-Win64-Shipping.exe"), toca(common / "UeBe/BattlEye/BEService_x64.exe");
+  v = verdict(common / "UeBe/Game/Binaries/Win64/Game-Win64-Shipping.exe");
+  MIRA(!v.allowed && v.anticheat == "BattlEye", "Unreal: BattlEye/ at the root");
+  toca(common / "UeBe2/Game/Binaries/Win64/Game-Win64-Shipping.exe"), toca(common / "UeBe2/Game/Binaries/Win64/BattlEye/BEClient_x64.dll");
+  v = verdict(common / "UeBe2/Game/Binaries/Win64/Game-Win64-Shipping.exe");
+  MIRA(!v.allowed && v.anticheat == "BattlEye", "Unreal: BattlEye/ next to the executable");
+
+  toca(common / "Clean/bin/x64/Game.exe"), toca(common / "Clean/archive/pc/content/basegame.archive");
+  manifest(steam / "steamapps", "2222", "Clean");
+  v = verdict(common / "Clean/bin/x64/Game.exe", "2222", steam);
+  MIRA(v.allowed && v.anticheat.empty() && v.reason.empty(), "a game without anything: allowed, no reason");
+  v = verdict(common / "Clean/bin/x64/Game.exe");
+  MIRA(v.allowed, "the same from the path alone: another game's EasyAntiCheat/ in the same steamapps/common does not count");
+
+  /* not from Steam: no steamapps/common in the path */
+  const fs::path games = base / "games";
+  toca(games / "UeFree/Game/Binaries/Win64/x.exe"), toca(games / "UeFree/EasyAntiCheat/Settings.json");
+  v = verdict(games / "UeFree/Game/Binaries/Win64/x.exe");
+  MIRA(!v.allowed && v.anticheat == "EasyAntiCheat", "outside Steam: Unreal's root is the folder above the project's");
+  toca(games / "Plain/bin/x64/x.exe"), toca(games / "Plain/BattlEye/BEService_x64.exe");
+  v = verdict(games / "Plain/bin/x64/x.exe");
+  MIRA(!v.allowed && v.anticheat == "BattlEye", "outside Steam: <root>\\bin\\x64, the anticheat at the root");
+  toca(games / "Fine/bin/x64/x.exe"), toca(games / "Fine2/Game/Binaries/Win64/x.exe"), toca(games / "Fine2/Engine/Content/x.uasset");
+  toca(games / "Neighbour/EasyAntiCheat/Settings.json");
+  MIRA(verdict(games / "Fine/bin/x64/x.exe").allowed && verdict(games / "Fine2/Game/Binaries/Win64/x.exe").allowed,
+       "outside Steam: a neighbour's EasyAntiCheat/ is not this game's");
+  toca(games / "Shallow/Binaries/Win64/x.exe");
+  MIRA(verdict(games / "Shallow/Binaries/Win64/x.exe").allowed, "Binaries/ straight under the root: the folder of games above it is only read one level deep");
+  toca(games / "Flat/x.exe"), toca(games / "Flat/Tools/AntiCheatHelper.dll");
+  v = verdict(games / "Flat/x.exe");
+  MIRA(!v.allowed && v.anticheat == "anticheat", "only a name that says so: «anticheat»");
+  toca(games / "Müller Spiel/Game/Binaries/Win64/x.exe"), toca(games / "Müller Spiel/EasyAntiCheat/Settings.json");
+  v = verdict(games / "Müller Spiel/Game/Binaries/Win64/x.exe");
+  MIRA(!v.allowed && v.anticheat == "EasyAntiCheat", "a folder name that is not ASCII");
+  MIRA(verdict(fs::path()).allowed && verdict(games / "no-such/x.exe").allowed, "no executable, or one that is nowhere: allowed");
+
+  /* case does not matter in steamapps\Common (Windows) */
+  const fs::path odd = base / "Odd" / "SteamApps" / "Common";
+  toca(odd / "Ue/Game/Binaries/Win64/x.exe"), toca(odd / "Ue/EasyAntiCheat/Settings.json");
+  MIRA(!verdict(odd / "Ue/Game/Binaries/Win64/x.exe").allowed, "SteamApps\\Common in any case");
+
+  /* a second library, found by the appid alone (what the viewer has) */
+  const fs::path lib2 = base / "Library2";
+  toca(lib2 / "steamapps/common/Second/Binaries/Win64/x.exe"), toca(lib2 / "steamapps/common/Second/EasyAntiCheat/Settings.json");
+  manifest(lib2 / "steamapps", "3333", "Second");
+  fs::create_directories(steam / "steamapps");
+  {
+    std::string p = lib2.string();
+    std::string doubled;
+    for (char c : p) doubled += c == '\\' ? "\\\\" : std::string(1, c);
+    std::ofstream(steam / "steamapps/libraryfolders.vdf") << "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"" << doubled << "\"\n\t}\n}\n";
+  }
+  MIRA(vdfUnescapePath("D:\\\\SteamLibrary\\\\Games") == "D:\\SteamLibrary\\Games", "libraryfolders.vdf doubles the backslashes");
+  const std::vector<fs::path> libs = steamLibraries(steam);
+  MIRA(libs.size() == 2 && libs[0] == steam && libs[1] == lib2, "Steam's own folder and the one in libraryfolders.vdf");
+  MIRA(steamGameFolder(steam, "3333") == lib2 / "steamapps" / "common" / "Second", "an installed game's folder, in the second library");
+  MIRA(steamGameFolder(steam, "9999").empty() && steamGameFolder(steam, "").empty() && steamGameFolder(steam, "12x").empty(), "an appid that is not installed or not one");
+  v = verdict(fs::path(), "3333", steam);
+  MIRA(!v.allowed && v.anticheat == "EasyAntiCheat", "the appid alone is enough: the install folder comes from the manifest");
+  manifest(steam / "steamapps", "4444", "..");
+  MIRA(steamGameFolder(steam, "4444").empty(), "an installdir with «..» is refused");
+  manifest(steam / "steamapps", "4445", "a/b");
+  MIRA(steamGameFolder(steam, "4445").empty(), "an installdir with a separator is refused");
+  MIRA(steamAppidOfInstallDir(steam / "steamapps", "Clean") == "2222" && steamAppidOfInstallDir(steam / "steamapps", "clean") == "2222" &&
+           steamAppidOfInstallDir(steam / "steamapps", "Nothing").empty(),
+       "the appid of an install folder, whatever the case");
+
+  /* VAC: Steam's cache, with the appid from SteamAppId or from the install folder */
+  fs::create_directories(steam / "appcache");
+  std::ofstream(steam / "appcache/appinfo.vdf", std::ios::binary) << appinfo(0x07564429u);
+  toca(common / "Vac/bin/x64/Game.exe");
+  manifest(steam / "steamapps", "730", "Vac");
+  v = verdict(common / "Vac/bin/x64/Game.exe", "730", steam);
+  MIRA(!v.allowed && v.anticheat == "VAC" && v.source == "vac", "VAC leaves no files: Steam's cache says it (appid given)");
+  v = verdict(common / "Vac/bin/x64/Game.exe", "", steam);
+  MIRA(!v.allowed && v.anticheat == "VAC", "VAC, the appid found from the install folder's manifest");
+  v = verdict(common / "Clean/bin/x64/Game.exe", "1002", steam);
+  MIRA(v.allowed, "a game the cache lists without category 8: allowed");
+  v = verdict(common / "Vac/bin/x64/Game.exe", "730");
+  MIRA(v.allowed, "without Steam's folder there is no VAC check");
+  fs::create_directories(common / "Mix/Tools");
+  toca(common / "Mix/Tools/AntiCheatHelper.dll"), toca(common / "Mix/Game.exe");
+  manifest(steam / "steamapps", "440", "Mix");
+  v = verdict(common / "Mix/Game.exe", "440", steam);
+  MIRA(!v.allowed && v.anticheat == "VAC", "a generic name and VAC: VAC is the better answer");
+  v = verdict(common / "UeEac/Game/Binaries/Win64/Game-Win64-Shipping.exe", "730", steam);
+  MIRA(!v.allowed && v.anticheat == "EasyAntiCheat", "files and VAC: the files' name first");
+
+  /* the catalog */
+  const fs::path ids = base / "anticheat-catalog.ids";
+  std::ofstream(ids) << "570\n5555\n730\n";
+  MIRA(catalogListed(ids, "5555") && !catalogListed(ids, "555") && !catalogListed(ids, "55555") && !catalogListed(ids, "") && !catalogListed(base / "none.ids", "5555"),
+       "the catalog's ids: whole numbers only, no file no answer");
+  v = verdict(common / "Clean/bin/x64/Game.exe", "5555", steam, ids);
+  MIRA(!v.allowed && v.source == "catalog" && v.reason.find("catalog") != std::string::npos, "listed by the catalog and nothing else: refused, with the reason");
+  MIRA(verdict(common / "Clean/bin/x64/Game.exe", "5556", steam, ids).allowed, "not in the catalog: allowed");
+
+  /* the lever: SPATIALHUB_DX=0 */
+  Query q;
+  q.exe = common / "Clean/bin/x64/Game.exe", q.forceCapture = true;
+  v = hookAllowed(q);
+  MIRA(!v.allowed && v.source == "forced" && v.anticheat.empty(), "SPATIALHUB_DX=0 forces capture even in a game with nothing");
+
+  /* what is scanned, as a list */
+  const std::vector<Scan> s = foldersToScan(games / "UeFree/Game/Binaries/Win64/x.exe");
+  MIRA(s.size() == 3 && s[0].dir == games / "UeFree/Game" && s[0].levels == 4 && s[2].dir == games / "UeFree" && s[2].levels == 1,
+       "Unreal outside Steam: the project's folder, the executable's own and the root one level");
+  MIRA(foldersToScan(fs::path()).empty() && foldersToScan(common / "Clean/bin/x64/Game.exe").size() == 1, "nothing for no executable; one folder (the install's) under steamapps/common");
+}
+
 int main() {
   using namespace anticheat;
   auto es = [](const char *nombre, const char *cual) {
@@ -107,14 +251,12 @@ int main() {
            es("denuvo.dll", nullptr) && es("steam_api64.dll", nullptr),
        "lo que no lo es: el ejecutable, battle.pak, beta.dll, gameguide.pdf, la proteccion de copia");
 
-  const char *dondeTmp = std::getenv("TMPDIR");
-  std::string plantilla = std::string(dondeTmp && dondeTmp[0] ? dondeTmp : "/tmp") + "/odysseyvk-prueba-anticheat-XXXXXX";
-  const char *tmp = mkdtemp(plantilla.data());
-  if (!tmp) {
+  std::error_code ec;
+  const fs::path base = fs::temp_directory_path(ec) / ("odysseyvk-prueba-anticheat-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  if (ec || !fs::create_directories(base, ec)) {
     std::printf("no se pudo crear la carpeta temporal\n");
     return 1;
   }
-  const fs::path base = tmp;
   toca(base / "limpio/bin/x64/Juego.exe"), toca(base / "limpio/archive/pc/content/basegame.archive");
   MIRA(enCarpeta((base / "limpio").string()).empty(), "un juego sin nada: vacio");
   toca(base / "eac/Juego.exe"), toca(base / "eac/EasyAntiCheat/Settings.json");
@@ -150,7 +292,7 @@ int main() {
     leida = true;
     MIRA(vacDeAppinfo((base / "no-esta.vdf").string(), &leida).empty() && !leida, "sin archivo: no se lee");
   }
-  std::error_code ec;
+  windowsLayouts(base);
   fs::remove_all(base, ec);
   std::printf("%s\n", fallos ? "HAY FALLOS" : "todo bien");
   return fallos ? 1 : 0;
