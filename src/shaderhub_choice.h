@@ -63,4 +63,12 @@ inline Action decide(Choice choice, bool shaderHubOn, bool flatApp, bool explici
   return AskFirst;
 }
 
+/* (3.5.4) Noa3's PR #7, with the rule agreed there: Full 3D steps aside for a game chosen for ANOTHER output only when
+   that game needs the viewer there. A game on another 3D monitor gets a 3D session, and a game on a display without 3D
+   gets one only through ShaderHub (asked first counts: the question can only come once Full 3D has stepped aside).
+   With ShaderHub left out on that display, the game runs there as it is and Full 3D stays on its own monitor. */
+inline bool fullDesktopYields(bool otherOutputIs3D, Action shaderHubThere) {
+  return otherOutputIs3D || shaderHubThere != Leave2D;
+}
+
 }  // namespace shaderhubchoice
