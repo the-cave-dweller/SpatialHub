@@ -88,6 +88,8 @@ struct State {
   /* what the tracker was fed, for the log (report()) */
   uint64_t presents = 0, depthBinds = 0, draws = 0, depthClears = 0, nextReport = 120;
   bool loggedSkip = false;
+  /* the draws never reach the hook while the depth bindings do: each binding counts as a draw (bindDepth) */
+  bool bindingsAsDraws = false;
 };
 
 std::mutex g_lock;
@@ -123,6 +125,7 @@ void bindDepth(State &s, ID3D11DepthStencilView *dsv) {
   surf.format = depthFormat(vd.Format != DXGI_FORMAT_UNKNOWN ? vd.Format : td.Format).pick;
   s.tracker.describe(surf);
   s.tracker.bind(id);
+  if (s.bindingsAsDraws) s.tracker.draw(0);
   if (!s.bound.count(id)) s.bound.emplace(id, res);
 }
 
@@ -412,7 +415,30 @@ void present(IDXGISwapChain *swap, UINT flags) {
         (unsigned long long)s->presents, (unsigned long long)s->depthBinds, (unsigned long long)s->draws, (unsigned long long)s->depthClears,
         s->tracker.surfaces(), c.width, c.height, (int)c.format, c.score, c.id ? "" : " (none)", c.reversed ? ", reversed Z" : "", bd.Width,
         bd.Height, (unsigned)bd.Format);
+    /* which of the context's methods still lead here: d3d11.dll may write its own back into its vtable */
+    void **table = *(void ***)s->context;
+    const struct {
+      const char *name;
+      int index;
+      void *hook;
+    } slots[] = {{"OMSetRenderTargets", vt::kOMSetRenderTargets, (void *)&hookOMSet},
+                 {"OMSetRenderTargetsAndUnorderedAccessViews", vt::kOMSetRenderTargetsAndUAVs, (void *)&hookOMSetUav},
+                 {"Draw", vt::kDraw, (void *)&hookDraw},
+                 {"DrawIndexed", vt::kDrawIndexed, (void *)&hookDrawIndexed},
+                 {"DrawInstanced", vt::kDrawInstanced, (void *)&hookDrawInstanced},
+                 {"DrawIndexedInstanced", vt::kDrawIndexedInstanced, (void *)&hookDrawIndexedInstanced},
+                 {"ClearDepthStencilView", vt::kClearDepthStencilView11, (void *)&hookClearDepth}};
+    std::string lost;
+    for (const auto &sl : slots)
+      if (table[sl.index] != sl.hook) lost += std::string(lost.empty() ? "" : ", ") + sl.name;
+    if (!lost.empty()) log("the context's vtable %p no longer leads to the hook for: %s", (void *)table, lost.c_str());
     s->nextReport = s->nextReport < 3600 ? s->nextReport * 5 : s->nextReport + 36000;
+  }
+  /* bindings seen but never a draw: the draws go around the hook, so each binding of a depth surface counts as one draw (its
+     size still tells the scene from the shadow maps) */
+  if (!s->bindingsAsDraws && s->presents == 120 && s->depthBinds > 0 && s->draws == 0) {
+    s->bindingsAsDraws = true;
+    log("depth: the game's draws do not reach the hook; its depth bindings are counted instead");
   }
   /* the pick for the next frame */
   s->tracker.present();
