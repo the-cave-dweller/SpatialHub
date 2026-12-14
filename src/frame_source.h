@@ -59,6 +59,9 @@ struct Frame {
   VkSemaphore wait = VK_NULL_HANDLE;
   uint64_t waitValue = 0;
   bool srgb = false;                  /* the bytes are sRGB-encoded in a UNORM image */
+  /* the image's memory belongs to another API (the hook's shared texture): the viewer's first command on it acquires it from
+     VK_QUEUE_FAMILY_EXTERNAL into its own queue family (GENERAL to GENERAL), and gives it back after reading */
+  bool acquireFromExternal = false;
   Timing timing;
 };
 
