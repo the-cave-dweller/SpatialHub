@@ -464,9 +464,7 @@ captures. CTest on Windows: `core-check`, `depth_pick`, `frame_source`, `shared_
 `anticheat`, `depth_ort`, `weft_pacing`, `weft_route`, `weft_adaptive`, `weft_depthreader`, `capture_slots`.
 
 **What is not wired, or not written:**
-- **The viewer does not link on Windows (M1).** `vkview.cpp`, `vkweave.cpp`, `util.cpp`, `ajuste.cpp`, `profjuego.cpp` (the
-  main depth reader on numbered sections), `pngLoadRGBA` on WIC, GLFW from vcpkg. Until then the wiring above is checked only
-  by Linux's build and by reading; MSVC has not seen it.
+- ~~The viewer does not link on Windows (M1).~~ It does on `claude/windows-viewer-m1`: see «The viewer on Windows (M1)» below.
 - **The depth network is not called by the viewer on Windows**, and the hook-to-model switch (M-E: the validator and the
   diagnostics) is not written. The model has no downloader on Windows (`preferencias.cpp` not ported).
 - **Presenter (W2)**: our DXGI flip-model presenter with the refresh clock (`GetFrameStatistics` for JIT and LockWatch),
@@ -486,6 +484,41 @@ captures. CTest on Windows: `core-check`, `depth_pick`, `frame_source`, `shared_
 - **To merge later**: `claude/windows-dx-hook` went on with the D3D9 hook and the 32-bit helper (three commits after
   `463e5f5`, and uncommitted work); `inject.cpp`, `common.cpp`, `cmake/platform-windows.cmake` and `windows.yml` will need a
   small merge. `dxgi_hook.cpp` still logs «the game's folder carries X» for a VAC or catalog verdict.
+
+## The viewer on Windows (M1, `claude/windows-viewer-m1`, 2026-12-14)
+
+`spatialhub.exe` is the Linux viewer (`vkview.cpp` and what it links: `vkweave`, `vkui`, `session`, `panel`, `util`,
+`ajuste`, `profjuego`, `neural_stage`, `integraciones`, `stores`, `accounts`, `mako`, `video_previews`, `calib`, `monitor`,
+`capasajenas`, `weave`'s `lensCorner`, and the core) built by MSVC and clang-cl, with GLFW, FreeType and the Vulkan loader from
+vcpkg. Its entry is `src/windows/viewer_main.cpp`: `--version`, `self-check`, `test [options]`, `capture3d --uuid HWND
+[options]` and `net-worker`; the options are Linux's, from `src/viewer_flags.h` (moved unchanged out of `main.cpp`).
+
+How the common files build there:
+- `src/windows/posix_compat.h`, force-included in the core and the viewer: the POSIX names with a plain Windows equivalent
+  (`getpid`, `unlink`, `access` modes, `setenv`, `usleep`, `localtime_r`, `mkstemp`, `stat` with `st_mtim`, `readdir`, `kill`
+  for liveness and ending, `popen`, a monotonic `clock_gettime` on QPC, a named mutex for `flock` on a folder) and two fixes:
+  glibc's `"e"` in `fopen` modes, which stops a process under the Microsoft C runtime, is dropped; `rename` replaces its target as
+  POSIX's does. `src/windows/posix_include` has `unistd.h` and `dirent.h` stand-ins. It is the temporary shim of «Existing Windows
+  work»: it shrinks as the files go behind interfaces. Fork and exec, signals, shared memory, sockets and `/proc` have `_WIN32`
+  branches at their callers (MAKO, gamescope, the stores' tools, vkDaedalus, the FG counter and the Linux direct frames answer
+  «not here»).
+- Folders: settings in `%APPDATA%\spatialhub` (`config_dir.h`), state in `%LOCALAPPDATA%\spatialhub\odysseyvk`, models in
+  `%LOCALAPPDATA%\spatialhub\models`; `plat::prepareEnvironment` sets `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` and
+  `HOME` when they are not, so the headers that follow them land there. `spatialhub.manifest`: UTF-8 code page, per-monitor DPI.
+- `headshare.h` on named sections: `Local\spatialhub-head` (and `-source`, `-angles`) from the camera's owner in the session,
+  `Global\spatialhub-head` from a session-0 service (the VM bridge, readable by every user); readers take Global first, then
+  Local. `profjuego.cpp` and `depth_memory.h` read the hook's numbered depth sections.
+- `plat::loadModule`/`moduleSymbol`/`freeModule` (nvml.dll, the neural plugin's module); PNG through WIC (`src/windows/png_wic.cpp`);
+  `VirtualInput` through `SendInput`; `src/linux/atajos.cpp` without D-Bus (the shortcut table and serve.conf's keys).
+- CTest: `viewer_version`, `viewer_self_check` (folders written and replaced, the head's section round trip, depth sections,
+  Vulkan and GLFW as the runner has them), `headshare` (a writer process and a reader on the named sections). Green with MSVC
+  and clang-cl on the runner (run 49286145429), where there is no Vulkan driver: the self-check says so without failing.
+
+Not working on Windows yet: the lens board (`src/windows/stubs/lens.cpp`; the COM-port I/O of the old `windows-port/src/lens.cpp`
+waits for the SR+ protocol to leave `src/posix/lens.cpp`), the scaler, the monitor's modes (`Panel::available()` says no),
+controllers, global shortcuts, MPRIS, the settings panel and hub (M8), video previews (ffmpeg through a pipe), Steam's running
+games for «close and apply», head tracking (OpenCV, the cameras), the neural plugin's Windows module name (M4), the DXGI
+presenter (W2: today Vulkan's swapchain), and nothing of it has run on a card: only CI builds it.
 
 ## What is left, in order
 

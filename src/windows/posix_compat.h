@@ -10,9 +10,10 @@
    handles are not inherited unless asked for), and opens in binary as POSIX does (no "\r\n" for "\n"). And rename():
    POSIX's replaces the file it renames onto, the Microsoft C runtime's fails when that file is there, and the common code
    writes its settings aside and renames them over the old ones; rename here replaces, for rename() and std::rename
-   (std::filesystem::rename already does). What has no equivalent (fork and exec, signals, shared memory, sockets, flock, /proc) is not here: each caller has its own `_WIN32`
-   branch. Nothing of this file is read on Linux. This is the temporary POSIX shim docs/PORT-WINDOWS.md plans for the
-   common files that cannot go behind an interface yet: it shrinks as they do. */
+   (std::filesystem::rename already does). What has no equivalent (fork and exec, signals, shared memory, sockets, flock,
+   /proc) is not here: each caller has its own `_WIN32` branch. Nothing of this file is read on Linux. This is the
+   temporary POSIX shim docs/PORT-WINDOWS.md plans for the common files that cannot go behind an interface yet: it shrinks
+   as they do. */
 #pragma once
 #ifdef _WIN32
 
