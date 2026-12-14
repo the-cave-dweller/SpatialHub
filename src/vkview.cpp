@@ -8813,6 +8813,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (pid > 0) hookSource = std::make_unique<dxhook::HookFrameSource>(dxhook::VulkanDevice{dev.instance(), dev.phys(), dev.device()}, pid);
             wgc::Options capture;
             capture.window = (HWND)(uintptr_t)std::strtoull(opts.captureUuid.c_str(), nullptr, 0);
+            /* 8-bit desktop pixels with Windows' own SDR mapping: the viewer and Weft have no scRGB path yet, and linear FP16
+               sampled into the UNORM swapchain (or blitted into Weft's RGBA8) comes out dark with its highlights clipped */
+            capture.hdr = wgc::Hdr::Off;
             if (capture.window && wgc::supported()) {
               auto w = std::make_unique<wgc::WgcFrameSource>(wgc::VulkanDevice{dev.instance(), dev.phys(), dev.device(), vkGetInstanceProcAddr}, capture);
               if (w->start()) wgcSource = std::move(w);

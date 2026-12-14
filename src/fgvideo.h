@@ -327,6 +327,13 @@ private:
   VkFormat formato_ = VK_FORMAT_B8G8R8A8_UNORM;   /* what the real frames are taken into (the ring's too): 8-bit */
   VkFormat srcFormat_ = VK_FORMAT_UNDEFINED;      /* the real frames' own (the viewer's source) */
   bool blitIn_ = false;                           /* srcFormat_ is not 8-bit: recordTake converts it */
+  /* srcFormat_ holds linear light (FP16 scRGB, a float back buffer): recordTake blits it into encode_ (R8G8B8A8_SRGB, so the
+     blit encodes it) and copies that into the RGBA8 input. Made by preparar when such a source comes; its first use moves it
+     to GENERAL (encodeFresh_) */
+  Img encode_;
+  bool encodeFresh_ = false;
+  static bool linearSource(VkFormat source);
+  bool ensureEncode(std::string *err);
   uint32_t n_ = 0;   /* generated per real one, at most */
   int mult_ = 1;
   struct Pending {

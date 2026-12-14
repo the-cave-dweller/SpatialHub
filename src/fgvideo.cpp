@@ -918,7 +918,9 @@ bool FgVideo::submitOwn(size_t k, std::string *err, int made) {
    (Linux's captures, the hook's 8-bit back buffers), as always; converted by a blit otherwise. A 10-bit back buffer
    (A2B10G10R10, Raji's) is as wide as RGBA8, so a copy would be accepted and Weft would see its bits reinterpreted as
    scrambled colour; a half-float one is not even a valid copy. The blit reads each channel as a number and writes it as
-   8 bits (the same size, so nothing is filtered). Recorded between the caller's barriers, like the copy */
+   8 bits (the same size, so nothing is filtered). A linear source (FP16 scRGB) would be written as it is into a UNORM image:
+   dark, its highlights clipped and its shadows banded. It is blitted into encode_ (an SRGB image, which the blit encodes)
+   and copied from there, UNORM and SRGB of the same size being copy-compatible. Recorded between the caller's barriers */
 void FgVideo::recordTake(VkCommandBuffer cb, VkImage from, VkImage to) {
   if (!blitIn_) {
     VkImageCopy c{};
@@ -930,7 +932,41 @@ void FgVideo::recordTake(VkCommandBuffer cb, VkImage from, VkImage to) {
   VkImageBlit b{};
   b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   b.srcOffsets[1] = b.dstOffsets[1] = {(int32_t)w_, (int32_t)h_, 1};
-  vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+  if (!linearSource(srcFormat_) || !encode_.img) {
+    vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+    return;
+  }
+  const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
+  VkImageMemoryBarrier pre = barrera(encode_.img, same, same, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  if (encodeFresh_) pre.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, pre.srcAccessMask = 0, encodeFresh_ = false;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &pre);
+  vkCmdBlitImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, encode_.img, VK_IMAGE_LAYOUT_GENERAL, 1, &b, VK_FILTER_NEAREST);
+  const VkImageMemoryBarrier mid = barrera(encode_.img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &mid);
+  VkImageCopy c{};
+  c.srcSubresource = c.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+  c.extent = {(uint32_t)w_, (uint32_t)h_, 1};
+  vkCmdCopyImage(cb, encode_.img, VK_IMAGE_LAYOUT_GENERAL, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
+}
+
+bool FgVideo::linearSource(VkFormat source) {
+  switch (source) {
+    case VK_FORMAT_R16G16B16A16_SFLOAT:
+    case VK_FORMAT_R32G32B32A32_SFLOAT:
+    case VK_FORMAT_B10G11R11_UFLOAT_PACK32: return true;
+    default: return false;
+  }
+}
+
+/* encode_ for a linear source, once per opening (cerrar destroys it) */
+bool FgVideo::ensureEncode(std::string *err) {
+  if (!linearSource(srcFormat_) || encode_.img) return true;
+  if (!createOwn(encode_, VK_FORMAT_R8G8B8A8_SRGB, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, "Weft sRGB encoding", err)) {
+    destruir(encode_);
+    return false;
+  }
+  encodeFresh_ = true;
+  return true;
 }
 
 VkFormat FgVideo::workFormat(VkFormat source) {
@@ -1093,6 +1129,8 @@ void FgVideo::cerrar() {
     vkDeviceWaitIdle(dev_->device());
     weft_.destroy();
     destruir(waiting_);
+    destruir(encode_);
+    encodeFresh_ = false;
     destruir(held_);
     destruir(trial_);
     destruir(lastReal_);
@@ -1147,28 +1185,31 @@ bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std
   /* the source as it comes, and what it is taken into: 8-bit as it is, anything else converted to RGBA8 (recordTake) */
   const VkFormat work = engine == Engine::Weft ? workFormat(formato) : formato;
   if (engine == Engine::Weft && convertsSource(formato) && formato != srcFormat_) {
+    /* a linear source is blitted into an SRGB image (which encodes it) and copied into the RGBA8 input from there */
+    const VkFormat blitTo = linearSource(formato) ? VK_FORMAT_R8G8B8A8_SRGB : work;
     VkFormatProperties from{}, to{};
     vkGetPhysicalDeviceFormatProperties(dev.phys(), formato, &from);
-    vkGetPhysicalDeviceFormatProperties(dev.phys(), work, &to);
+    vkGetPhysicalDeviceFormatProperties(dev.phys(), blitTo, &to);
     if (!(from.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(to.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
       if (err) *err = "this card cannot convert the source's VkFormat " + std::to_string((int)formato) + " to RGBA8 for Weft (no blit)";
       return false;
     }
-    std::printf("[weft] the source is VkFormat %d, not 8-bit: each real frame is converted to RGBA8 on the way in\n", (int)formato);
+    std::printf("[weft] the source is VkFormat %d, not 8-bit: each real frame is converted to RGBA8 on the way in%s\n", (int)formato,
+                linearSource(formato) ? " (linear light, encoded to sRGB)" : "");
     std::fflush(stdout);
   }
   srcFormat_ = formato, blitIn_ = engine == Engine::Weft && convertsSource(formato);
   if (abierto() && engine == engine_ && dev_ == &dev && w == w_ && h == h_ && n <= n_ && work == formato_ && sameCard) {
     mult_ = mult;
     if (fill != fill_) switchFill(fill);
-    return true;
+    return engine != Engine::Weft || ensureEncode(err);
   }
   cerrar();
   srcFormat_ = formato, blitIn_ = engine == Engine::Weft && convertsSource(formato);
   dev_ = &dev, w_ = w, h_ = h, n_ = n, mult_ = mult, formato_ = work, engine_ = engine, fill_ = fill;
   shareCopies_ = engine == Engine::Weft && remoteWantWhole_ && (!remoteWantPci_.empty() || remoteWantIndex_ >= 0);
   if (engine == Engine::Weft) {
-    if (openWeft(err)) return true;
+    if (openWeft(err) && ensureEncode(err)) return true;
     const std::string why = err ? *err : std::string();
     cerrar();
     if (err) *err = why;
