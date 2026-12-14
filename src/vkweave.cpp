@@ -26,6 +26,9 @@
 #include <filesystem>
 #include <fstream>
 #include <unistd.h>
+#ifdef _WIN32
+#include "windows/present_dxgi.h"   /* (W2) the DXGI presenter */
+#endif
 #ifndef _WIN32
 #include <poll.h>
 #endif
@@ -230,6 +233,22 @@ static float hdrNits() {
 }
 
 bool VkWeave::createSwapchain(int w, int h, std::string *err) {
+#ifdef _WIN32
+  /* (W2) our DXGI presenter's ring in the swapchain's place. If it cannot start, Vulkan's swapchain as before; once it has
+     presented, a failure is an error of its own (the loop makes it again or ends) */
+  if (presenter_) {
+    std::string why;
+    if (createPresenterRing(w, h, &why)) return true;
+    if (presenterStarted_) {
+      if (err) *err = "DXGI presenter: " + why;
+      return false;
+    }
+    std::printf("[dxgi] the DXGI presenter could not start (%s): presenting through Vulkan's swapchain\n", why.c_str());
+    std::fflush(stdout);
+    presenter_->close();
+    presenter_ = nullptr;
+  }
+#endif
   VkSurfaceCapabilitiesKHR caps{};
   VkResult r = vkGetPhysicalDeviceSurfaceCapabilitiesKHR(dev_->phys(), surface_, &caps);
   if (r != VK_SUCCESS) {
@@ -499,6 +518,15 @@ void VkWeave::destroySwapchain() {
   if (!dev_) return;
   destroyNativeOut();
   destroyVistaColour();
+#ifdef _WIN32
+  if (presenter_) {   /* (W2) the ring's images and views are the presenter's */
+    views_.clear();
+    imgs_.clear();
+    presenter_->dropRing();
+    presenterTurn_ = false;
+    return;
+  }
+#endif
   for (VkImageView v : views_)
     if (v) vkDestroyImageView(dev_->device(), v, nullptr);
   views_.clear();
@@ -506,6 +534,97 @@ void VkWeave::destroySwapchain() {
   if (sc_) vkDestroySwapchainKHR(dev_->device(), sc_, nullptr);
   sc_ = VK_NULL_HANDLE;
 }
+
+/* (W2) the DXGI presenter takes FIFO or Mailbox per present: only what mailbox() says changes */
+void VkWeave::presenterMode() {
+  pm_ = wantMailbox_ ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+  std::printf("[weft] the viewer presents in %s (DXGI)\n", wantMailbox_ ? "Mailbox" : "FIFO");
+  std::fflush(stdout);
+}
+
+#ifdef _WIN32
+/* (W2) the presenter's ring as the swapchain: its D3D11 device on this card (again, after a lost one), the swapchain at the
+   window's size, the shared textures imported as this frame's images */
+bool VkWeave::createPresenterRing(int w, int h, std::string *err) {
+  if (!dev_->win32External() || !dev_->timelineSemaphores()) {
+    if (err) *err = "the Vulkan device has no Win32 external memory and semaphores, or no timeline semaphores";
+    return false;
+  }
+  const presentdxgi::VulkanSide side{dev_->instance(), dev_->phys(), dev_->device(), dev_->queueFamily(), vkGetInstanceProcAddr};
+  bool made = false;
+  for (int attempt = 0; attempt < 2 && !made; attempt++)   /* a ring refused because the device was lost: once more on a new one */
+    made = presenter_->open(&side, err) && presenter_->makeRing((uint32_t)std::max(0, w), (uint32_t)std::max(0, h), err);
+  if (!made) return false;
+  static bool saidHdr = false;
+  if (entornoOdyssey("ODYSSEYVK_HDR10") && !saidHdr) {
+    saidHdr = true;
+    std::printf("[hdr10] the DXGI presenter draws in SDR for now (HDR10 comes with Weft's HDR variant): drawing as always\n");
+  }
+  fmt_ = swFmt_ = presenter_->format();
+  cs_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+  nativeOut_ = false;
+  ext_ = presenter_->extent();
+  pm_ = wantMailbox_ ? VK_PRESENT_MODE_MAILBOX_KHR : VK_PRESENT_MODE_FIFO_KHR;
+  swapCopiable_ = true;
+  waitedId_ = presentId_;   /* the numbers go on: nothing before this ring is waited for */
+  presenterTurn_ = false;
+  imgs_.clear(), views_.clear();
+  for (uint32_t i = 0; i < presenter_->count(); i++) imgs_.push_back(presenter_->image(i)), views_.push_back(presenter_->view(i));
+  presenterStarted_ = true;
+  std::printf("[dxgi] the viewer draws into %zu shared textures %ux%u and DXGI presents them (%s)\n", imgs_.size(), ext_.width, ext_.height,
+              mailbox() ? "Mailbox" : "FIFO");
+  std::fflush(stdout);
+  return true;
+}
+
+/* (W2) the frame's image: the slot's own ring texture, once the swapchain has room for a frame and D3D11 has copied what
+   the texture held before. False: not now (onlyIfReady), or the presenter has to be made again (lost_) */
+bool VkWeave::presenterAcquire(bool onlyIfReady, size_t slot, uint32_t *idx, uint64_t *value) {
+  if (presenter_->lost() || presenter_->sizeChanged()) {
+    lost_ = true;
+    return false;
+  }
+  if (!presenterTurn_) {
+    if (!presenter_->waitTurn(onlyIfReady ? 0 : 100, mailbox() ? presentpacing::Mode::Mailbox : presentpacing::Mode::Fifo) && onlyIfReady)
+      return false;
+    presenterTurn_ = true;
+  }
+  *idx = (uint32_t)(slot % imgs_.size());
+  *value = presenter_->beginFrame(*idx);
+  if (!*value) {
+    lost_ = true;
+    return false;
+  }
+  return true;
+}
+
+/* (W2) a ring texture changes hands between D3D11 and this queue: taken (its old contents do not matter, all of it is drawn)
+   and given back once drawn, in GENERAL */
+void VkWeave::presenterOwnership(VkCommandBuffer cb, uint32_t idx, bool acquire) {
+  VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  b.image = imgs_[idx];
+  b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  if (acquire) {
+    b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL, b.dstQueueFamilyIndex = dev_->queueFamily();
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    b.srcAccessMask = 0, b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+  } else {
+    b.srcQueueFamilyIndex = dev_->queueFamily(), b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_EXTERNAL;
+    b.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT, b.dstAccessMask = 0;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0,
+                         nullptr, 0, nullptr, 1, &b);
+  }
+}
+
+/* (W2) after the submit: D3D11 copies and presents. A failure is a swapchain to make again, as Vulkan's out of date */
+VkResult VkWeave::presenterPresent(uint32_t idx, uint64_t value, uint64_t number) {
+  presenterTurn_ = false;
+  const presentpacing::Mode mode = mailbox() ? presentpacing::Mode::Mailbox : presentpacing::Mode::Fifo;
+  return presenter_->present(idx, value, number, mode, tune_.weave) ? VK_SUCCESS : VK_ERROR_OUT_OF_DATE_KHR;
+}
+#endif
 
 VkPipeline VkWeave::stereoPipeline() const {
   const bool preview = verProfundidad_ || compactDepth_ || (vista_[2] > 0.0f && vista_[3] > 0.0f);
@@ -1050,6 +1169,9 @@ void VkWeave::destroy() {
   if (pool_) vkDestroyDescriptorPool(dev_->device(), pool_, nullptr);
   pool_ = VK_NULL_HANDLE;
   destroySwapchain();
+#ifdef _WIN32
+  if (presenter_) presenter_->closeVulkan();   /* (W2) its shared semaphore, while the device lives */
+#endif
   dev_ = nullptr;
 }
 
@@ -2359,6 +2481,16 @@ void VkWeave::pintarVista(VkCommandBuffer cb, VkImage destinoFinal, VkImageView 
 
 int VkWeave::waitPresented(int behind) {
   const uint64_t id = presentId_ > (uint64_t)std::max(0, behind) ? presentId_ - (uint64_t)std::max(0, behind) : 0;
+#ifdef _WIN32
+  if (presenter_) {   /* (W2) by the DXGI statistics, which also say how long ago it reached the screen */
+    if (!presentIds_ || !presenting() || lost_ || id == 0 || id <= waitedId_) return 0;
+    waitedId_ = id;
+    double ago = 0.0;
+    const int shown = presenter_->waitShown(id, 0.040, &ago);
+    presentedAgo_ = shown > 0 ? ago : 0.0;
+    return shown;
+  }
+#endif
   if (!presentIds_ || !sc_ || lost_ || id == 0 || id <= waitedId_) return 0;
   waitedId_ = id;
   /* by its address: the loader here does not export it */
@@ -2367,6 +2499,9 @@ int VkWeave::waitPresented(int behind) {
 }
 
 bool VkWeave::presentDone(uint64_t id) {
+#ifdef _WIN32
+  if (presenter_) return presentIds_ && presenting() && !lost_ && id != 0 && id <= presentId_ && presenter_->done(id);
+#endif
   if (!presentIds_ || !sc_ || lost_ || id == 0 || id > presentId_) return false;
   if (!waitForPresent_) waitForPresent_ = (PFN_vkWaitForPresentKHR)vkGetDeviceProcAddr(dev_->device(), "vkWaitForPresentKHR");
   return waitForPresent_ && waitForPresent_(dev_->device(), sc_, id, 0) == VK_SUCCESS;
@@ -2375,6 +2510,17 @@ bool VkWeave::presentDone(uint64_t id) {
 // When FIFO is holding the desktop back, wait before sampling its windows and pose.
 // Keep the normal semaphore path for games, video and healthy desktop cadence.
 void VkWeave::acquireDesktopImage() {
+#ifdef _WIN32
+  if (presenter_) {   /* (W2) the swapchain's turn, before the windows and the pose are sampled */
+    if (presenting() && !lost_ && !presenterTurn_) {
+      const auto start = std::chrono::steady_clock::now();
+      presenter_->waitTurn(40, mailbox() ? presentpacing::Mode::Mailbox : presentpacing::Mode::Fifo);
+      presenterTurn_ = true;
+      tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    return;
+  }
+#endif
   if (!sc_ || lost_ || desktopImage_ != UINT32_MAX) return;
   if (!desktopAcquireFence_) {
     VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
@@ -2398,7 +2544,7 @@ void VkWeave::acquireDesktopImage() {
 
 bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *presented, const BeforePresent &beforePresent) {
   if (presented) *presented = {};
-  if (!dev_ || !sc_ || lost_ || slots_.empty()) return false;
+  if (!dev_ || !presenting() || lost_ || slots_.empty()) return false;
   if (onlyIfReady && (atlasDirty_ || !atlas_.valid())) return false;
   if (atlasDirty_ && atlasW_ > 0) {
     waitIdle();
@@ -2452,12 +2598,17 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   }
 
   uint32_t idx = 0;
+  uint64_t presenterValue = 0;   /* (W2) the DXGI presenter's shared fence value this frame's submit signals; 0 without it */
   const auto tAdq0 = std::chrono::steady_clock::now();
   const bool acquiredEarly = desktopImage_ != UINT32_MAX;
   VkResult r = VK_SUCCESS;
   if (acquiredEarly) {
     idx = desktopImage_;
     desktopImage_ = UINT32_MAX;
+#ifdef _WIN32
+  } else if (presenter_) {
+    if (!presenterAcquire(onlyIfReady, slotIdx, &idx, &presenterValue)) return false;
+#endif
   } else {
     r = vkAcquireNextImageKHR(dev_->device(), sc_, wait, s.sem, VK_NULL_HANDLE, &idx);
   }
@@ -2640,6 +2791,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     vkCmdResetQueryPool(cb, marcas_, marca0, kStamps);
     vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, marcas_, marca0);
   }
+#ifdef _WIN32
+  if (presenter_) presenterOwnership(cb, idx, true);   /* (W2) the ring's texture, from D3D11 */
+  else
+#endif
   barrier(cb, nativeOut_ ? present_.img : imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 
@@ -2753,6 +2908,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   if (conMarcas) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + 3);   /* (3.2.36) the weave and the interface end */
   if (nativeOut_) drawNativeOut(cb, idx);   /* (v1.66) */
 
+#ifdef _WIN32
+  if (presenter_) presenterOwnership(cb, idx, false);   /* (W2) and back to D3D11, which copies it */
+  else
+#endif
   barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
   if (conMarcas) {
@@ -2766,11 +2925,21 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
 
   VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
   VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-  sub.waitSemaphoreCount = acquiredEarly ? 0 : 1;
+  sub.waitSemaphoreCount = acquiredEarly || presenterValue ? 0 : 1;
   sub.pWaitSemaphores = &s.sem;
   sub.pWaitDstStageMask = &waitStage;
   sub.commandBufferCount = 1;
   sub.pCommandBuffers = &cb;
+#ifdef _WIN32
+  /* (W2) the shared fence gets this frame's value when its drawing ends: D3D11 waits for it before the copy */
+  VkTimelineSemaphoreSubmitInfo presenterSignal{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+  VkSemaphore presenterSemaphore = VK_NULL_HANDLE;
+  if (presenterValue) {
+    presenterSemaphore = presenter_->renderSemaphore();
+    presenterSignal.signalSemaphoreValueCount = 1, presenterSignal.pSignalSemaphoreValues = &presenterValue;
+    sub.signalSemaphoreCount = 1, sub.pSignalSemaphores = &presenterSemaphore, sub.pNext = &presenterSignal;
+  }
+#endif
   r = vkQueueSubmit(dev_->queue(), 1, &sub, s.fence);
   if (r != VK_SUCCESS) {
     if (err) *err = std::string("vkQueueSubmit: ") + vkResultName(r);
@@ -2792,6 +2961,10 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   if (presentIds_) numbered.swapchainCount = 1, numbered.pPresentIds = &number, pi.pNext = &numbered, presentId_ = number;
   const auto tPre0 = std::chrono::steady_clock::now();
   if (beforePresent) beforePresent(selected);
+#ifdef _WIN32
+  if (presenterValue) presentId_ = number, r = presenterPresent(idx, presenterValue, number);   /* (W2) every present numbered */
+  else
+#endif
   r = vkQueuePresentKHR(dev_->queue(), &pi);
   const auto presentReturned = std::chrono::steady_clock::now();
   tiempos_.presentarMax = std::max(tiempos_.presentarMax, std::chrono::duration<double, std::milli>(presentReturned - tPre0).count());

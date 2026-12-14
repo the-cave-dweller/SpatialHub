@@ -467,9 +467,7 @@ captures. CTest on Windows: `core-check`, `depth_pick`, `frame_source`, `shared_
 - ~~The viewer does not link on Windows (M1).~~ It does on `claude/windows-viewer-m1`: see «The viewer on Windows (M1)» below.
 - **The depth network is not called by the viewer on Windows**, and the hook-to-model switch (M-E: the validator and the
   diagnostics) is not written. The model has no downloader on Windows (`preferencias.cpp` not ported).
-- **Presenter (W2)**: our DXGI flip-model presenter with the refresh clock (`GetFrameStatistics` for JIT and LockWatch),
-  the high-resolution timer, `QueryDisplayConfig`'s exact refresh, the real-time GPU class (`gpuprio`), the layered window.
-  Today the viewer would present through Vulkan's swapchain, which does not pace on NVIDIA's Windows default.
+- ~~**Presenter (W2)**~~: written on `claude/windows-presenter`, see «The DXGI presenter (W2)» below. Not yet run on a card.
 - **W3 steps 2-3**: the hook's reduced depth in the shared slot and the fence-driven drain. HDR sources are clipped to 8 bits
   until Weft has an FP16 variant.
 - **UI and panel (M8)**: `spatialhub-panel`, the hub, overlay, tray, toasts, shortcuts, controllers; Native depth greyed out
@@ -517,8 +515,55 @@ How the common files build there:
 Not working on Windows yet: the lens board (`src/windows/stubs/lens.cpp`; the COM-port I/O of the old `windows-port/src/lens.cpp`
 waits for the SR+ protocol to leave `src/posix/lens.cpp`), the scaler, the monitor's modes (`Panel::available()` says no),
 controllers, global shortcuts, MPRIS, the settings panel and hub (M8), video previews (ffmpeg through a pipe), Steam's running
-games for «close and apply», head tracking (OpenCV, the cameras), the neural plugin's Windows module name (M4), the DXGI
-presenter (W2: today Vulkan's swapchain), and nothing of it has run on a card: only CI builds it.
+games for «close and apply», head tracking (OpenCV, the cameras), the neural plugin's Windows module name (M4), and nothing of
+it has run on a card: only CI builds it. (The DXGI presenter is W2, below.)
+
+## The DXGI presenter (W2, `claude/windows-presenter`, 2026-12-14)
+
+Design: «Weft on Windows», section 3 (side-session notes). The viewer still draws everything with Vulkan (weave, effects,
+neural pass, interface, HUD and pill), but into textures it shares with a D3D11 device on the same card, and D3D11 presents
+them through our own flip-model swapchain. Vulkan's swapchain stays behind `SPATIALHUB_PRESENTER=vulkan` for the A/B.
+
+| Piece | Where | What it does |
+|---|---|---|
+| Arithmetic | `src/present_pacing.h` (portable) | `callFor` (FIFO and just in time = `Present(1)` behind the waitable object; Mailbox = `Present(0)` without tearing; tearing only flat, never while weaving), `Ring` (fence values), `Ledger` (our present ids against `GetLastPresentCount`, settled by `GetFrameStatistics`: done, and shown at which vblank's QPC time), `RefreshClock` (the panel's rate from the vblank count; variable refresh shows), `SleepPlan` (timer part and spun part), `exactHz`, `overlayStyle` |
+| Presenter | `src/windows/present_dxgi.{h,cpp}` | D3D11 device on the Vulkan device's LUID; a ring of 3 `SHARED_NTHANDLE` B8G8R8A8 textures imported into Vulkan; one shared `ID3D11Fence` imported as a timeline semaphore (Vulkan signals frame N, D3D11 waits for N on the card, copies the texture into the back buffer, signals its own copy fence, presents); `FLIP_DISCARD`, 2 buffers, `FRAME_LATENCY_WAITABLE_OBJECT`, `SetMaximumFrameLatency(1)`, `MakeWindowAssociation(NO_ALT_ENTER)`; `SetGPUThreadPriority(7)`; GPU timestamps of the copy; a `[dxgi]` line every 10 s; resize by `ResizeBuffers` (a new swapchain if refused) and a lost device made again |
+| Window | `present_dxgi.cpp`, `styleWindow` | when the viewer covers a monitor: borderless popup, topmost, out of the taskbar, **layered and opaque** (`SetLayeredWindowAttributes(255)`: the game or browser under it keeps painting), `WDA_EXCLUDEFROMCAPTURE`; click-through (`WS_EX_TRANSPARENT` + `NOACTIVATE`) only with `SPATIALHUB_DXGI_CLICK_THROUGH=1` or `setClickThrough`, since the viewer takes its input today; a swapchain refused on the layered window makes it opaque and tries again |
+| Timer | `presentdxgi::preciseSleep` | `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION` plus a spin learned from the timer's lateness (0.1 to 2 ms); `timeBeginPeriod(1)` for the process's other sleeps while the presenter is open |
+| Refresh | `presentdxgi::exactRefreshHz` | `QueryDisplayConfig`'s rational `vSyncFreq` for GLFW's adapter name, when it is within a hertz of GLFW's whole number |
+| GPU class | `presentdxgi::raiseGpuPriority` | the old port's `gpuprio.h`: `D3DKMTSetProcessSchedulingPriorityClass` real time (high if refused; `SPATIALHUB_GPU_PRIORITY` = `normal`, `high` or `realtime`), then `ODYSSEYVK_PRIORIDAD=realtime` so `vkdev.cpp` asks for the real-time queue |
+
+Hook points (nothing else of the viewer changed): `VkWeave` takes the presenter's ring in place of the swapchain images
+(`createSwapchain`, `destroySwapchain`, `frame`'s acquire, the two barriers as queue-family transfers with
+`VK_QUEUE_FAMILY_EXTERNAL`, the submit's timeline signal, the present), and answers `waitPresented`/`presentDone` from the
+statistics, so `JustInTime` and `LockWatch` (`fg_pacing.h`) are fed as on Linux; `presentedAgo()` gives JIT the vblank's exact
+time. `vkview.cpp`: the presenter made after the window, the GPU class before the device, the JIT sleep and the idle nap on
+the high-resolution timer, and the exact refresh in `g_hzPanel`. A presenter that cannot start falls back to Vulkan's
+swapchain with a `[dxgi]` line; once it has presented, a failure remakes it (or ends, as Vulkan's swapchain would). HDR10
+stays SDR on this path until Weft's FP16 variant (W7: an FP16 ring and `SetColorSpace1`).
+
+Tests: `present_pacing` (`tools/test_present_pacing.cpp`; also `tools/test_present_pacing.sh` on Linux, 168 checks): the
+arithmetic, and a made-up 165 Hz DXGI screen whose statistics feed `JustInTime` (it settles with lag 0, a late start of about
+2 ms, a new picture at every refresh, no misses; a slow copy makes it miss and grow its margin; work over a refresh stands it
+down) and `LockWatch` (two grid points a refresh in Mailbox: it learns the later class). `present_check`
+(`spatialhub-present-check`, WARP on the runner): the presenter driven by D3D11 alone, FIFO then Mailbox, a resize, a lost
+device; the fence handshake never stalls and only grows; the timer's lateness, each monitor's exact refresh, the statistics.
+By hand in the VM: `spatialhub-present-check --frames 2000`.
+
+The viewer and the check build into `build\viewer\<config>`, not `build\<config>`: there the hook's proxies (`dxgi.dll`,
+`d3d9.dll`) sit, and Windows loads a `dxgi.dll` beside the program before the system's, so the viewer's own D3D11 devices
+(presenter, WGC) went through our hook. The clang-cl proxy also crashed there in `D3D11CreateDevice` (an execute fault in its
+`.shthk` thunk section; the MSVC proxy passed). `spatialhub-wgc-probe` and `spatialhub-depth-bench` still sit beside the proxies.
+
+Checklist (VM: functional only; the rest needs his real Windows):
+- [ ] VM: `spatialhub capture3d` or `test` logs `[dxgi] the viewer draws into 3 shared textures` and presents; `[dxgi]` lines every
+      10 s with no stalls, the copy's GPU time (about 0.1 ms at 4K expected), statistics answering or not, the timer's lateness.
+- [ ] VM: resizing and minimising the viewer's window, and `SPATIALHUB_PRESENTER=vulkan` against the default.
+- [ ] Real: PresentMon's PresentMode (Hardware Independent Flip or Composed) for {opaque (`SPATIALHUB_DXGI_LAYERED=0`), layered,
+      layered + click-through} × {game covered on the same monitor, game on the other one}, on the 4090/Odyssey and 5080/CRT;
+      whether the covered game keeps its frame rate.
+- [ ] Real: Weft x2/x4 with just in time, FIFO and Mailbox on both monitors (`[weft] just in time` lines: lag, misses); the
+      real-time class covering the D3D11 contexts (the `[gpu]` line).
 
 ## What is left, in order
 

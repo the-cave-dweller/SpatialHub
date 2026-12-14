@@ -365,8 +365,9 @@ if(NOT SPATIALHUB_HOOK_ONLY)
 # --- the viewer: spatialhub.exe (docs/PORT-WINDOWS.md, M1) -----------------------------------------------------------
 # src/vkview.cpp and everything it pulls in, the same files as Linux's viewer with their _WIN32 branches. GLFW gives the
 # window and the input, FreeType the interface's letters, vcpkg's loader the Vulkan import library (the program uses the
-# driver's vulkan-1.dll, or the one vcpkg puts beside it on a machine without one). It presents through Vulkan's swapchain
-# for now; the DXGI presenter is the next step (W2 in docs/PORT-WINDOWS.md)
+# driver's vulkan-1.dll, or the one vcpkg puts beside it on a machine without one). It presents through our own DXGI
+# flip-model swapchain (src/windows/present_dxgi.cpp, W2 in docs/PORT-WINDOWS.md); SPATIALHUB_PRESENTER=vulkan presents through
+# Vulkan's swapchain, to compare
 
 # Barlow inside the program, as on Linux (assets/fuentes, cmake/embed.cmake)
 set(FUENTES_GEN "")
@@ -418,6 +419,7 @@ add_executable(spatialhub
   src/linux/atajos.cpp   # without HAVE_SDBUS only the shortcut table and serve.conf's keys are left, which Windows shares
   src/windows/posix_compat.cpp
   src/windows/png_wic.cpp
+  src/windows/present_dxgi.cpp   # W2: our DXGI flip-model presenter, its high-resolution sleep and the card's real-time class
   src/windows/virtual_input.cpp
   src/windows/stubs/compositor_card.cpp
   src/windows/stubs/gamepad.cpp
@@ -430,7 +432,7 @@ target_include_directories(spatialhub PRIVATE src capa ${SP_DIR})
 target_compile_definitions(spatialhub PRIVATE HAVE_PNG=1 HAVE_FREETYPE=1)
 target_link_libraries(spatialhub PRIVATE spatialhub_core spatialhub_platform spatialhub_hook_source spatialhub_wgc_source
                       glfw Freetype::Freetype ${_spatialhub_vulkan_loader}
-                      windowscodecs ole32 advapi32 user32 shell32 setupapi psapi)
+                      windowscodecs ole32 advapi32 user32 shell32 setupapi psapi d3d11 dxgi winmm)
 if(TARGET spatialhub_depth)
   target_compile_definitions(spatialhub PRIVATE HAVE_ORT=1)
   target_link_libraries(spatialhub PRIVATE spatialhub_depth)
@@ -456,6 +458,25 @@ if(BUILD_TESTING)
   set_tests_properties(viewer_self_check PROPERTIES PASS_REGULAR_EXPRESSION "\\[self-check\\] all ok")
   add_test(NAME headshare COMMAND prueba_headshare)
   set_tests_properties(headshare PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
+endif()
+
+# --- the DXGI presenter's checks (src/windows/present_dxgi.cpp, W2 in docs/PORT-WINDOWS.md) ---------------------------
+# present_pacing: the presenter's arithmetic (src/present_pacing.h), with JustInTime and LockWatch fed by a made-up screen's
+# statistics (also tools/test_present_pacing.sh on Linux). present_check: the presenter itself driven by D3D11 alone (WARP on
+# the runner): the fence handshake, a resize, a lost device, the timer, what the statistics say
+add_executable(test_present_pacing tools/test_present_pacing.cpp)
+add_executable(spatialhub-present-check tools/windows/present_check.cpp src/windows/present_dxgi.cpp)
+target_include_directories(spatialhub-present-check PRIVATE src)
+target_link_libraries(spatialhub-present-check PRIVATE Vulkan::Headers d3d11 dxgi winmm user32 gdi32)
+# The viewer and the presenter's check in a folder of their own (build/viewer/<config>): beside the hook's proxies
+# (build/<config>/dxgi.dll, d3d9.dll) Windows loads our dxgi.dll before the system's, so the viewer's own D3D11 devices
+# (presenter, WGC) went through the hook; clang-cl's present_check crashed in D3D11CreateDevice inside that dxgi.dll
+set_target_properties(spatialhub spatialhub-present-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/viewer")
+if(BUILD_TESTING)
+  add_test(NAME present_pacing COMMAND test_present_pacing)
+  set_tests_properties(present_pacing PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
+  add_test(NAME present_check COMMAND spatialhub-present-check --frames 240)
+  set_tests_properties(present_check PROPERTIES PASS_REGULAR_EXPRESSION "\\[present-check\\] all ok" TIMEOUT 120)
 endif()
 endif()   # NOT SPATIALHUB_HOOK_ONLY
 
