@@ -1,0 +1,24 @@
+; dxgi.dll proxy (proxy_dxgi.cpp): the factory functions are ours, the rest jump to the system's dxgi.dll.
+LIBRARY dxgi
+EXPORTS
+  CreateDXGIFactory
+  CreateDXGIFactory1
+  CreateDXGIFactory2
+  ApplyCompatResolutionQuirking = thunk_ApplyCompatResolutionQuirking
+  CompatString = thunk_CompatString
+  CompatValue = thunk_CompatValue
+  DXGID3D10CreateDevice = thunk_DXGID3D10CreateDevice
+  DXGID3D10CreateLayeredDevice = thunk_DXGID3D10CreateLayeredDevice
+  DXGID3D10GetLayeredDeviceSize = thunk_DXGID3D10GetLayeredDeviceSize
+  DXGID3D10RegisterLayers = thunk_DXGID3D10RegisterLayers
+  DXGID3D10ETWRundown = thunk_DXGID3D10ETWRundown
+  DXGIDeclareAdapterRemovalSupport = thunk_DXGIDeclareAdapterRemovalSupport
+  DXGIDisableVBlankVirtualization = thunk_DXGIDisableVBlankVirtualization
+  DXGIDumpJournal = thunk_DXGIDumpJournal
+  DXGIGetDebugInterface1 = thunk_DXGIGetDebugInterface1
+  DXGIReportAdapterConfiguration = thunk_DXGIReportAdapterConfiguration
+  PIXBeginCapture = thunk_PIXBeginCapture
+  PIXEndCapture = thunk_PIXEndCapture
+  PIXGetCaptureState = thunk_PIXGetCaptureState
+  SetAppCompatStringPointer = thunk_SetAppCompatStringPointer
+  UpdateHMDEmulationStatus = thunk_UpdateHMDEmulationStatus
