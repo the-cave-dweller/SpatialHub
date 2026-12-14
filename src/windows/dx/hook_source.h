@@ -59,6 +59,8 @@ public:
   long gamePid() const { return pid_; }
   /* why the shared textures of the current generation could not be imported; empty = they were, or none was tried */
   const std::string &importError() const { return importError_; }
+  /* turns that found the newest frame still being copied on the game's card (taken a turn later) */
+  uint64_t notReady() const { return notReady_; }
 
 private:
   bool importGeneration();
@@ -80,6 +82,7 @@ private:
   uint32_t width_ = 0, height_ = 0;
   bool importFailed_ = false;
   std::string importError_;
+  uint64_t notReady_ = 0;
   /* HOST */
   shregion::Region directHeader_, directSlots_;
   uint64_t directGeneration_ = 0;

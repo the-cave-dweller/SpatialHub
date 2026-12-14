@@ -219,6 +219,15 @@ bool HookFrameSource::latest(uint64_t after, framesrc::Frame &out) {
     shDxReaderRelease(h);
     return false;
   }
+  /* The hook's copy runs on the game's queue after the game's frame, so its fence may not have reached the frame's value when
+     the frame is published. Such a frame is not handed out yet: the viewer's queue would wait for the game's card in the
+     middle of its own work. It is taken on a later turn (or a newer one is) */
+  uint64_t reached = 0;
+  if (vkGetSemaphoreCounterValue(vk_.device, fence_, &reached) == VK_SUCCESS && reached < t.fenceValue) {
+    shDxReaderRelease(h);
+    notReady_++;
+    return false;
+  }
   out = framesrc::Frame{};
   out.kind = framesrc::Kind::Hook;
   out.image = images_[t.slot], out.view = views_[t.slot], out.format = format_;
