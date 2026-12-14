@@ -4,6 +4,20 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## Versión 3.5.2 · Neural Forge también se apaga con dos tarjetas cuando gamescope elige la del juego a mano
+
+Neural Forge se queda apagado cuando su ruta usa dos tarjetas a la vez. Para saber en qué tarjeta dibuja el juego, SpatialHub
+miraba la «Tarjeta de render» del hub y los filtros de DXVK, vkd3d-proton y Mesa. Un `--prefer-vk-device` escrito a mano no
+contaba: ni en las opciones propias de gamescope del hub ni en una línea de Steam escrita sin el hub. Con el juego en la RTX 4090
+por ese medio y el monitor en la RTX 5080, se tomaba la del monitor como la del juego y Forge podía arrancar con las dos.
+
+- Ahora también cuentan el `--prefer-vk-device` de las opciones de gamescope del hub y, al abrir el juego, el del gamescope
+  dentro del que corre (`spatialhub game` sube por sus procesos padre hasta encontrarlo). Con una sola tarjeta en uso, Forge sigue
+  disponible.
+- Con la «Tarjeta de render» elegida en el hub, como en Cyberpunk 2077 aquí, ya se apagaba bien: no cambia.
+- Prueba: `tools/test_gamescope_device.cpp` (13 casos, con un `/proc` de mentira para la búsqueda entre procesos).
+
+
 ## Versión 3.5 · El puente propio entre tarjetas gráficas, y todo lo de la 3.2.6 a la 3.2.100
 
 Reúne lo que trajeron las versiones 3.2.6 a 3.2.100 (cada una tiene su entrada debajo), con dos aportes de Noa3 y SpatialHub

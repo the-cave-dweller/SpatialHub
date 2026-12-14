@@ -9,6 +9,7 @@
 #include "neural_forge_ctl.h"   /* (2.6.25) what Neural Forge's installed layer can do with a second card */
 #include "weft_profile.h"   /* (2.6.17) whether Weft is a game's generator */
 #include "stores.h"   /* (1.98) the other stores' games */
+#include "gamescope_device.h"   /* (3.5.2) a gamescope device chosen by hand */
 
 #include <algorithm>
 #include <cctype>
@@ -2161,6 +2162,18 @@ bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment) {
         }
     }
   }
+  /* (3.5.2) a gamescope device chosen by hand counts like the render card: the hub's own gamescope options, and at launch
+     the gamescope this launch runs inside (a Steam line written without the hub) */
+  const auto gsOther = settings.find("gs_otros");
+  std::string handDevice = gamescopedevice::fromOptions(gsOther == settings.end() ? std::string() : gsOther->second);
+  if (launchEnvironment)
+    if (const std::string running = gamescopedevice::runningDevice((int)::getppid()); !running.empty()) handDevice = running;
+  if (!handDevice.empty())
+    for (const TarjetaJuego &card : cards)
+      if (strLower(card.ids) == handDevice) {
+        if (!output.empty() && card.pci != output) return true;
+        drawing = card.pci;
+      }
   if (!output.empty() && !drawing.empty() && output != drawing) return true;
   if (cards.size() < 2) return false;
   const auto nf = settings.find("nf_offload");
