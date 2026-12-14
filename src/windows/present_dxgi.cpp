@@ -543,6 +543,9 @@ struct Presenter::Impl {
     }
     ledger.restart();
     clock.reset();
+    /* the statistics' verdict was about the swapchain that went (or was resized): this one is asked afresh */
+    statWorked = statBroken = false;
+    failures = disjointRun = 0;
     return true;
   }
 
