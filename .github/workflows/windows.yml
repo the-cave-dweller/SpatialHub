@@ -1,6 +1,7 @@
 # Windows build (docs/PORT-WINDOWS.md, milestone M0): the portable core, the ReShade FX compiler and the src/windows
 # platform layer, with MSVC and clang-cl, dependencies from vcpkg (vcpkg.json). It builds and runs CTest; it publishes
-# nothing. Windows assets join the releases at M7.
+# nothing. Windows assets join the releases at M7. The DirectX hook is also built for x86 (32-bit games; no vcpkg needed),
+# and `bundle` puts both architectures' hook files in one artifact, laid out as they are used.
 name: Build on Windows
 
 on:
@@ -57,7 +58,7 @@ jobs:
         run: |
           "### Windows (${{ matrix.compiler }})" >> $env:GITHUB_STEP_SUMMARY
           "- version: $(Get-Content VERSION)" >> $env:GITHUB_STEP_SUMMARY
-          "- targets: reshadefx, spatialhub_core, spatialhub_platform, spatialhub-core-check, spatialhub-dx.dll, dxgi.dll (proxy), spatialhub-dx-launch.exe, spatialhub_hook_source, tests" >> $env:GITHUB_STEP_SUMMARY
+          "- targets: reshadefx, spatialhub_core, spatialhub_platform, spatialhub-core-check, spatialhub-dx.dll, dxgi.dll and d3d9.dll (proxies), spatialhub-dx-launch.exe, spatialhub-dx-readcheck.exe, spatialhub_hook_source, tests" >> $env:GITHUB_STEP_SUMMARY
 
       - name: Upload the DirectX hook
         if: success()
@@ -67,5 +68,74 @@ jobs:
           path: |
             build/Release/spatialhub-dx.dll
             build/Release/dxgi.dll
+            build/Release/d3d9.dll
             build/Release/spatialhub-dx-launch.exe
+            build/Release/spatialhub-dx-readcheck.exe
           if-no-files-found: warn
+
+  build-x86:
+    name: windows x86 (DirectX hook)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Configure
+        shell: pwsh
+        run: |
+          cmake -S . -B build32 -A Win32 -DSPATIALHUB_PLATFORM=windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build32 --config Release --parallel
+
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build32 -C Release --output-on-failure
+
+      - name: Summary
+        if: always()
+        shell: pwsh
+        run: |
+          "### Windows x86 (DirectX hook)" >> $env:GITHUB_STEP_SUMMARY
+          "- targets: spatialhub-dx32.dll, dxgi.dll and d3d9.dll (proxies), spatialhub-dx-inject32.exe, test_depth_pick, test_dx_share" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the DirectX hook
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spatialhub-dx-x86
+          path: |
+            build32/Release/spatialhub-dx32.dll
+            build32/Release/dxgi.dll
+            build32/Release/d3d9.dll
+            build32/Release/spatialhub-dx-inject32.exe
+          if-no-files-found: error
+
+  bundle:
+    name: DirectX hook, both architectures
+    needs: [build, build-x86]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: spatialhub-dx-msvc
+          path: x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: spatialhub-dx-x86
+          path: x86
+      - name: Lay out
+        run: |
+          set -eu
+          mkdir -p out/proxy/x64 out/proxy/x86
+          cp x64/spatialhub-dx-launch.exe x64/spatialhub-dx.dll x64/spatialhub-dx-readcheck.exe out/
+          cp x86/spatialhub-dx32.dll x86/spatialhub-dx-inject32.exe out/
+          cp x64/dxgi.dll x64/d3d9.dll out/proxy/x64/
+          cp x86/dxgi.dll x86/d3d9.dll out/proxy/x86/
+          (cd out && find . -type f | sort && sha256sum $(find . -type f | sort) > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spatialhub-dx-windows
+          path: out
+          if-no-files-found: error

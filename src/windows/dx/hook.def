@@ -1,0 +1,4 @@
+; spatialhub-dx.dll / spatialhub-dx32.dll (hook_main.cpp): the entry the launcher runs in the game. Exported by its plain
+; name on x86 too, where a __stdcall function would otherwise be _SpatialHubDxInstall@4 (inject.cpp looks it up by name).
+EXPORTS
+  SpatialHubDxInstall
