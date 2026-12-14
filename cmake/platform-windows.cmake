@@ -137,7 +137,8 @@ add_library(spatialhub_dx_core STATIC
   src/windows/dx/d3d11_hook.cpp
   src/windows/dx/d3d12_hook.cpp
   src/windows/dx/fx_runtime_d3d9.cpp
-  src/windows/dx/fx_runtime_d3d11.cpp)
+  src/windows/dx/fx_runtime_d3d11.cpp
+  src/windows/dx/fx_runtime_d3d12.cpp)
 target_link_libraries(spatialhub_dx_core PUBLIC spatialhub_dx_common reshadefx_hook windowscodecs)
 
 # the injected hook: spatialhub-dx.dll (x64), spatialhub-dx32.dll (x86); hook.def exports SpatialHubDxInstall undecorated

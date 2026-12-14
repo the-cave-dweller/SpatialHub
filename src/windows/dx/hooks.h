@@ -11,12 +11,14 @@
                      chosen depth and the frame are copied, and publisher.cpp hands them to the viewer.
      d3d12_hook.cpp  the same through command lists: OMSetRenderTargets, ClearDepthStencilView, ResourceBarrier (the depth's
                      state), the draws and Close are recorded per list, replayed into the tracker when the queue executes
-                     them, and the copies go in the game's own lists (depth) and in a list of ours before Present (frame).
+                     them, and the copies go in the game's own lists (depth) and in a list of ours before Present (the
+                     effects, then the frame).
      d3d9_hook.cpp   D3D9 and D3D9Ex, in 32-bit and 64-bit games: Direct3DCreate9(Ex)'s CreateDevice(Ex) swaps the device's
                      methods; the game's depth-stencil surfaces (its automatic one too) are made readable INTZ textures, the
                      draws, depth bindings, clears and depth tests feed the tracker, and at each present the effects run and
                      the frame and depth go to the viewer through host memory without waiting for the card.
-     fx_runtime_d3d11.cpp, fx_runtime_d3d9.cpp  our ReShade FX runtime on D3D11 and D3D9, for the effects routed to the game.
+     fx_runtime_d3d12.cpp, fx_runtime_d3d11.cpp, fx_runtime_d3d9.cpp  our ReShade FX runtime on D3D12, D3D11 and D3D9, for
+                     the effects routed to the game.
      publisher.cpp   the channels: capa/dx_share.h, capa/direct_share.h's slots, capa/protocolo.h's depth.
 
    Method indices are the interfaces' declaration order (the same in every SDK since they are COM ABI; D3D9's were checked

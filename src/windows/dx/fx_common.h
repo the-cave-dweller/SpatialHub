@@ -1,5 +1,6 @@
 #pragma once
-/* fx_common.h — what the in-game effects runtimes (fx_runtime_d3d11.cpp, fx_runtime_d3d9.cpp) do the same whatever the API:
+/* fx_common.h — what the in-game effects runtimes (fx_runtime_d3d12.cpp, fx_runtime_d3d11.cpp, fx_runtime_d3d9.cpp) do the
+   same whatever the API:
 
      - the chain routed to the game, from the game's effects settings (or `all.conf`), read again within a second of the
        file changing; values change without compiling, the chain or the macros make a new key (Chain);

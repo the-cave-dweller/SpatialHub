@@ -17,7 +17,7 @@
    Not here (skipped and logged, as in the viewer): compute passes, 3D textures, the stencil; HDR back buffers (16-bit float)
    are left alone for now.
 
-   D3D12 games: fx_runtime_d3d12.h holds the plan and the interface; it is not written yet. Windows only. */
+   D3D12 games: fx_runtime_d3d12.h, the same with D3D12's objects. Windows only. */
 #include "common.h"
 
 #include <d3d11.h>
