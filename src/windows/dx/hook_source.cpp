@@ -94,7 +94,12 @@ bool HookFrameSource::alive() const {
   const auto *h = (const ShDxHeader *)region_.data();
   if (!h || h->magic != SH_DX_MAGIC || h->pid != pid_) return false;
   const uint64_t now = shregion::monotonicNs(), beat = h->layerBeat;
-  return beat && now >= beat && now - beat < SH_DX_STALE_NS;
+  if (!beat || now < beat || now - beat >= SH_DX_STALE_NS) return false;
+  /* a hook that cannot give this viewer frames is not a source (framesrc::choose then takes WGC): a back buffer format it does
+     not copy, no path for these cards, or shared textures this card could not import with no host path for their format */
+  const uint32_t path = h->path, why = h->reason;
+  if (path == SH_DX_PATH_NONE && (why == SH_DX_WHY_FORMAT || why == SH_DX_WHY_NO_PATH || why == SH_DX_WHY_DEVICE)) return false;
+  return !(importFailed_ && !hostable(format_));
 }
 
 uint32_t HookFrameSource::path() const {
