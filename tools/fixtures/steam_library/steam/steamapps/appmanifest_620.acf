@@ -1,0 +1,17 @@
+"AppState"
+{
+	"appid"		"620"
+	"universe"		"1"
+	"LauncherPath"		"C:\\Program Files (x86)\\Steam\\steam.exe"
+	"name"		"Portal 2"
+	"StateFlags"		"4"
+	"installdir"		"Portal 2"
+	"LastUpdated"		"1699000000"
+	"LastPlayed"		"1700000000"
+	"SizeOnDisk"		"12884901888"
+	"buildid"		"1234567"
+	"UserConfig"
+	{
+		"language"		"spanish"
+	}
+}

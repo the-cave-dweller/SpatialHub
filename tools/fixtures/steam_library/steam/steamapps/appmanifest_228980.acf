@@ -1,0 +1,17 @@
+"AppState"
+{
+	"appid"		"228980"
+	"universe"		"1"
+	"LauncherPath"		"C:\\Program Files (x86)\\Steam\\steam.exe"
+	"name"		"Steamworks Common Redistributables"
+	"StateFlags"		"4"
+	"installdir"		"Steamworks Shared"
+	"LastUpdated"		"1699000000"
+	"LastPlayed"		"0"
+	"SizeOnDisk"		"12884901888"
+	"buildid"		"1234567"
+	"UserConfig"
+	{
+		"language"		"spanish"
+	}
+}

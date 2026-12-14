@@ -122,6 +122,7 @@ target_include_directories(spatialhub_core BEFORE PRIVATE src/windows/posix_incl
 add_library(spatialhub_platform STATIC
   src/windows/plataforma.cpp
   src/windows/anticheat.cpp       # src/anticheat.h on the core of capa/anticheat.h; needs json_mini (spatialhub_core) where used
+  src/windows/game_library.cpp    # src/game_library.h's Steam folder, from the registry (M8)
   src/windows/stubs/notify.cpp
   src/windows/stubs/bandeja.cpp
   src/windows/stubs/mpris.cpp
@@ -301,6 +302,9 @@ target_include_directories(test_effects_core PRIVATE src)
 target_link_libraries(test_effects_core PRIVATE reshadefx)
 set_target_properties(test_effects_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
 
+# Steam's library on fixtures (src/game_library.h): the libraries, the appmanifests, the covers and the shortcuts (M8)
+add_executable(test_game_library tools/test_game_library.cpp)
+
 # Weft's test without a card (tools/weft_test.cpp, WEFT_TEST_NO_CARD): the pacing, the route, the adaptive target and the
 # game's depth reader, all on the processor. The subcommands that measure Weft on the card join once the viewer links (M1)
 add_executable(weft_test tools/weft_test.cpp)
@@ -331,6 +335,10 @@ if(BUILD_TESTING)
     endif()
   endforeach()
   add_test(NAME anticheat COMMAND prueba_anticheat)
+  if(TARGET test_game_library)
+    add_test(NAME game_library COMMAND test_game_library "${CMAKE_SOURCE_DIR}/tools/fixtures/steam_library")
+    set_tests_properties(game_library PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
+  endif()
   if(TARGET spatialhub-depth-bench)
     # ONNX Runtime loads from beside the program and brings DirectML (no card needed to list it)
     add_test(NAME depth_ort COMMAND spatialhub-depth-bench --list)

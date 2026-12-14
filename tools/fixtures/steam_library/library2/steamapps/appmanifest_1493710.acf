@@ -1,0 +1,17 @@
+"AppState"
+{
+	"appid"		"1493710"
+	"universe"		"1"
+	"LauncherPath"		"C:\\Program Files (x86)\\Steam\\steam.exe"
+	"name"		"Proton Experimental"
+	"StateFlags"		"4"
+	"installdir"		"Proton - Experimental"
+	"LastUpdated"		"1699000000"
+	"LastPlayed"		"0"
+	"SizeOnDisk"		"12884901888"
+	"buildid"		"1234567"
+	"UserConfig"
+	{
+		"language"		"spanish"
+	}
+}

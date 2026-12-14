@@ -105,6 +105,10 @@ extern char **environ;
 #include "hdr_eyes.h"
 
 #include "stores.h"   /* (1.98) Heroic, Lutris and Faugus in Juegos */
+#include "game_library.h"   /* (M8) Steam's library, the same reader on Linux and Windows */
+#ifdef _WIN32
+#include "glutil.h"   /* (M8) pngLoadRGBA: covers through WIC */
+#endif
 #include "accounts.h"   /* (1.98) and Epic, GOG and Amazon with the user's account */
 #include <mutex>
 #if defined(HAVE_PNG)
@@ -138,54 +142,6 @@ bool leeTexto(const std::string &ruta, std::string &sal) {
   return true;
 }
 
-/* the value of `"key"   "value"` in a Steam file (VDF): the first time the key appears */
-std::string valorVdf(const std::string &txt, const std::string &clave) {
-  const std::string aguja = "\"" + clave + "\"";
-  size_t p = txt.find(aguja);
-  if (p == std::string::npos) return {};
-  p = txt.find('"', p + aguja.size());
-  if (p == std::string::npos) return {};
-  std::string v;
-  for (size_t i = p + 1; i < txt.size() && txt[i] != '"'; i++) {
-    if (txt[i] == '\\' && i + 1 < txt.size()) i++;
-    v += txt[i];
-  }
-  return v;
-}
-
-std::vector<std::string> todosVdf(const std::string &txt, const std::string &clave) {
-  std::vector<std::string> sal;
-  const std::string aguja = "\"" + clave + "\"";
-  size_t p = 0;
-  while ((p = txt.find(aguja, p)) != std::string::npos) {
-    size_t q = txt.find('"', p + aguja.size());
-    if (q == std::string::npos) break;
-    std::string v;
-    size_t i = q + 1;
-    for (; i < txt.size() && txt[i] != '"'; i++) {
-      if (txt[i] == '\\' && i + 1 < txt.size()) i++;
-      v += txt[i];
-    }
-    sal.push_back(v);
-    p = i;
-  }
-  return sal;
-}
-
-/* A game's vertical cover in Steam's cache: `library_600x900.jpg`, loose or inside a folder named after a hash; otherwise,
-   `library_capsule.jpg`, which in the new cache is the same. */
-std::string coverFile(const std::string &raizSteam, const std::string &id) {
-  const std::string dir = raizSteam + "/appcache/librarycache/" + id;
-  std::error_code ec;
-  std::string mejor, segunda;
-  for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator();
-       it.increment(ec)) {
-    const std::string n = it->path().filename().string();
-    if (n == "library_600x900.jpg") mejor = it->path().string();
-    else if (n == "library_capsule.jpg") segunda = it->path().string();
-  }
-  return !mejor.empty() ? mejor : segunda;
-}
 #if defined(HAVE_JPEG)
 /* `whole`: as it is, and not at half or less */
 bool readJpeg(const std::string &ruta, bool whole, std::vector<uint8_t> &src, int &sw, int &sh) {
@@ -305,6 +261,11 @@ bool readImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int 
 #if defined(HAVE_PNG)
   if (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G') return readPng(path, rgba, w, h);
 #endif
+#if defined(_WIN32)
+  /* (M8) Windows has neither library: the Windows Imaging Component reads both (src/windows/png_wic.cpp), whole */
+  if ((head[0] == 0xFF && head[1] == 0xD8) || (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G'))
+    return pngLoadRGBA(path, w, h, rgba) && w >= 16 && h >= 16;
+#endif
   (void)whole, (void)w, (void)h, (void)rgba;
   return false;
 }
@@ -321,9 +282,12 @@ void loadCoverFile(const std::string &path, Juego &j) {
 /* (1.98) the other stores' covers by id, for coverWhole (which may go on another thread) */
 std::mutex g_coverPathsMutex;
 std::map<std::string, std::string> g_coverPaths;
+std::map<std::string, std::string> g_shortcutCovers;   /* (M8) Steam shortcuts' grid covers by game id (Windows) */
 void cargaCaratula(const std::string &raizSteam, Juego &j) {
-#if defined(HAVE_JPEG) || defined(HAVE_OPENCV)
-  const std::string ruta = coverFile(raizSteam, j.id);
+#if defined(_WIN32)
+  loadCoverFile(gamelib::libraryCover(raizSteam, j.id), j);   /* (M8) through WIC (readImage) */
+#elif defined(HAVE_JPEG) || defined(HAVE_OPENCV)
+  const std::string ruta = gamelib::libraryCover(raizSteam, j.id);
   if (ruta.empty()) return;
 #if defined(HAVE_JPEG)
   std::vector<uint8_t> src;
@@ -358,13 +322,6 @@ bool juegoEn3D(const Valores &v, const std::string &id) {
   for (auto it = v.recordadas.rbegin(); it != v.recordadas.rend(); ++it)
     if (it->first == app) return it->second != "flat";
   return v.modo != "flat";
-}
-
-bool esHerramienta(const std::string &nombre) {
-  static const char *kPrefijos[] = {"Proton ", "Steam Linux Runtime", "Steamworks Common", "Steam Controller"};
-  for (const char *p : kPrefijos)
-    if (nombre.rfind(p, 0) == 0) return true;
-  return nombre == "Proton" || nombre.empty();
 }
 
 bool si(const std::string &v, bool porDefecto) {
@@ -530,31 +487,31 @@ bool readWallpaperImage(const std::string &path, std::vector<uint8_t> &rgba, int
 }
 
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h) {
-  if (stores::isOther(id)) {   /* (1.98) another store's, from the file allGames found */
+  if (stores::isOther(id) || gamelib::isShortcutGameId(id)) {   /* (1.98) another store's, from the file allGames found; (M8) or a Steam shortcut's */
     std::string path;
     {
       std::lock_guard<std::mutex> lock(g_coverPathsMutex);
       if (const auto it = g_coverPaths.find(id); it != g_coverPaths.end()) path = it->second;
+      else if (const auto sc = g_shortcutCovers.find(id); sc != g_shortcutCovers.end()) path = sc->second;
     }
     return !path.empty() && readImage(path, rgba, w, h, true);
   }
+  const std::vector<std::string> roots = gamelib::steamRoots();   /* Steam's cache is in the first one, as in juegosSteam */
+  if (roots.empty()) return false;
 #if defined(HAVE_JPEG)
-  const char *home = std::getenv("HOME");
-  if (!home) return false;
-  for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
-    std::error_code ec;
-    if (!std::filesystem::exists(std::string(home) + rel + "/steamapps/libraryfolders.vdf", ec)) continue;
-    const std::string file = coverFile(std::string(home) + rel, id);   /* Steam's cache is in the first one, as in juegosSteam */
-    std::vector<uint8_t> rgb;
-    if (file.empty() || !readJpeg(file, true, rgb, w, h)) return false;
-    rgba.resize((size_t)w * h * 4u);
-    for (size_t k = 0; k < (size_t)w * h; k++) rgba[4 * k] = rgb[3 * k], rgba[4 * k + 1] = rgb[3 * k + 1], rgba[4 * k + 2] = rgb[3 * k + 2], rgba[4 * k + 3] = 255;
-    return true;
-  }
+  const std::string file = gamelib::libraryCover(roots.front(), id);
+  std::vector<uint8_t> rgb;
+  if (file.empty() || !readJpeg(file, true, rgb, w, h)) return false;
+  rgba.resize((size_t)w * h * 4u);
+  for (size_t k = 0; k < (size_t)w * h; k++) rgba[4 * k] = rgb[3 * k], rgba[4 * k + 1] = rgb[3 * k + 1], rgba[4 * k + 2] = rgb[3 * k + 2], rgba[4 * k + 3] = 255;
+  return true;
+#elif defined(_WIN32)
+  const std::string file = gamelib::libraryCover(roots.front(), id);
+  return !file.empty() && readImage(file, rgba, w, h, true);
 #else
   (void)id, (void)rgba, (void)w, (void)h;
-#endif
   return false;
+#endif
 }
 
 static bool g_seeHidden = false;   /* (v1.74) Juegos shows the hidden ones */
@@ -598,44 +555,38 @@ static Hud::State::Store storeFor(int t) {
 
 std::vector<Juego> juegosSteam(bool conCaratulas) {
   std::vector<Juego> sal;
-  const char *home = std::getenv("HOME");
-  if (!home) return sal;
-  std::vector<std::string> raices;
-  for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
-    const std::string base = std::string(home) + rel;
-    std::string vdf;
-    if (!leeTexto(base + "/steamapps/libraryfolders.vdf", vdf)) continue;
-    raices.push_back(base);
-    for (const std::string &p : todosVdf(vdf, "path")) raices.push_back(p);
+  /* (M8) the libraries, the appmanifests and the tools left out: src/game_library.h, shared with Windows */
+  const std::vector<std::string> raices = gamelib::steamRoots();
+  if (raices.empty()) return sal;
+  for (const gamelib::SteamApp &a : gamelib::installedApps(raices)) {
+    Juego j;
+    j.id = a.appid;
+    j.nombre = a.name;
+    j.ultimaVez = a.lastPlayed;
+    if (conCaratulas) cargaCaratula(raices.front(), j);
+    sal.push_back(std::move(j));
   }
-  std::vector<std::string> vistas, ids;
-  for (const std::string &r : raices) {
-    std::error_code ec;
-    const std::filesystem::path real = std::filesystem::weakly_canonical(r, ec);
-    const std::string clave = ec ? r : real.string();
-    if (std::find(vistas.begin(), vistas.end(), clave) != vistas.end()) continue;
-    vistas.push_back(clave);
-    for (const auto &e : std::filesystem::directory_iterator(clave + "/steamapps", ec)) {
-      const std::string n = e.path().filename().string();
-      if (n.rfind("appmanifest_", 0) != 0 || n.size() < 17 || n.substr(n.size() - 4) != ".acf") continue;
-      std::string txt;
-      if (!leeTexto(e.path().string(), txt)) continue;
-      Juego j;
-      j.id = valorVdf(txt, "appid");
-      j.nombre = valorVdf(txt, "name");
-      j.ultimaVez = std::atoll(valorVdf(txt, "LastPlayed").c_str());
-      /* StateFlags 4 = fully installed; half downloaded it is not offered */
-      if (j.id.empty() || esHerramienta(j.nombre) || !(std::atoi(valorVdf(txt, "StateFlags").c_str()) & 4)) continue;
-      if (std::find(ids.begin(), ids.end(), j.id) != ids.end()) continue;
-      ids.push_back(j.id);
-      if (conCaratulas) cargaCaratula(raices.front(), j);
-      sal.push_back(j);
-    }
+#ifdef _WIN32
+  /* (M8) and the games added to Steam by hand (shortcuts.vdf), by the 64-bit id Steam starts them with; their grid covers */
+  std::map<std::string, std::string> covers;
+  for (const gamelib::Shortcut &sc : gamelib::steamShortcuts(raices.front())) {
+    Juego j;
+    j.id = std::to_string(gamelib::shortcutGameId(sc.appid));
+    j.nombre = sc.name;
+    j.ultimaVez = sc.lastPlayed;
+    if (conCaratulas) loadCoverFile(sc.cover, j);
+    if (!sc.cover.empty()) covers[j.id] = sc.cover;
+    sal.push_back(std::move(j));
   }
-  std::sort(sal.begin(), sal.end(), [](const Juego &a, const Juego &b) {
+  {
+    std::lock_guard<std::mutex> lock(g_coverPathsMutex);
+    g_shortcutCovers = std::move(covers);
+  }
+  std::stable_sort(sal.begin(), sal.end(), [](const Juego &a, const Juego &b) {
     if (a.ultimaVez != b.ultimaVez) return a.ultimaVez > b.ultimaVez;
     return a.nombre < b.nombre;
   });
+#endif
   return sal;
 }
 
