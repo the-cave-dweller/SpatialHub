@@ -4,6 +4,50 @@ Las copias de cada versión están en `../Versiones/` (guardadas con `tools/vers
 Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
 
 
+## Versión 3.5 · El puente propio entre tarjetas gráficas, y todo lo de la 3.2.6 a la 3.2.100
+
+Reúne lo que trajeron las versiones 3.2.6 a 3.2.100 (cada una tiene su entrada debajo), con dos aportes de Noa3 y SpatialHub
+Neural 0.5.29.
+
+- **El puente propio entre tarjetas gráficas.** Con el juego en una tarjeta y el monitor en otra (por ejemplo una RTX 4090 y una
+  RTX 5080), la capa de SpatialHub que va dentro del juego lleva cada cuadro terminado y su profundidad directamente al visor en
+  la tarjeta del monitor, por una memoria que leen las dos tarjetas. Sustituye a la ruta de la ventana, que cruzaba de tarjeta
+  copiada píxel a píxel (unos 270–300 MB/s medidos con vkcube) y cortaba la imagen en franjas horizontales. Solo se publican
+  cuadros enteros, vale igual para ventanas X11 (Xwayland) y Wayland, y el juego vuelve solo a su ventana si el visor deja de
+  pedirlos. Medido el 12-dic con el juego en la RTX 4090 y el monitor 3D en la RTX 5080: NINJA GAIDEN 2 pasó de 9 a 60 cuadros
+  por segundo (3.2.34–3.2.38).
+- **El resto de la ruta con dos tarjetas.** El juego va de verdad a la «Tarjeta de render» (3.2.44) y Gamescope se queda en la
+  tarjeta del juego: Alice pasó de 9 a 31 cuadros por segundo y sin franja (3.2.84). El visor usa prioridad normal cuando tiene
+  su propia tarjeta y la red de profundidad nunca abre en la del juego (3.2.36). El renderizado neuronal, Weft con la
+  profundidad del juego y los efectos de ReShade pueden trabajar en la tarjeta del monitor (3.2.46–3.2.52). Smoke conserva la
+  profundidad del juego (3.2.86), Offload muestra la ruta del próximo inicio (3.2.98) y Neural Forge queda apagado en los
+  inicios que usan dos GPU juntas (3.2.100).
+- **Visor y profundidad.** En Cyberpunk 2077 el visor anticipa hasta 15 ms la profundidad al girar (3.2.100). Malla 3D de alto
+  rendimiento opcional (3.2.72); el 3D se queda en el refresco que ya tiene el monitor, sin cambio de modo (3.2.20), y vuelve
+  aunque el monitor cambie de conector (3.2.12). Sin conversor se ve en 2D plano en vez de lado a lado (3.2.42), la red de
+  profundidad abre en un proceso propio cuando comparte tarjeta con el complemento neural (3.2.40) y el visor 2D tiene su pase
+  plano (3.2.92).
+- **Renderizado neuronal.** «Detalle donde miras» empieza con profundidad y caras (la cabeza en ultrawide), «Más detalle en el
+  fondo», «Mezcla entre pases», la columna de los pases, la vista previa dividida mientras Efectos está abierto, el interruptor
+  en el menú Full 3D y en los efectos del escritorio, y el modelo automático que prefiere la extracción oficial completa.
+  Neural Forge se abre minimizado y se maneja desde Efectos (3.2.68–3.2.100). Con SpatialHub Neural 0.5.29, la entrada de Ray
+  Reconstruction ya no deja estela en movimiento.
+- **Weft y generación de cuadros.** Menos ruido en los bordes al girar la cámara (3.2.16), la profundidad del juego para Weft
+  en la tarjeta del visor (3.2.50) y la generación elegida con el juego abierto: en vivo si se puede, para el siguiente inicio
+  si no, con el HDR que se apaga y vuelve solo (3.2.18).
+- **Contadores.** FPS del juego, cuadros generados dentro del juego, «Total en pantalla» confirmado por el compositor, mapas de
+  profundidad por segundo y latencia del visor; el icono de FPS los enciende y apaga (3.2.74–3.2.100).
+- **Panel.** Pestañas a la derecha en las instalaciones nuevas y arrastrables a cualquier borde (3.2.56, 3.2.98); categorías
+  más grandes y animadas, y Efectos, Fondos y Renderizado como pestañas (3.2.10); escudo de efectos para juegos con anticheat
+  y tarjeta por efecto de ReShade (3.2.52–3.2.54); ShaderHub pregunta la primera vez en cada monitor sin 3D y cada sesión va al
+  monitor de su ventana (3.2.14, PR #9 de Noa3).
+- **Mando, Steam y avisos.** El círculo del mando ya no abre la superposición de Steam (3.2.24), «Cerrar y aplicar» para el
+  botón Guía pendiente (3.2.28), recentrar la cara desde la rueda (3.2.88), aviso cuando la gráfica pide un reinicio (3.2.32)
+  y el icono nuevo en el menú, la barra de tareas y la bandeja (3.2.6–3.2.8).
+- **Aportes de Noa3.** Las notas de estado de la cámara y del seguimiento salen en el idioma de la interfaz (PR #8). Con el
+  inventario de pantallas vacío, ShaderHub ya no pierde la salida de la ventana y puede preguntar en ese monitor (PR #9,
+  `a102af2`).
+
 ## 3.2.100
 
 - El puente de imagen actualiza el tamaño de entrada al cambiar la resolución, incluso al pasar de horizontal a vertical con igual número de píxeles. En pantalla completa sin óptica dedicada, el visor sigue la salida a la que se mueve su ventana en 2D y 3D.

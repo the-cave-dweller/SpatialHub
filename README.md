@@ -20,12 +20,14 @@ frame generation, effects and neural rendering. Written from scratch in C++ and 
 
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/thanks.svg" height="34" alt="♥ Say thanks: paypal.me/thecavedweller (optional)"></a></p>
 
-## New in 3.2
+## New in 3.5
 
-- **Weft follows the game's own motion.** Camera turns are interpolated with the motion vectors the game gives DLSS, and fewer frames are generated during very fast turns.
-- **Neural rendering that holds still with path tracing.** Steady before DLSS Ray Reconstruction: no flicker, no ghost trails. Neural-re-detailer is the default model; NVIDIA's model stays optional.
-- **Head tracking with MediaPipe** on the monitor's own camera: edges and looking up now register, with no sideways bias.
-- **A cleaner panel.** Your own neural presets, a short neural page with everything else under «Más», ShaderBeam shadows that match the preview, and Fondos and Efectos opening from their edge.
+<img src="docs/img/readme/v3/bridge-3.5.png" alt="Diagram: before, the game on the RTX 4090 presents to its window and each frame crosses to the RTX 5080 pixel by pixel, 9 fps cut in stripes; in 3.5, SpatialHub's layer inside the game copies each finished frame and its depth to memory both cards read, and the viewer on the RTX 5080 shows whole frames, 60 fps">
+
+- **SpatialHub's own GPU-to-GPU bridge.** With the game on one card and the monitor on another, the layer inside the game takes each finished frame and its depth straight to the viewer on the monitor's card, instead of the window path that crossed cards pixel by pixel. NINJA GAIDEN 2 on an RTX 4090 with the 3D monitor on an RTX 5080: 9 → 60 fps.
+- **Two cards, end to end.** Games really go to the render card, Gamescope stays with the game, and neural rendering, Weft and ReShade effects can run on the monitor's card. Settings › Offload shows the route the next game takes.
+- **Sharper depth and neural rendering.** Cyberpunk 2077's depth follows camera turns, *Detail where you look* starts on depth and faces, and with SpatialHub Neural 0.5.29 Ray Reconstruction's input no longer ghosts in motion.
+- **A panel that sits on the right.** Bigger animated categories, tabs you can drag to any edge, and ShaderHub asks once per monitor without 3D.
 
 ## What you get
 

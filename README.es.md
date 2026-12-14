@@ -20,12 +20,14 @@ generación de cuadros, efectos y renderizado neuronal. Hecho desde cero en C++ 
 
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="♥ Dar las gracias: paypal.me/thecavedweller (opcional)"></a></p>
 
-## Lo nuevo en la 3.2
+## Lo nuevo en la 3.5
 
-- **Weft sigue el movimiento del propio juego.** Los giros de cámara se interpolan con los vectores de movimiento que el juego le da a DLSS, y en giros muy rápidos se generan menos cuadros.
-- **Renderizado neuronal estable con path tracing.** Antes de Ray Reconstruction, sin parpadeo ni estela. El modelo de fábrica es neural-re-detailer; el de NVIDIA es opcional.
-- **Seguimiento de la cabeza con MediaPipe** en la cámara del monitor: ahora responde en los bordes y al mirar arriba, sin sesgo de lado.
-- **Un panel más limpio.** Tus propios perfiles neuronales, una página neural corta con lo demás en «Más», sombras de ShaderBeam iguales a la vista previa, y Fondos y Efectos que se abren desde su borde.
+<img src="docs/img/readme/v3/es/bridge-3.5.png" alt="Diagrama: antes, el juego en la RTX 4090 presenta a su ventana y cada cuadro cruza a la RTX 5080 píxel a píxel, 9 fps cortados en franjas; en la 3.5, la capa de SpatialHub dentro del juego copia cada cuadro terminado y su profundidad a una memoria que leen las dos tarjetas, y el visor en la RTX 5080 muestra cuadros enteros, 60 fps">
+
+- **El puente propio entre tarjetas gráficas.** Con el juego en una tarjeta y el monitor en otra, la capa que va dentro del juego lleva cada cuadro terminado y su profundidad directamente al visor en la tarjeta del monitor, en vez de la ruta de la ventana, que cruzaba de tarjeta píxel a píxel. NINJA GAIDEN 2 en una RTX 4090 con el monitor 3D en una RTX 5080: de 9 a 60 fps.
+- **Dos tarjetas, de punta a punta.** Los juegos van de verdad a la tarjeta de render, Gamescope se queda con el juego, y el renderizado neuronal, Weft y los efectos de ReShade pueden trabajar en la tarjeta del monitor. Ajustes › Offload dice la ruta del próximo juego.
+- **Profundidad y renderizado neuronal más finos.** La profundidad de Cyberpunk 2077 sigue los giros de cámara, «Detalle donde miras» empieza con profundidad y caras, y con SpatialHub Neural 0.5.29 la entrada de Ray Reconstruction ya no deja estela en movimiento.
+- **Un panel a la derecha.** Categorías más grandes y animadas, pestañas que se arrastran a cualquier borde, y ShaderHub pregunta una vez en cada monitor sin 3D.
 
 ## Lo que tienes
 
