@@ -164,6 +164,42 @@ void intakeChoiceAndHolding() {
   CHECK(in.take(g, lease) && g.timing.seq == 1);
 }
 
+/* the kind goes Hook -> Wgc -> Hook while the hook's first frame is still being copied: the hook is not asked for another
+   frame (its one held slot would be overwritten), a WGC lease dropped unqueued does not free the hook, and each lease
+   gives back only its own source's frame */
+void intakeLeasesPerSource() {
+  FakeSource hook(Kind::Hook), wgc(Kind::Wgc);
+  Intake in;
+  in.attach(&hook, &wgc);
+  CHECK(in.turn(true, true, true, 165.0) && in.kind() == Kind::Hook);
+  hook.present(1, 100 * kMs, 101 * kMs, 1);
+  Frame f;
+  std::shared_ptr<const void> hookLease;
+  CHECK(in.take(f, hookLease) && f.kind == Kind::Hook);
+  in.accepted(f);
+  hook.live = false;
+  CHECK(in.turn(true, true, true, 165.0) && in.kind() == Kind::Wgc);
+  wgc.present(1, 110 * kMs, 111 * kMs, 0);
+  Frame g;
+  std::shared_ptr<const void> wgcLease;
+  CHECK(in.take(g, wgcLease) && g.kind == Kind::Wgc);
+  wgcLease.reset();                                     /* WGC's frame not queued (Busy): back at once */
+  CHECK(wgc.released.size() == 1 && hook.released.empty());
+  hook.live = true;
+  CHECK(in.turn(true, true, true, 165.0) && in.kind() == Kind::Hook);
+  hook.present(2, 117 * kMs, 118 * kMs, 2);
+  const int asked = hook.holds;
+  Frame h;
+  std::shared_ptr<const void> second;
+  CHECK(!in.take(h, second) && hook.holds == asked);   /* the first hook frame is still on the queue */
+  CHECK(in.holding());
+  hookLease.reset();                                    /* its copy is done */
+  CHECK(hook.released.size() == 1 && hook.released[0] == 1 && !in.holding());
+  CHECK(in.take(h, second) && h.timing.seq == 2);
+  second.reset();
+  CHECK(hook.released.size() == 2 && wgc.released.size() == 1);
+}
+
 void intakeMoments() {
   FakeSource hook(Kind::Hook);
   Intake in;
@@ -219,6 +255,7 @@ int main() {
   jitter();
   hitchAndRate();
   intakeChoiceAndHolding();
+  intakeLeasesPerSource();
   intakeMoments();
   std::printf("test_frame_source: %d checks, %d failed\n", g_checks, g_failed);
   return g_failed ? 1 : 0;

@@ -201,21 +201,24 @@ public:
   Kind kind() const { return kind_; }
   FrameSource *source() const { return kind_ == Kind::Hook ? hook_ : kind_ == Kind::Wgc ? wgc_ : nullptr; }
 
-  /* the newest frame of the source in use after the last one accepted, with its lease; false while that source's frame
-     is still held, or nothing new */
+  /* the newest frame of the source in use after the last one accepted, with its lease; false while a frame of that source
+     is still held, or nothing new. Leases are counted per source, so a switch to the other one and back (the hook's alive()
+     can flap during a resize) never takes a second frame of a source whose first one is still being copied */
   bool take(Frame &out, std::shared_ptr<const void> &lease) {
     FrameSource *s = source();
-    if (!s || (hold_->held && hold_->from == s) || !s->latest(lastSeq_, out)) return false;
-    hold_->held = true, hold_->from = s;
+    const int i = s == hold_->live[0] ? 0 : s == hold_->live[1] ? 1 : -1;
+    if (i < 0 || hold_->out[i] > 0 || !s->latest(lastSeq_, out)) return false;
+    hold_->out[i]++;
     std::shared_ptr<Hold> hold = hold_;
-    lease = std::shared_ptr<const void>(new char(0), [hold, s, f = out](const void *p) {
+    lease = std::shared_ptr<const void>(new char(0), [hold, s, i, f = out](const void *p) {
       delete (const char *)p;
-      if (s == hold->live[0] || s == hold->live[1]) s->release(f);
-      if (hold->from == s) hold->held = false;
+      if (s != hold->live[i]) return;   /* detached meanwhile: the source may be gone, and this Hold is no longer used */
+      s->release(f);
+      hold->out[i]--;
     });
     return true;
   }
-  bool holding() const { return hold_->held; }
+  bool holding() const { return hold_->out[0] > 0 || hold_->out[1] > 0; }
 
   /* the frame's copy was queued: it is the newest one taken, and counted */
   void accepted(const Frame &f) {
@@ -267,10 +270,10 @@ private:
     clock_.reset(), lags_ = {}, lagCount_ = 0, lagNext_ = 0, lastMoment_ = -1.0;
   }
   static constexpr size_t kLags = 15;
+  /* the sources attached (hook, WGC) and the leases out of each; a detached Hold keeps nulls, so late leases call nothing */
   struct Hold {
     FrameSource *live[2] = {nullptr, nullptr};
-    FrameSource *from = nullptr;
-    bool held = false;
+    int out[2] = {0, 0};
   };
   FrameSource *hook_ = nullptr, *wgc_ = nullptr;
   std::shared_ptr<Hold> hold_;
