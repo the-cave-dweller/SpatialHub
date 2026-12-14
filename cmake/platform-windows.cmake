@@ -9,7 +9,7 @@
 #   spatialhub-dx.dll, dxgi.dll, spatialhub-dx-launch.exe   the DirectX hook (src/windows/dx, M5): injected by the launcher, or
 #                        the proxy dxgi.dll next to a game's executable
 #   spatialhub_hook_source  the viewer's side of the hook (Vulkan import of its shared textures)
-#   spatialhub_depth     the depth network (src/depth.cpp) with ONNX Runtime and DirectML (M-C)
+#   spatialhub_depth     the depth network (src/depth.cpp) with ONNX Runtime and DirectML, and spatialhub-depth-bench (M-C)
 #   the platform-neutral tests of tools/test_*.cpp that need no display, under CTest
 #
 # Dependencies come from vcpkg (vcpkg.json: Vulkan headers, SPIR-V headers, glslang) or from the LunarG Vulkan SDK
@@ -200,6 +200,13 @@ if(SPATIALHUB_ORT)
   if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
     target_compile_options(spatialhub_depth PRIVATE /openmp)   # the map's cleaning, in parallel as on Linux (vcomp140.dll)
   endif()
+
+  # the bench: maps per second and milliseconds per map for each provider, and the first open's time
+  add_executable(spatialhub-depth-bench tools/depth_bench.cpp)
+  target_link_libraries(spatialhub-depth-bench PRIVATE spatialhub_depth)
+  add_custom_command(TARGET spatialhub-depth-bench POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${SPATIALHUB_ORT_RUNTIME} "$<TARGET_FILE_DIR:spatialhub-depth-bench>"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_BINARY_DIR}/licences" "$<TARGET_FILE_DIR:spatialhub-depth-bench>/licences")
 endif()
 
 # --- the platform-neutral tests that run without a display (each also has a tools/test_*.sh for Linux) ---------------
@@ -219,6 +226,11 @@ if(BUILD_TESTING)
   foreach(t depth_pick frame_source shared_region dx_share effects_core)
     add_test(NAME ${t} COMMAND test_${t})
   endforeach()
+  if(SPATIALHUB_ORT)
+    # ONNX Runtime loads from beside the program and brings DirectML (no card needed to list it)
+    add_test(NAME depth_ort COMMAND spatialhub-depth-bench --list)
+    set_tests_properties(depth_ort PROPERTIES PASS_REGULAR_EXPRESSION "DmlExecutionProvider")
+  endif()
 endif()
 
 message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5, written)")
