@@ -3,8 +3,10 @@
    depth binds, draws and clears, replayed into capa/depth_pick.h's tracker when the game's queue executes the list; the
    depth copy is recorded into the game's own list, at a clear (ListRule) or at Close when the list drew the scene and nothing
    cleared it after, with the depth's state as the list's barriers left it; and the frame is copied in a list of ours on the
-   game's queue just before Present. Windows only. */
+   game's queue just before Present, after the effects routed to the game (fx_runtime_d3d12.cpp) recorded into the same list.
+   Windows only. */
 #include "formats.h"
+#include "fx_runtime_d3d12.h"
 #include "hooks.h"
 #include "publisher.h"
 
@@ -12,6 +14,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <mutex>
 #include <unordered_map>
@@ -48,6 +51,7 @@ CreateDsvFn g_createDsv = nullptr;
 
 constexpr uint64_t kIndirectVertices = 3000;
 constexpr int kFrames = 3;   /* our command lists and readbacks in flight */
+static_assert(kFrames <= (int)FxRuntimeD3D12::kSlots, "the effects keep a part of their heaps for each frame slot");
 
 template <class F>
 void keep(F &slot, void *original) {
@@ -132,6 +136,7 @@ struct State {
   std::atomic<bool> freshThisFrame{false}, freshLastFrame{false}, firstClear{true}, copiedThisFrame{false};
   /* our copy of the chosen depth, in COPY_DEST between copies */
   Com<ID3D12Resource> depthCopy;
+  bool depthWritten = false;   /* some list has copied into it since it was made: the effects may read it (a frame late at worst) */
   DepthFormat depthFormat;
   uint32_t depthW = 0, depthH = 0;
   std::deque<std::pair<uint64_t, Com<ID3D12Resource>>> graveyard;   /* old copies still named by lists in flight */
@@ -146,6 +151,9 @@ struct State {
   bool sharedFailed = false;
   std::array<Frame, kFrames> frames;
   int frame = 0;
+  FxRuntimeD3D12 fx;
+  uint64_t fxWaits = 0;
+  double fxWaitMs = 0.0;
 };
 
 std::mutex g_lock;
@@ -176,7 +184,7 @@ bool ensureDepthCopy(State &s, const DsvInfo &info) {
     log("could not make the D3D12 depth copy (%ux%u)", info.width, info.height);
     return false;
   }
-  s.depthW = info.width, s.depthH = info.height, s.depthFormat = f;
+  s.depthW = info.width, s.depthH = info.height, s.depthFormat = f, s.depthWritten = false;
   log("depth: %ux%u, format %u", info.width, info.height, (unsigned)info.format);
   return true;
 }
@@ -189,6 +197,7 @@ void recordDepthCopy(State &s, ID3D12GraphicsCommandList *list, ID3D12Resource *
   D3D12_RESOURCE_BARRIER b[1] = {transition(r, state, D3D12_RESOURCE_STATE_COPY_SOURCE)};
   if (state != D3D12_RESOURCE_STATE_COPY_SOURCE) g_barrier(list, 1, b);
   list->CopyResource(s.depthCopy.get(), r);
+  s.depthWritten = true;
   if (state != D3D12_RESOURCE_STATE_COPY_SOURCE) {
     b[0] = transition(r, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
     g_barrier(list, 1, b);
@@ -452,6 +461,20 @@ void releaseState(State &s) {
   if (s.fenceEvent) CloseHandle(s.fenceEvent);
 }
 
+/* The frame slot's last list has run, so its allocator can be reset. The effects belong in every frame, so they wait for the
+   card when it has not (the copies for the viewer skip a busy slot instead); called outside the locks the game's recording
+   threads take. DXGI would hold the game about as long in Present */
+bool waitForFrame(State &s, const Frame &f) {
+  if (f.fenceValue <= s.fence->GetCompletedValue()) return true;
+  const auto start = std::chrono::steady_clock::now();
+  const bool ok = SUCCEEDED(s.fence->SetEventOnCompletion(f.fenceValue, s.fenceEvent)) && WaitForSingleObject(s.fenceEvent, 1000) == WAIT_OBJECT_0;
+  s.fxWaitMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+  if (++s.fxWaits % 600 == 1)
+    log("effects: waited for the card to run our list of %d frames ago (%llu times, %.3f ms on average)%s", kFrames,
+        (unsigned long long)s.fxWaits, s.fxWaitMs / (double)s.fxWaits, ok ? "" : "; not within a second, the effects skip this frame");
+  return ok;
+}
+
 }  // namespace
 
 void probe() {
@@ -535,71 +558,102 @@ void present(IDXGISwapChain *swap, UINT flags) {
   State *s = g_state;
   if (!s || s->swap != swap || !s->swap3 || !s->fence) return;
   OwnCalls own;
+  const Settings &cfg = settings();
+  Com<ID3D12Resource> back;
+  if (FAILED(swap->GetBuffer(s->swap3->GetCurrentBackBufferIndex(), __uuidof(ID3D12Resource), back.putVoid()))) return;
+  const D3D12_RESOURCE_DESC bd = back->GetDesc();
+  /* the effects routed to the game: ready() is cheap (it takes a finished compile or starts one); until a clear has said
+     which way the depth runs, ReShade.fxh's default: reversed */
+  bool fx = false;
+  if (cfg.effects) {
+    depthpick::Choice c;
+    {
+      std::lock_guard<std::mutex> cl(s->choiceLock);
+      c = s->choice;
+    }
+    fx = s->fx.ready(s->device.get(), bd, c.reversedKnown ? c.reversed : true) && waitForFrame(*s, s->frames[s->frame]);
+  }
   {
     std::lock_guard<std::mutex> l(s->trackerLock);
-    Com<ID3D12Resource> back;
-    if (FAILED(swap->GetBuffer(s->swap3->GetCurrentBackBufferIndex(), __uuidof(ID3D12Resource), back.putVoid()))) return;
-    const D3D12_RESOURCE_DESC bd = back->GetDesc();
     s->tracker.backBuffer((uint32_t)bd.Width, bd.Height);
     drain(*s);
     Frame &f = s->frames[s->frame];
-    if (f.fenceValue > s->fence->GetCompletedValue() || f.colorMapped || f.depthMapped || f.colorPending || f.depthPending) {
-      Publisher::get().skipped();   /* our list of three frames ago is still running or being read: this present goes without */
-    } else if (settings().copies) {
+    Publisher &pub = Publisher::get();
+    const bool listFree = f.fenceValue <= s->fence->GetCompletedValue();
+    std::lock_guard<std::mutex> copy(s->copyLock);
+    Publisher::Plan plan{};
+    bool depthReady = false, shared = false, host = false;
+    int k = -1;
+    if (!listFree || f.colorMapped || f.depthMapped || f.colorPending || f.depthPending) {
+      pub.skipped();   /* our list of three frames ago is still running or being read: this present goes without */
+    } else if (cfg.copies) {
       const ColorFormat cf = colorFormat(bd.Format);
-      Publisher &pub = Publisher::get();
       const bool hostOk = cf.hostable && bd.SampleDesc.Count == 1;
       const bool sharedOk = cf.copy != DXGI_FORMAT_UNKNOWN && !s->sharedFailed && bd.SampleDesc.Count == 1;
-      const Publisher::Plan plan = pub.present(sharedOk, hostOk);
-      std::lock_guard<std::mutex> copy(s->copyLock);
-      const bool depthReady = plan.depth && s->copiedThisFrame.load() && s->depthCopy &&
-                              pub.depthLayout(s->depthW, s->depthH, s->depthFormat.vk, depthPlaneBytes(s->depthFormat));
-      const bool shared = plan.color && plan.path == SH_DX_PATH_SHARED && makeShared(*s, (uint32_t)bd.Width, bd.Height, cf);
-      const bool host = plan.color && plan.path == SH_DX_PATH_HOST && pub.hostLayout((uint32_t)bd.Width, bd.Height);
-      int k = -1;
+      plan = pub.present(sharedOk, hostOk);
+      depthReady = plan.depth && s->copiedThisFrame.load() && s->depthCopy &&
+                   pub.depthLayout(s->depthW, s->depthH, s->depthFormat.vk, depthPlaneBytes(s->depthFormat));
+      shared = plan.color && plan.path == SH_DX_PATH_SHARED && makeShared(*s, (uint32_t)bd.Width, bd.Height, cf);
+      host = plan.color && plan.path == SH_DX_PATH_HOST && pub.hostLayout((uint32_t)bd.Width, bd.Height);
       if (shared && (k = pub.claimSlot()) < 0) pub.skipped();
-      if ((shared && k >= 0) || host || depthReady) {
-        f.allocator->Reset();
-        f.list->Reset(f.allocator.get(), nullptr);
-        if ((shared && k >= 0) || host) {
-          D3D12_RESOURCE_BARRIER b[2] = {transition(back.get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE)};
-          UINT nb = 1;
-          if (shared) b[nb++] = transition(s->shared[k].get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
-          f.list->ResourceBarrier(nb, b);
-          if (shared) {
-            f.list->CopyResource(s->shared[k].get(), back.get());
-          } else if (readbackFor(*s, bd, 0, f.colorReadback, f.colorFoot)) {
-            D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-            dst.pResource = f.colorReadback.get(), dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, dst.PlacedFootprint = f.colorFoot;
-            src.pResource = back.get(), src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = 0;
-            f.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-            f.colorPending = true, f.colorPlan = plan;
-          }
-          for (UINT i = 0; i < nb; i++) std::swap(b[i].Transition.StateBefore, b[i].Transition.StateAfter);
-          f.list->ResourceBarrier(nb, b);
-        }
-        if (depthReady) {
-          D3D12_RESOURCE_DESC dd = s->depthCopy->GetDesc();
-          D3D12_RESOURCE_BARRIER b = transition(s->depthCopy.get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
-          f.list->ResourceBarrier(1, &b);
-          if (readbackFor(*s, dd, 0, f.depthReadback, f.depthFoot)) {   /* plane 0: the depth */
-            D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
-            dst.pResource = f.depthReadback.get(), dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, dst.PlacedFootprint = f.depthFoot;
-            src.pResource = s->depthCopy.get(), src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = 0;
-            f.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
-            f.depthPending = true, f.depthPlan = plan;
-          }
-          std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
-          f.list->ResourceBarrier(1, &b);
-        }
-        f.list->Close();
-        ID3D12CommandList *lists[1] = {f.list.get()};
-        g_execute ? g_execute(s->queue.get(), 1, lists) : s->queue->ExecuteCommandLists(1, lists);
-        s->queue->Signal(s->fence.get(), ++s->fenceValue);
-        f.fenceValue = s->fenceValue;
-        if (shared && k >= 0) pub.publishSlot(k, plan, s->fenceValue, (uint32_t)bd.Width, bd.Height, 0);
-        s->frame = (s->frame + 1) % kFrames;
+    }
+    const bool copyColor = (shared && k >= 0) || host;
+    fx = fx && listFree;   /* the slot's readbacks may still be read; its list is free */
+    if (copyColor || depthReady || fx) {
+      f.allocator->Reset();
+      f.list->Reset(f.allocator.get(), nullptr);
+      /* the effects first, on the back buffer, so the viewer's copy below has them too */
+      D3D12_RESOURCE_STATES backState = D3D12_RESOURCE_STATE_PRESENT;
+      if (fx) {
+        FxRuntimeD3D12::Frame ff;
+        ff.queue = s->queue.get(), ff.list = f.list.get(), ff.slot = (unsigned)s->frame;
+        ff.fence = s->fence.get(), ff.fenceValue = s->fenceValue + 1, ff.backBuffer = back.get();
+        ff.backAfter = copyColor ? D3D12_RESOURCE_STATE_COPY_SOURCE : D3D12_RESOURCE_STATE_PRESENT;
+        ff.depth = s->depthWritten ? s->depthCopy.get() : nullptr;
+        if (s->fx.record(ff)) backState = ff.backAfter;
       }
+      if (copyColor) {
+        D3D12_RESOURCE_BARRIER b[2];
+        UINT nb = 0;
+        if (backState != D3D12_RESOURCE_STATE_COPY_SOURCE)
+          b[nb++] = transition(back.get(), D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        if (shared) b[nb++] = transition(s->shared[k].get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST);
+        if (nb) f.list->ResourceBarrier(nb, b);
+        if (shared) {
+          f.list->CopyResource(s->shared[k].get(), back.get());
+        } else if (readbackFor(*s, bd, 0, f.colorReadback, f.colorFoot)) {
+          D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+          dst.pResource = f.colorReadback.get(), dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, dst.PlacedFootprint = f.colorFoot;
+          src.pResource = back.get(), src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = 0;
+          f.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+          f.colorPending = true, f.colorPlan = plan;
+        }
+        nb = 0;
+        b[nb++] = transition(back.get(), D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
+        if (shared) b[nb++] = transition(s->shared[k].get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COMMON);
+        f.list->ResourceBarrier(nb, b);
+      }
+      if (depthReady) {
+        D3D12_RESOURCE_DESC dd = s->depthCopy->GetDesc();
+        D3D12_RESOURCE_BARRIER b = transition(s->depthCopy.get(), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        f.list->ResourceBarrier(1, &b);
+        if (readbackFor(*s, dd, 0, f.depthReadback, f.depthFoot)) {   /* plane 0: the depth */
+          D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
+          dst.pResource = f.depthReadback.get(), dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT, dst.PlacedFootprint = f.depthFoot;
+          src.pResource = s->depthCopy.get(), src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, src.SubresourceIndex = 0;
+          f.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+          f.depthPending = true, f.depthPlan = plan;
+        }
+        std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+        f.list->ResourceBarrier(1, &b);
+      }
+      f.list->Close();
+      ID3D12CommandList *lists[1] = {f.list.get()};
+      g_execute ? g_execute(s->queue.get(), 1, lists) : s->queue->ExecuteCommandLists(1, lists);
+      s->queue->Signal(s->fence.get(), ++s->fenceValue);
+      f.fenceValue = s->fenceValue;
+      if (shared && k >= 0) pub.publishSlot(k, plan, s->fenceValue, (uint32_t)bd.Width, bd.Height, 0);
+      s->frame = (s->frame + 1) % kFrames;
     }
     {
       std::lock_guard<std::mutex> cl(s->choiceLock);
