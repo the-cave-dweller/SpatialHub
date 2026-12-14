@@ -12,8 +12,8 @@
    Pure: only memory. tools/test_host_slots.cpp writes with these and reads back with the Linux readers' own checks. */
 #pragma once
 
+#include "msvc_atomics.h"   /* first: the protocol headers use the GCC atomic builtins */
 #include "direct_share.h"
-#include "msvc_atomics.h"
 #include "protocolo.h"
 
 #include <cstdint>

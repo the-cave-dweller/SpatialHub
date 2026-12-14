@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -110,6 +111,19 @@ public:
   ~Region() { close(); }
   Region(const Region &) = delete;
   Region &operator=(const Region &) = delete;
+  Region(Region &&o) noexcept { *this = std::move(o); }
+  Region &operator=(Region &&o) noexcept {
+    if (this == &o) return *this;
+    close();
+    data_ = o.data_, size_ = o.size_, name_ = std::move(o.name_);
+#ifdef _WIN32
+    map_ = o.map_, o.map_ = nullptr;
+#else
+    fd_ = o.fd_, inode_ = o.inode_, o.fd_ = -1, o.inode_ = 0;
+#endif
+    o.data_ = nullptr, o.size_ = 0;
+    return *this;
+  }
 
   /* The game's side: a region of at least `bytes`, zeroed when new. `exclusive`: fail if the name is already taken
      (the Windows writers number their regions with it). `*made` says whether it was new */
