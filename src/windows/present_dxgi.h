@@ -144,6 +144,8 @@ double exactRefreshHz(const char *gdiName, double rounded);
 void preciseSleep(double seconds);
 /* how late this thread's timer woke, at that percentile of its last wakes, in seconds */
 double sleepLateness(int percent);
+/* the presenter's last step (a static string), for a crash report */
+const char *lastStep();
 
 /* The real-time scheduling class for this process on the card (D3DKMTSetProcessSchedulingPriorityClass; no administrator
    needed), before the Vulkan device is made: with it the driver also grants Vulkan's real-time queue, which this asks for

@@ -24,6 +24,24 @@
 namespace {
 
 int g_failed = 0, g_checks = 0;
+const char *g_where = "starting";   /* the check's own step, for the crash report */
+
+/* a crash says where: the check's step, the presenter's, the code and the module the address is in */
+LONG WINAPI crashReport(EXCEPTION_POINTERS *e) {
+  const EXCEPTION_RECORD *r = e ? e->ExceptionRecord : nullptr;
+  const void *at = r ? r->ExceptionAddress : nullptr;
+  HMODULE module = nullptr;
+  char name[MAX_PATH] = "?";
+  if (at && GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(at), &module))
+    GetModuleFileNameA(module, name, sizeof name);
+  std::printf("[present-check] crashed: exception 0x%08lx at %s+0x%llx (access %llu to 0x%llx); the check was at \"%s\", the presenter at \"%s\"\n",
+              r ? (unsigned long)r->ExceptionCode : 0ul, name,
+              (unsigned long long)((const char *)at - (const char *)module),
+              r && r->NumberParameters >= 2 ? (unsigned long long)r->ExceptionInformation[0] : 0ull,
+              r && r->NumberParameters >= 2 ? (unsigned long long)r->ExceptionInformation[1] : 0ull, g_where, presentdxgi::lastStep());
+  std::fflush(stdout);
+  return EXCEPTION_EXECUTE_HANDLER;
+}
 #define CHECK(x)                                                                                      \
   do {                                                                                                \
     g_checks++;                                                                                       \
@@ -98,14 +116,20 @@ int main(int argc, char **argv) {
     else if (!std::strcmp(argv[i], "--hidden")) hidden = true;
   }
   setvbuf(stdout, nullptr, _IONBF, 0);
+  SetUnhandledExceptionFilter(crashReport);
+  g_where = "the timer";
   timerCheck();
+  g_where = "the monitors";
   EnumDisplayMonitors(nullptr, nullptr, eachMonitor, 0);
 
+  g_where = "the window";
   HWND window = makeWindow(hidden);
+  std::printf("[present-check] %s\n", window ? "a 640x360 window" : "no window");
   if (!window) std::printf("[present-check] no window here (%lu): a stand-in back buffer, nothing shown\n", GetLastError());
   presentdxgi::Options o;
   o.window = window;
   o.warp = true;
+  g_where = "opening";
   auto presenter = std::make_unique<presentdxgi::Presenter>(o);
   std::string err;
   const bool opened = presenter->open(nullptr, &err);
@@ -114,6 +138,7 @@ int main(int argc, char **argv) {
     std::printf("[present-check] the presenter could not open: %s\n", err.c_str());
     return 1;
   }
+  g_where = "the first ring";
   bool ring = presenter->makeRing(640, 360, &err);
   if (!ring && window) {
     /* no swapchain on this desktop (a service's session): the same checks on the stand-in back buffer */
@@ -139,9 +164,11 @@ int main(int argc, char **argv) {
   int shown = 0;
   const double start = nowSeconds();
   for (int f = 0; f < frames; f++) {
+    g_where = "a frame";
     pump();
     const presentpacing::Mode mode = f < frames / 2 ? presentpacing::Mode::Fifo : presentpacing::Mode::Mailbox;
     if (!resized && f == frames / 2) {   /* a resize: the ring follows the window */
+      g_where = "the resize";
       resized = true;
       if (window) {
         SetWindowPos(window, nullptr, 0, 0, 800, 450, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -154,6 +181,7 @@ int main(int argc, char **argv) {
       lastValue = 0;   /* the same fences: values go on (checked below as growing anyway) */
     }
     if (!lostOnce && f == frames * 3 / 4) {   /* a lost device: everything is made again */
+      g_where = "the lost device";
       lostOnce = true;
       p.forgetDevice();
       CHECK(p.lost());
@@ -184,6 +212,7 @@ int main(int argc, char **argv) {
       continue;
     }
     if (f == frames / 2 - 1) {   /* the end of FIFO: what the statistics say about the last present */
+      g_where = "waiting for the last FIFO present";
       double ago = 0.0;
       shown = p.waitShown(id, 0.2, &ago);
       std::printf("[present-check] the last FIFO present: %s%s\n",
@@ -197,6 +226,7 @@ int main(int argc, char **argv) {
               frames, took, frames / std::max(1e-6, took), stalls, failures, reopened, p.statisticsWork() ? "answer" : "give nothing here",
               p.refreshHz(), p.measuredHz());
   std::printf("[present-check] %s\n", p.report().c_str());
+  g_where = "closing";
   CHECK(stalls == 0);
   CHECK(failures <= 1);   /* a desktop that refuses to present once (a service's session) is not the presenter's fault */
   p.close();

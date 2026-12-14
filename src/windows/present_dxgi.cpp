@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -100,6 +101,10 @@ int64_t qpcNow() {
 }
 
 double qpcSeconds(int64_t ticks) { return (double)ticks / (double)qpcFrequency(); }
+
+/* the presenter's last step, for a crash report (lastStep) */
+std::atomic<const char *> g_step{"not started"};
+void step(const char *what) { g_step.store(what, std::memory_order_relaxed); }
 
 void say(const char *fmt, ...) {
   char line[768];
@@ -326,11 +331,13 @@ struct Presenter::Impl {
         luid = packLuid(l), byLuid = true;
       }
     }
+    step("the DXGI factory");
     Com<IDXGIFactory1> dxgi;
     HRESULT hr = CreateDXGIFactory1(__uuidof(IDXGIFactory1), dxgi.putVoid());
     if (FAILED(hr)) return fail(err, "no DXGI factory", hr);
     /* the Vulkan device's card; without Vulkan, the card of the window's monitor */
     const HMONITOR monitor = window ? MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST) : nullptr;
+    step("the adapters");
     Com<IDXGIAdapter1> chosen;
     for (UINT a = 0; !chosen; ++a) {
       Com<IDXGIAdapter1> adapter;
@@ -355,6 +362,7 @@ struct Presenter::Impl {
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     const UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
     D3D_DRIVER_TYPE type = chosen ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE;
+    step("D3D11CreateDevice");
     hr = D3D11CreateDevice(chosen.get(), type, nullptr, flags, levels, 2, D3D11_SDK_VERSION, device.put(), nullptr, context.put());
     if (FAILED(hr)) hr = D3D11CreateDevice(chosen.get(), type, nullptr, flags, levels + 1, 1, D3D11_SDK_VERSION, device.put(), nullptr, context.put());
     if (FAILED(hr) && !chosen && opt.warp) {
@@ -362,6 +370,7 @@ struct Presenter::Impl {
       hr = D3D11CreateDevice(nullptr, type, nullptr, flags, levels + 1, 1, D3D11_SDK_VERSION, device.put(), nullptr, context.put());
     }
     if (FAILED(hr)) return fail(err, "could not make the D3D11 device", hr);
+    step("the device's interfaces");
     if (FAILED(as(device.get(), device5)) || FAILED(as(context.get(), context4)))
       return fail(err, "the D3D11 device has no shared fences (needs Windows 10 1703)", E_NOINTERFACE);
     Com<IDXGIDevice> dxgiDevice;
@@ -373,7 +382,9 @@ struct Presenter::Impl {
     adapterName = utf8(ad.Description);
     if (FAILED(hr = actual->GetParent(__uuidof(IDXGIFactory2), factory.putVoid()))) return fail(err, "no DXGI 1.2 factory", hr);
     /* the presenter's copy and present ahead of other work of this process on the card (the class covers the process) */
+    step("SetGPUThreadPriority");
     const HRESULT prio = dxgiDevice->SetGPUThreadPriority(7);
+    step("tearing support");
     Com<IDXGIFactory5> f5;
     BOOL tearing = FALSE;
     tearingSupport = SUCCEEDED(as(factory.get(), f5)) &&
@@ -385,6 +396,7 @@ struct Presenter::Impl {
   }
 
   bool makeFences(std::string *err) {
+    step("the fences");
     HRESULT hr = device5->CreateFence(0, D3D11_FENCE_FLAG_SHARED, __uuidof(ID3D11Fence), renderFence.putVoid());
     if (FAILED(hr)) return fail(err, "could not make the shared fence", hr);
     hr = device5->CreateFence(0, D3D11_FENCE_FLAG_NONE, __uuidof(ID3D11Fence), copyFence.putVoid());
@@ -393,6 +405,7 @@ struct Presenter::Impl {
     if (!copyEvent) return fail(err, "could not make the copy fence's event", HRESULT_FROM_WIN32(GetLastError()));
     ring.restart();
     if (!haveVulkan) return true;
+    step("the fence's import");
     HANDLE shared = nullptr;
     if (FAILED(hr = renderFence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &shared))) return fail(err, "could not share the fence", hr);
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
@@ -431,6 +444,7 @@ struct Presenter::Impl {
 
   void styleWindow() {
     if (!window) return;
+    step("the window's style");
     /* out of captures (WGC, Desktop Duplication): the viewer's own picture must not come back in */
     if (!SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE)) SetWindowDisplayAffinity(window, WDA_MONITOR);
     if (!opt.overlay || styled) return;
@@ -456,6 +470,7 @@ struct Presenter::Impl {
   }
 
   bool makeSwapchain(uint32_t w, uint32_t h, std::string *err) {
+    step("the swapchain");
     backBuffer.clear();
     HRESULT hr = S_OK;
     if (swapchain) {
@@ -506,6 +521,7 @@ struct Presenter::Impl {
       }
       if (!swapchain) return fail(err, "IDXGIFactory2::CreateSwapChainForHwnd", hr);
       swapchainFlags = sd.Flags;
+      step("the waitable object");
       Com<IDXGISwapChain2> sc2;
       if (SUCCEEDED(as(swapchain.get(), sc2))) {
         sc2->SetMaximumFrameLatency(1);
@@ -515,6 +531,7 @@ struct Presenter::Impl {
       say("swapchain: %s, %u buffers, B8G8R8A8, %s, maximum latency 1 frame%s", swapEffect, sd.BufferCount,
           waitable ? "frame-latency waitable object" : "no waitable object (DXGI 1.3 missing)", swapchainTearing ? ", tearing allowed (flat only)" : "");
     }
+    step("the back buffer");
     if (swapchain) {
       if (FAILED(hr = swapchain->GetBuffer(0, __uuidof(ID3D11Texture2D), backBuffer.putVoid()))) return fail(err, "the swapchain's back buffer", hr);
     } else {
@@ -583,6 +600,7 @@ struct Presenter::Impl {
   }
 
   bool makeTextures(uint32_t w, uint32_t h, std::string *err) {
+    step("the ring's textures");
     width = w, height = h;
     ringCount = std::max(2u, std::min(presentpacing::Ring::kMost, opt.ring));
     for (uint32_t i = 0; i < ringCount; i++) {
@@ -623,6 +641,7 @@ struct Presenter::Impl {
   }
 
   void dropRing() {
+    step("dropping the ring");
     if (!waitCopies(ring.lastCopy(), 500)) say("D3D11 had not finished copying the ring after 500 ms: the textures go anyway");
     for (uint32_t i = 0; i < presentpacing::Ring::kMost; i++) {
       if (haveVulkan) {
@@ -646,6 +665,7 @@ struct Presenter::Impl {
 
   /* all of D3D11 (a lost device, or the end); Vulkan's images and semaphore with it */
   void closeDevice() {
+    step("closing the device");
     dropRing();
     dropVulkanSemaphore();
     releaseSwapchain();
@@ -669,6 +689,7 @@ struct Presenter::Impl {
     const int64_t now = qpcNow();
     if (!force && now - lastPoll < qpcFrequency() / 4000) return;   /* a quarter of a millisecond */
     lastPoll = now;
+    step("GetFrameStatistics");
     DXGI_FRAME_STATISTICS st{};
     const HRESULT hr = swapchain->GetFrameStatistics(&st);
     if (SUCCEEDED(hr)) {
@@ -794,6 +815,7 @@ bool Presenter::open(const VulkanSide *vk, std::string *err) {
     return false;
   }
   s.styleWindow();
+  step("the timer's period");
   /* the other sleeps of the process (not only the presenter's timer) at a millisecond instead of 15.6 */
   if (!s.timerPeriod) s.timerPeriod = timeBeginPeriod(1) == TIMERR_NOERROR;
   s.lostNow = false;
@@ -871,6 +893,7 @@ bool Presenter::waitTurn(uint32_t timeoutMs, Mode mode) {
   if (!s.waitable) return true;
   const bool block = presentpacing::callFor(mode, false, s.swapchainTearing).blockOnTurn;
   const int64_t t0 = qpcNow();
+  step("the waitable object's wait");
   const DWORD r = WaitForSingleObjectEx(s.waitable, block ? timeoutMs : 0, TRUE);
   if (block) s.w.turnMax = std::max(s.w.turnMax, qpcSeconds(qpcNow() - t0) * 1000.0);
   if (r == WAIT_OBJECT_0) return true;
@@ -881,6 +904,7 @@ bool Presenter::waitTurn(uint32_t timeoutMs, Mode mode) {
 uint64_t Presenter::beginFrame(uint32_t slot) {
   Impl &s = *d;
   if (!s.copyFence || s.lostNow || slot >= s.ringCount) return 0;
+  step("the copy fence's wait");
   const presentpacing::Ring::Turn t = s.ring.turn(slot);
   if (!s.waitCopies(t.reuse, 100)) {
     s.w.stalls++;
@@ -898,12 +922,14 @@ bool Presenter::present(uint32_t slot, uint64_t value, uint64_t id, Mode mode, b
   if (s.lostNow || !s.context4 || slot >= s.ringCount || !s.backBuffer) return false;
   if (s.opt.tearing && mode == Mode::Fifo) mode = Mode::Tearing;   /* callFor keeps FIFO while weaving */
   const presentpacing::PresentCall call = presentpacing::callFor(mode, weaving, s.swapchainTearing);
+  step("the copy");
   s.context4->Wait(s.renderFence.get(), value);
   const int timed = s.beginTiming();
   s.context->CopyResource(s.backBuffer.get(), s.ringTex[slot].get());
   s.endTiming(timed);
   s.context4->Signal(s.copyFence.get(), value);
   s.ring.signalled(slot, value, true);
+  step("Present");
   HRESULT hr = S_OK;
   if (s.swapchain) {
     hr = s.swapchain->Present(call.syncInterval, call.allowTearing ? DXGI_PRESENT_ALLOW_TEARING : 0);
@@ -922,8 +948,10 @@ bool Presenter::present(uint32_t slot, uint64_t value, uint64_t id, Mode mode, b
     s.lostNow = true;
     return false;
   }
+  step("the copy's timing");
   s.collectTimings();
   s.maybeReport();
+  step("presented");
   return true;
 }
 
@@ -1028,6 +1056,8 @@ void preciseSleep(double seconds) {
 }
 
 double sleepLateness(int percent) { return sleepTimer().plan.lateAt(percent); }
+
+const char *lastStep() { return g_step.load(std::memory_order_relaxed); }
 
 void raiseGpuPriority() {
   static std::once_flag once;
