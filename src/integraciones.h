@@ -174,6 +174,7 @@ struct Recipe {
   std::vector<std::string> vars;     /* «NAME=value», as they go in the line; «Otros» goes whole, as the last one */
   std::vector<std::string> front;  /* the commands in front of the game («spatialhub game», «vkdaedalus-run», Comando) */
   std::string options;              /* after the game */
+  bool hookEffects = false;         /* (M8, Windows) the hook's launcher runs the effects routed to the game (--effects) */
   bool empty() const { return !gamescope && steamOuter.empty() && vars.empty() && front.empty() && options.empty(); }
 };
 Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu = std::string(), bool makoEscala = false);
