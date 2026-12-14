@@ -69,6 +69,14 @@
 #include "fg_memory.h"
 #include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open: now, at its next launch, or never */
 #include "direct_frames.h"          /* (3.2.34) the frames of a game on another card than the monitor's, straight from the game */
+#include "../capa/shared_region.h"   /* the machine's clock the frame sources stamp their frames with */
+#ifdef _WIN32
+#include "windows/dx/hook_source.h"   /* the game's frames from our DirectX hook inside it (frame_source.h's Hook) */
+#if __has_include("windows/capture.h")
+#include "windows/capture.h"          /* Windows Graphics Capture when nothing is injected (frame_source.h's Wgc) */
+#define SPATIALHUB_WGC_SOURCE 1
+#endif
+#endif
 #include "net_card.h"               /* (3.2.36) the depth network never on the card that draws the game */
 #include "net_process.h"   /* (3.2.40) */
 #include "close_and_apply.h"
@@ -5163,6 +5171,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   gamedepth::Map weftDepthMap;
   int32_t capturedDepthPid = 0;
   std::string directPidWindow;
+  /* (Windows, docs/PORT-WINDOWS.md «Frame sources») the game's frames from our DirectX hook inside it, or from Windows
+     Graphics Capture when nothing is injected, picked once a turn (framesrc::Intake, framesrc::choose). While one of them
+     gives frames they replace the window's capture: the hook's carry the game's present times, from which Weft gets its
+     moments, and the number the game's depth of that frame carries (game_depth_reader.h, takeBySeq). On Linux nothing is
+     attached and the capture goes on as always */
+  std::unique_ptr<framesrc::FrameSource> hookSource, wgcSource;
+  framesrc::Intake frameIntake;     /* after the sources, so it lets go of them first */
+  long framesPid = 0;          /* the game the sources are open for: the hook's region and the depth's owner */
+  double frameMoment = -1.0;   /* Weft's moment for the real frame fgVideoReal is given; -1 = the turn's clock */
+  uint64_t frameDepthSeq = 0;  /* the hook's number of that frame, which its depth carries too; 0 = not the hook's */
   static const int weftDepthMode = [] {
     const char *e = std::getenv("SPATIALHUB_WEFT_DEPTH");
     return !e || !*e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "ask") == 0 ? 2 : 1;
@@ -5271,7 +5289,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       fgVideo.gameMotion(fgOverGame, field, steps, weftMotionGuard);
       /* (3.2.22) and that frame's depth, by the number its field carries */
       const gamedepth::Map *depth = nullptr;
-      if (fgOverGame && !gameMotionOff && weftDepthMode != 0) {
+      if (fgOverGame && !gameMotionOff && weftDepthMode != 0 && frameDepthSeq) {
+        /* (Windows) a frame of the DirectX hook: its depth carries its number, and its owner is the hook's game */
+        weftDepth.poll(glfwGetTime(), weftDepthMode == 2, (int32_t)framesPid);
+        if (weftDepth.takeBySeq(frameDepthSeq, weftDepthMap)) depth = &weftDepthMap;
+      } else if (fgOverGame && !gameMotionOff && weftDepthMode != 0) {
         /* The direct-frame lookup also identifies the game inside a captured Gamescope window over PipeWire. */
         const int32_t owner = !opts.desktop && !wv.mediaFuente() && opts.captureUuid == directPidWindow ? capturedDepthPid : 0;
         weftDepth.poll(glfwGetTime(), weftDepthMode == 2, owner);
@@ -5282,7 +5304,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       fgVideo.gameDepth(depth);
     }
-    if (bien) bien = fgVideo.nuevoReal(*real, glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
+    /* a frame source's frame (Windows) has its moment from the game's present time (framesrc::Intake::moment) */
+    if (bien) bien = fgVideo.nuevoReal(*real, frameMoment >= 0.0 ? frameMoment : glfwGetTime(), &efg, made.empty() ? nullptr : &made, capture);
     if (!bien) {
       fgVideoRoto = true;
       fgVideo.cerrar();
@@ -8754,6 +8777,64 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 
     stretch.mark("the orders, the window and the beam's pace");
+#ifdef _WIN32
+    /* (Windows) the frame sources of the game in the viewer's window, opened again when the window or its game changes
+       (looked at once a second): the DirectX hook's region of that game, and Windows Graphics Capture of the window */
+    if (kind == SourceKind::Capture && !opts.desktop) {
+      static double sourcesAt = -10.0;
+      static std::string sourcesWindow;
+      static bool cannotImport = false;
+      if (now - sourcesAt >= 1.0 || now < sourcesAt || sourcesWindow != opts.captureUuid) {
+        sourcesAt = now;
+        const long pid = dxhook::gamePidOfWindow(opts.captureUuid);
+        if (pid != framesPid || sourcesWindow != opts.captureUuid) {
+          sourcesWindow = opts.captureUuid;
+          wv.finishCaptureCopies();   /* no copy may still read the old sources' textures */
+          frameIntake.attach(nullptr, nullptr);
+          hookSource.reset(), wgcSource.reset();
+          framesPid = pid;
+          if (!dev.win32External() || !dev.timelineSemaphores()) {
+            if (!cannotImport)
+              std::printf("[frames] %s cannot import shared textures (%s): no frames from the DirectX hook or Windows Graphics Capture\n",
+                          dev.deviceName().c_str(), !dev.win32External() ? "no Win32 external memory and semaphores" : "no timeline semaphores");
+            cannotImport = true;
+          } else {
+            if (pid > 0) hookSource = std::make_unique<dxhook::HookFrameSource>(dxhook::VulkanDevice{dev.instance(), dev.phys(), dev.device()}, pid);
+#ifdef SPATIALHUB_WGC_SOURCE
+            wgc::Options capture;
+            capture.window = (HWND)(uintptr_t)std::strtoull(opts.captureUuid.c_str(), nullptr, 0);
+            if (capture.window && wgc::supported()) {
+              auto w = std::make_unique<wgc::WgcFrameSource>(wgc::VulkanDevice{dev.instance(), dev.phys(), dev.device(), vkGetInstanceProcAddr}, capture);
+              if (w->start()) wgcSource = std::move(w);
+              else std::printf("[frames] Windows Graphics Capture did not start for window %s: %s\n", opts.captureUuid.c_str(), w->error().c_str());
+            }
+#endif
+          }
+          frameIntake.attach(hookSource.get(), wgcSource.get());
+          std::printf("[frames] window %s, game process %ld: %s%s\n", opts.captureUuid.c_str(), pid, hookSource ? "the DirectX hook's frames when it gives them" : "no hook",
+                      wgcSource ? ", Windows Graphics Capture otherwise" : ", no Windows Graphics Capture");
+          std::fflush(stdout);
+        }
+      }
+    }
+#endif
+    /* the frame sources' turn (framesrc::Intake): the hook is asked, and the hook or WGC is picked. SPATIALHUB_DX=0 leaves
+       the hook out, as the launcher does (the game is taken as nothing were injected) */
+    static const bool hookAllowed = [] {
+      const char *e = std::getenv("SPATIALHUB_DX");
+      return !(e && e[0] == '0');
+    }();
+#ifdef _WIN32
+    constexpr bool kWindows = true;
+#else
+    constexpr bool kWindows = false;
+#endif
+    const bool framesOn = frameIntake.attached() && kind == SourceKind::Capture && !opts.desktop;
+    if (framesOn && frameIntake.turn(kWindows, true, hookAllowed, g_hzPanel)) {
+      std::printf("[frames] the game's frames come from %s%s%s\n", framesrc::kindText(frameIntake.kind()), frameIntake.source() ? ": " : "",
+                  frameIntake.source() ? frameIntake.source()->describe().c_str() : " (the window's capture, if any)");
+      std::fflush(stdout);
+    }
     /* this frame's source */
     bool newSource = false;
     if (kind == SourceKind::Test) {
@@ -8857,6 +8938,74 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         animNext = now + 0.12;
         haveTest = true;
+      }
+    } else if (framesOn && frameIntake.kind() != framesrc::Kind::None) {
+      /* (Windows) a frame of the DirectX hook or of WGC, in place of the window's capture: copied into the weaver's source
+         once its fence is reached (VkWeave::sourceFromFrame); its lease gives it back to its source when the copy is done.
+         Weft gets the game's present time as its moment and, for the hook's frames, the depth of the same number */
+      const bool tocaPaso = g_paso.activo ? g_paso.toca(now) : true;
+      const auto realFrame = [&](const framesrc::Frame &f, VkFormat format) {
+        frameIntake.accepted(f);
+        frameMoment = frameIntake.moment(f, glfwGetTime(), shregion::monotonicNs());
+        frameDepthSeq = f.kind == framesrc::Kind::Hook ? f.timing.seq : 0;
+        frame_trace::Capture identity{};
+        if (ui.esJuego == 1) {
+          identity.sequence = f.timing.seq, identity.received = frame_trace::Time(std::chrono::nanoseconds(f.timing.arrivalNs));
+          wv.identifyPendingCapture(identity);
+        }
+        fgVideoReal(format, identity);
+        frameMoment = -1.0, frameDepthSeq = 0;
+        newSource = true;
+#ifdef HAVE_CAPTURE
+        ultimoNuevo = lastArrival = now;
+#endif
+        if (g_hazStopped < 0.0) g_haz.arrived(now, now, g_hzPanel);   /* ShaderBeam's pace: the game's own arrival */
+      };
+      framesrc::Frame f;
+      std::shared_ptr<const void> lease;
+      if (tocaPaso && wv.hazTomaCuadro() && wv.neuralAcceptCapture() && frameIntake.take(f, lease)) {
+        const auto upload = wv.sourceFromFrame(f, std::move(lease), &err);   /* a frame not queued goes back at once */
+        if (upload == VkWeave::MemoryUpload::Queued) {
+          realFrame(f, f.format);
+        } else if (upload == VkWeave::MemoryUpload::Failed && !importWarned) {
+          importWarned = true;
+          std::fprintf(stderr, "[frames] a frame of the %s could not be copied: %s\n", framesrc::kindText(f.kind), err.c_str());
+        }
+      }
+#ifdef _WIN32
+      /* the hook on another card than the viewer's: its frames come through host memory, uploaded as the Linux direct frames */
+      auto *hook = static_cast<dxhook::HookFrameSource *>(hookSource.get());
+      static uint64_t hostSeq = 0;
+      ShDirectFrame df{};
+      if (frameIntake.kind() == framesrc::Kind::Hook && hook && hook->path() == SH_DX_PATH_HOST && tocaPaso && wv.hazTomaCuadro() &&
+          wv.neuralAcceptCapture() && hook->latestPixels(hostSeq, df)) {
+        const auto upload = wv.sourceFromMemoria(df.pixels, (int)df.width, (int)df.height, (int)df.stride, df.format == SH_DIRECT_RGBA8, &err,
+                                                 [&] { return hook->pixelsDone(df); });
+        if (upload == VkWeave::MemoryUpload::Queued) {
+          hostSeq = df.seq;
+          framesrc::Frame h;
+          h.kind = framesrc::Kind::Hook, h.width = df.width, h.height = df.height;
+          h.timing.seq = df.seq, h.timing.presentNs = df.presentNs, h.timing.arrivalNs = shregion::monotonicNs();
+          realFrame(h, df.format == SH_DIRECT_RGBA8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM);
+        } else if (upload == VkWeave::MemoryUpload::Failed && !importWarned) {
+          importWarned = true;
+          std::fprintf(stderr, "[frames] a host frame of the hook could not be uploaded: %s\n", err.c_str());
+        }
+      }
+#endif
+      static double framesSaidAt = -1.0;
+      static uint64_t takenAt = 0, skippedAt = 0;
+      if (framesSaidAt < 0.0) framesSaidAt = now, takenAt = frameIntake.taken(), skippedAt = frameIntake.skipped();
+      if (now - framesSaidAt >= 10.0) {
+        const double dt = now - framesSaidAt, lag = frameIntake.takeLagMs();
+        char lagText[48] = "no present times";
+        if (lag >= 0.0) std::snprintf(lagText, sizeof lagText, "%.2f ms", lag);
+        const std::string state = frameIntake.source() ? frameIntake.source()->describe() : std::string("-");
+        std::printf("[frames] %s: %.1f frames a second taken, the game's pace %.1f, %llu presents not handed over, %s from present to pickup · %s\n",
+                    framesrc::kindText(frameIntake.kind()), (double)(frameIntake.taken() - takenAt) / dt, frameIntake.clock().fps(),
+                    (unsigned long long)(frameIntake.skipped() - skippedAt), lagText, state.c_str());
+        std::fflush(stdout);
+        framesSaidAt = now, takenAt = frameIntake.taken(), skippedAt = frameIntake.skipped();
       }
 #ifdef HAVE_CAPTURE
     } else if (kind == SourceKind::Capture && opts.desktop && !haveCap) {
@@ -13661,6 +13810,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   devolverCursor(ui, "el visor se cierra");   /* if it had been taken away, the game recovers the cursor */
   wv.setFuenteGenerada(VK_NULL_HANDLE);
+  if (frameIntake.attached() || hookSource || wgcSource) {   /* (Windows) no copy still reads a frame source's texture when it goes */
+    wv.finishCaptureCopies();
+    frameIntake.attach(nullptr, nullptr);
+    wgcSource.reset(), hookSource.reset();
+  }
   fgVideo.cerrar();   /* (v1.18) before the lattice and the device */
 #ifdef HAVE_CAPTURE
 #ifdef HAVE_WAYLAND_WM
