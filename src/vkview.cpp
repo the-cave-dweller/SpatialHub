@@ -136,6 +136,7 @@
 /* (Windows) the viewer's HWND, to keep it out of the captures (wgc::excludeFromCapture) */
 #define GLFW_EXPOSE_NATIVE_WIN32 1
 #include <GLFW/glfw3native.h>
+#include "windows/present_dxgi.h"   /* (W2) the DXGI presenter, its high-resolution sleep and the exact refresh */
 #endif
 #ifdef HAVE_WAYLAND_WM
 /* GLFW provides the viewer's window, but the compositor asks for the input region: for that we need the wl_surface GLFW
@@ -4845,6 +4846,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   int H = opts.h > 0 ? opts.h : (vm ? vm->height : 2160);
   int hz = refreshOf(mon, opts.hz);
   g_hzPanel = hz > 0 ? (double)hz : 0.0;
+#ifdef _WIN32
+  g_hzPanel = presentdxgi::exactRefreshHz(glfwGetWin32Adapter(mon), g_hzPanel);   /* (W2) QueryDisplayConfig's exact rate */
+#endif
   std::printf("[pantalla] %s %dx%d@%d Hz\n", glfwGetMonitorName(mon), W, H, hz);
   g_pantallaVisor = glfwGetMonitorName(mon);
   g_beamDesktopVrr = rig.panelApplied && rig.saved.name == g_pantallaVisor ? rig.saved.vrr : std::string();
@@ -4906,6 +4910,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef _WIN32
   /* a capture of a monitor (WGC, Desktop Duplication) must not see the viewer itself: its own picture would come back in */
   if (!wgc::excludeFromCapture(glfwGetWin32Window(win), true)) std::printf("[frames] the viewer's window could not be kept out of captures\n");
+  /* (W2) our DXGI presenter, unless SPATIALHUB_PRESENTER=vulkan: VkWeave draws into its shared textures (present_dxgi.h). A
+     window that covers its monitor becomes the borderless, topmost, layered overlay when the presenter opens */
+  std::unique_ptr<presentdxgi::Presenter> dxgiPresenter = presentdxgi::fromEnvironment(glfwGetWin32Window(win), !opts.windowed);
 #endif
   if (!opts.windowed && !opts.borderless && !overDesktop) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
   if (opts.borderless) {
@@ -5170,6 +5177,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     std::fflush(stdout);
   }
   neuralStage.attach(dev);
+#ifdef _WIN32
+  presentdxgi::raiseGpuPriority();   /* (W2) the card's real-time class first: then the driver grants Vulkan's real-time queue */
+#endif
   if (!dev.createDevice({"VK_KHR_swapchain"}, surface, &err, -1, pciMonitor)) {
     std::fprintf(stderr, "[error] dispositivo Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -5400,6 +5410,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     wv.setScreenHdr(rig.panelHdr != 0);
     hdrWatch.start(opts.output.empty() ? rig.output : opts.output, rig.panelHdr);
   }
+#ifdef _WIN32
+  if (dxgiPresenter) wv.usePresenter(dxgiPresenter.get());
+#endif
   if (!wv.init(dev, surface, fbW, fbH, &err)) {
     std::fprintf(stderr, "[error] trazador Vulkan: %s\n", err.c_str());
     vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -6899,7 +6912,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* (2.7.x) the picture as many presents back as the screen's own delay (a compositor's refresh: fg_pacing.h) */
       const int shown = fgJit.standingDown() ? 0 : wv.waitPresented(fgJit.behind());
       if (shown < 0) fgJit.unknown();
-      else if (shown > 0) fgJit.shown(glfwGetTime(), period, wv.presentedId());
+      else if (shown > 0) fgJit.shown(glfwGetTime() - wv.presentedAgo(), period, wv.presentedId());   /* (W2) DXGI says when it was shown */
       if (static int saidBehind = 0; fgJit.behind() != saidBehind) {
         saidBehind = fgJit.behind();
         std::printf("[weft] just in time: the screen says a picture is shown %d refresh(es) after the one it was aimed at (a compositor's own delay, "
@@ -6935,7 +6948,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fflush(stdout);
           saidAt = glfwGetTime(), saidMisses = fgJit.misses, saidAimed = fgJit.aimed;
         }
+#ifdef _WIN32
+        if (wait > 0.0) presentdxgi::preciseSleep(wait);   /* (W2) Windows' default tick is 15.6 ms: a high-resolution timer */
+#else
         if (wait > 0.0) std::this_thread::sleep_for(std::chrono::duration<double>(wait));
+#endif
         fgJit.begin(glfwGetTime());
         static const char *say = entornoOdyssey("ODYSSEYVK_WEFT_JIT_LOG");
         static double said = 0.0;
@@ -8767,6 +8784,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           return (v >= 30.0 && v <= 1000.0) ? v : 0.0;
         }();
         g_hzPanel = hz > 0 ? (double)hz : 60.0;
+#ifdef _WIN32
+        g_hzPanel = presentdxgi::exactRefreshHz(glfwGetWin32Adapter(mon), g_hzPanel);   /* (W2) QueryDisplayConfig's exact rate */
+#endif
         if (kHzPanelHaz > 0.0) {
           g_hzPanel = kHzPanelHaz;
         } else if (hazLeido.puesto && hazLeido.followsOutput()) {
@@ -13528,7 +13548,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       long nap = mailboxOwed ? 400 : 1500;
       if (!mailboxOwed && g_fgNextDue > now) nap = std::max(100L, std::min(nap, (long)((g_fgNextDue - now) * 1e6)));
       g_fgNextDue = -1.0;
+#ifdef _WIN32
+      presentdxgi::preciseSleep((double)nap * 1e-6);   /* (W2) a 100 µs to 1.5 ms nap, on the high-resolution timer */
+#else
       std::this_thread::sleep_for(std::chrono::microseconds(nap));
+#endif
       continue;
     }
     g_fgSlotDue = false, g_fgNextDue = -1.0;

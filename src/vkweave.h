@@ -41,12 +41,21 @@
 constexpr size_t kUboBytes = 688;
 
 namespace desk3d { struct RevealFrame; }
+namespace presentdxgi { class Presenter; }
 
 class VkWeave {
 public:
   bool init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *err);
   void destroy();
-  bool ok() const { return sc_ != VK_NULL_HANDLE; }
+  bool ok() const { return presenting(); }
+#ifdef _WIN32
+  /* (Windows, W2) present through our own DXGI swapchain (src/windows/present_dxgi.h) instead of Vulkan's: its shared
+     textures take the swapchain images' place. Before init; if it cannot start there, Vulkan's swapchain is used */
+  void usePresenter(presentdxgi::Presenter *presenter) { presenter_ = presenter; }
+#endif
+  /* (W2) how long before waitPresented returned its picture reached the screen, by the DXGI statistics; 0 where the
+     presenter cannot say (Vulkan's present wait returns when it is shown) */
+  double presentedAgo() const { return presentedAgo_; }
   int width() const { return ext_.width; }
   int height() const { return ext_.height; }
   VkFormat colorFormat() const { return fmt_; }
@@ -348,12 +357,14 @@ public:
     if (on == wantMailbox_) return;
     wantMailbox_ = on;
     if (sc_) lost_ = true;
+    else if (presenter_) presenterMode();   /* (W2) DXGI takes the way of presenting per call: nothing is made again */
   }
   bool mailbox() const { return pm_ == VK_PRESENT_MODE_MAILBOX_KHR; }
   /* (2.6.17) for the just-in-time pace (fg_pacing.h, JustInTime): each present carries a number, and waitPresented waits (40 ms
      at most) until the last one is on screen. False = nothing new was presented since the last wait, the card cannot say, or
      the wait gave up */
-  void setPresentIds(bool on) { presentIds_ = on && dev_ && dev_->presentWait(); }
+  /* (W2) the DXGI presenter says it from its statistics, without present_wait */
+  void setPresentIds(bool on) { presentIds_ = on && dev_ && (dev_->presentWait() || presenter_); }
   bool presentIds() const { return presentIds_; }
   /* (2.7.x) `behind`: the picture so many presents before the last one (a compositor shows each a refresh later: fg_pacing.h) */
   int waitPresented(int behind = 0);   /* 1 = it is on screen now · 0 = nothing new was presented · -1 = the card cannot say, or the wait gave up */
@@ -438,6 +449,15 @@ private:
 
   bool createSwapchain(int w, int h, std::string *err);
   void destroySwapchain();
+  /* (W2) a swapchain to draw into: Vulkan's, or the DXGI presenter's ring */
+  bool presenting() const { return sc_ != VK_NULL_HANDLE || (presenter_ && !imgs_.empty()); }
+  void presenterMode();
+#ifdef _WIN32
+  bool createPresenterRing(int w, int h, std::string *err);
+  bool presenterAcquire(bool onlyIfReady, size_t slot, uint32_t *idx, uint64_t *value);
+  void presenterOwnership(VkCommandBuffer cb, uint32_t idx, bool acquire);
+  VkResult presenterPresent(uint32_t idx, uint64_t value, uint64_t number);
+#endif
   VkPipeline stereoPipeline() const;
   bool createPipelines(std::string *err);
   void destroyPipelines();
@@ -519,6 +539,12 @@ private:
   bool presentIds_ = false;
   uint64_t presentId_ = 0, waitedId_ = 0;   /* of this swapchain: the last one presented and the last one waited for */
   PFN_vkWaitForPresentKHR waitForPresent_ = nullptr;
+  /* (W2) the DXGI presenter, when it presents (null on Linux and with SPATIALHUB_PRESENTER=vulkan); whether this frame has
+     waited for its turn (the swapchain's waitable object) already; whether it has presented once (a later failure is not a
+     reason to fall back to Vulkan's swapchain) */
+  presentdxgi::Presenter *presenter_ = nullptr;
+  bool presenterTurn_ = false, presenterStarted_ = false;
+  double presentedAgo_ = 0.0;
   VkExtent2D ext_{};
   std::vector<VkImage> imgs_;
   std::vector<VkImageView> views_;
