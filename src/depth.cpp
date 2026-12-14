@@ -15,11 +15,19 @@
 #include <cstring>
 #include <fstream>
 #include <stdexcept>
-#include <dlfcn.h>
 #include <unordered_map>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
+#ifdef _WIN32
+/* Windows (docs/PORT-WINDOWS.md, M-C): the same converter. ONNX Runtime is loaded at run time (ortLoaded below), the cards
+   come from DXGI, the network's own process is a CreateProcessW child sharing a section and two events */
+#include <windows.h>
+#include <dxgi1_4.h>
+#include <filesystem>
+#define ORT_API_MANUAL_INIT
+#else
+#include <dlfcn.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -31,6 +39,7 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <sys/syscall.h>
+#endif
 #include <thread>
 
 /* (v1.16) util.h without ONNX Runtime too (entornoOdyssey, rutaRedNuestra): without it, it did not build without the
@@ -39,7 +48,7 @@
 #ifdef HAVE_ORT
 #include <onnxruntime_cxx_api.h>
 #include "net_process.h"
-#else
+#elif defined(__GNUC__)
 /* (v1.16) without ONNX Runtime, the network's helpers (the pyramid, the guided filter, the memory) are left unused */
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
@@ -49,6 +58,33 @@ namespace {
 /* The model's normal path, the one the installer and the console notice use. The pill's 1 / 2 button uses the same
    convention to know where "the native one" is. */
 std::string defaultModelPath() { return rutaRedNuestra(); }
+
+/* seconds with one decimal, for the log */
+std::string secondsText(double s) {
+  char t[32];
+  std::snprintf(t, sizeof t, "%.1f", s);
+  return t;
+}
+
+/* where a path's file name starts: Windows also takes the backslash */
+#ifdef _WIN32
+constexpr const char *kPathSeparators = "/\\";
+#else
+constexpr const char *kPathSeparators = "/";
+#endif
+
+/* the file's size in bytes, or -1 when it is not there. On Windows the path is UTF-8 (stat would read it in the ANSI code
+   page) */
+long long fileBytes(const std::string &path) {
+#ifdef _WIN32
+  std::error_code ec;
+  const auto n = std::filesystem::file_size(std::filesystem::u8path(path), ec);
+  return ec ? -1 : (long long)n;
+#else
+  struct stat sb {};
+  return ::stat(path.c_str(), &sb) == 0 ? (long long)sb.st_size : -1;
+#endif
+}
 
 /* How much free memory it takes to open a network on the graphics card, and how much cushion is left between what
    nvidia-smi announces and what is really left when the session claims its context. Measured on 24 Nov at 04:02 with
@@ -71,7 +107,7 @@ const long kVideoMiB = 2300;
    getting to create the session, and in the viewer it ended in an abort (the process's core went up with the panel in 3D
    mode and without video). The native one does go on the CPU: 1 s to open and 190 ms per map. */
 bool esRedDeSamsung(const std::string &ruta) {
-  const size_t p2 = ruta.find_last_of('/');
+  const size_t p2 = ruta.find_last_of(kPathSeparators);
   std::string b = p2 == std::string::npos ? ruta : ruta.substr(p2 + 1);
   for (char &c : b)
     c = (char)std::tolower((unsigned char)c);
@@ -369,8 +405,15 @@ struct OrtImpl {
 /* (3.2.40) The network in a process of its own (net_process.h): this side. The worker has the session; the frame is written
    straight into the memory both map and the map is read from there */
 struct NetRemote {
+#ifdef _WIN32
+  long pid = -1;
+  HANDLE process = nullptr;
+  HANDLE goEvent = nullptr, answerEvent = nullptr;   /* «look at the mailbox», each way (netproc::Mailbox) */
+  HANDLE section = nullptr;       /* the shared memory, reserved at netproc::kWindowsSectionBytes */
+#else
   pid_t pid = -1;
   int ctl = -1;                   /* our end of the control socket */
+#endif
   netproc::Header *h = nullptr;   /* the start of `base` once the worker is ready */
   uint8_t *base = nullptr;
   uint64_t bytes = 0;
@@ -391,9 +434,21 @@ struct NetRemote {
       if (err) *err = "the network's process is gone";
       return false;
     }
-    const char go = netproc::kGo;
     char answer = 0;
     bool heard = false;
+#ifdef _WIN32
+    netproc::Mailbox *box = netproc::mailbox(h);
+    box->toWorker.store(netproc::kGo);
+    if (SetEvent(goEvent)) {
+      HANDLE waits[2] = {answerEvent, process};
+      heard = WaitForMultipleObjects(2, waits, FALSE, (DWORD)(timeoutMs < 0 ? 0 : timeoutMs)) == WAIT_OBJECT_0;
+      if (heard) answer = (char)box->toViewer.load();
+    }
+    if (!heard) {
+      gone = true;
+      if (process) TerminateProcess(process, 1);
+#else
+    const char go = netproc::kGo;
     if (::send(ctl, &go, 1, MSG_NOSIGNAL) == 1) {
       pollfd p{ctl, POLLIN, 0};
       int r;
@@ -404,6 +459,7 @@ struct NetRemote {
     if (!heard) {
       gone = true;
       if (pid > 0) ::kill(pid, SIGKILL);
+#endif
       if (err) *err = "the network's process stopped answering (pid " + std::to_string((long)pid) + "): the converter is left without it";
       return false;
     }
@@ -418,6 +474,21 @@ struct NetRemote {
     return true;
   }
 
+#ifdef _WIN32
+  /* tells the worker to end, waits for it a moment and takes it away if it stays */
+  void stop() {
+    if (process) {
+      if (h && goEvent) netproc::mailbox(h)->toWorker.store(netproc::kStop), SetEvent(goEvent);
+      if (WaitForSingleObject(process, 1500) != WAIT_OBJECT_0) TerminateProcess(process, 1), WaitForSingleObject(process, 5000);
+      CloseHandle(process), process = nullptr;
+      pid = -1;
+    }
+    for (HANDLE *k : {&goEvent, &answerEvent, &section})
+      if (*k) CloseHandle(*k), *k = nullptr;
+    if (void *view = base ? (void *)base : (void *)h) UnmapViewOfFile(view);
+    base = nullptr, h = nullptr;
+  }
+#else
   /* lets go of the socket (the worker ends at that), waits for it a moment and takes it away if it stays */
   void stop() {
     if (ctl >= 0) ::close(ctl), ctl = -1;
@@ -435,9 +506,161 @@ struct NetRemote {
     if (base) ::munmap(base, bytes), base = nullptr, h = nullptr;
     else if (h) ::munmap(h, netproc::kHeaderBytes), h = nullptr;
   }
+#endif
   ~NetRemote() { stop(); }
 };
-bool g_netWorker = false;   /* this process IS a network's: its own networks open here */
+
+#ifdef _WIN32
+/* ---------------- Windows: text, folders and ONNX Runtime loaded at run time ---------------- */
+std::wstring wideFromUtf8(const std::string &s) {
+  if (s.empty()) return std::wstring();
+  const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0);
+  std::wstring w((size_t)(n > 0 ? n : 0), L'\0');
+  if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
+  return w;
+}
+std::string utf8FromWide(const std::wstring &w) {
+  if (w.empty()) return std::string();
+  const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), nullptr, 0, nullptr, nullptr);
+  std::string s((size_t)(n > 0 ? n : 0), '\0');
+  if (n > 0) WideCharToMultiByte(CP_UTF8, 0, w.data(), (int)w.size(), &s[0], n, nullptr, nullptr);
+  return s;
+}
+std::wstring environmentWide(const wchar_t *name) {
+  std::wstring v(32768, L'\0');
+  const DWORD n = GetEnvironmentVariableW(name, &v[0], (DWORD)v.size());
+  v.resize(n > 0 && n < v.size() ? n : 0);
+  return v;
+}
+/* this program's own file and its folder */
+std::wstring programFile() {
+  std::wstring p(512, L'\0');
+  for (;;) {
+    const DWORD n = GetModuleFileNameW(nullptr, &p[0], (DWORD)p.size());
+    if (n == 0) return std::wstring();
+    if (n < p.size()) return p.substr(0, n);
+    p.resize(p.size() * 2);
+  }
+}
+std::wstring programFolder() {
+  const std::wstring f = programFile();
+  const size_t k = f.find_last_of(L"\\/");
+  return k == std::wstring::npos ? std::wstring(L".") : f.substr(0, k);
+}
+
+/* NVIDIA's driver library (nvcuda.dll, from System32): the machine can run CUDA. Kept loaded, as libcuda on Linux */
+HMODULE cudaDriver() {
+  static HMODULE lib = LoadLibraryExW(L"nvcuda.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  return lib;
+}
+template <class F> F cudaSymbol(const char *name) {
+  return cudaDriver() ? reinterpret_cast<F>(reinterpret_cast<void *>(GetProcAddress(cudaDriver(), name))) : nullptr;
+}
+
+/* Where a CUDA build of ONNX Runtime finds what its CUDA provider needs, which Linux preloads with RTLD_GLOBAL: cuDNN 9
+   (CUDNN_PATH, or its installer's %ProgramFiles%\NVIDIA\CUDNN\v9.*\bin\<CUDA version>) and the CUDA runtime (CUDA_PATH\bin,
+   or bin\x64 since CUDA 13). They go first in this process's PATH, which the provider's own DLL searches when ONNX Runtime
+   loads it; nothing outside this process changes */
+void addCudaFoldersToPath(const std::wstring &ortFolder) {
+  namespace fs = std::filesystem;
+  std::vector<std::wstring> dirs{ortFolder};
+  std::error_code ec;
+  auto findCudnn = [&](const fs::path &root) {
+    if (root.empty() || !fs::is_directory(root, ec)) return;
+    std::vector<fs::path> found;
+    for (fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+      if (it.depth() > 4) {
+        it.disable_recursion_pending();
+        continue;
+      }
+      if (it->path().filename() == L"cudnn64_9.dll") found.push_back(it->path().parent_path());
+    }
+    std::sort(found.begin(), found.end());   /* the newest cuDNN and CUDA folders sort last */
+    if (!found.empty()) dirs.push_back(found.back().wstring());
+  };
+  findCudnn(environmentWide(L"CUDNN_PATH"));
+  const std::wstring programs = environmentWide(L"ProgramFiles");
+  if (!programs.empty()) findCudnn(fs::path(programs) / L"NVIDIA" / L"CUDNN");
+  const std::wstring cuda = environmentWide(L"CUDA_PATH");
+  if (!cuda.empty())
+    for (const wchar_t *sub : {L"bin\\x64", L"bin"})
+      if (fs::is_directory(fs::path(cuda) / sub, ec)) dirs.push_back((fs::path(cuda) / sub).wstring());
+  std::wstring path = environmentWide(L"PATH"), front;
+  for (const std::wstring &d : dirs) {
+    if (d.empty() || path.find(d) != std::wstring::npos) continue;
+    front += d + L";";
+    std::printf("[conversor] CUDA libraries searched in %s\n", utf8FromWide(d).c_str());
+  }
+  if (!front.empty()) SetEnvironmentVariableW(L"PATH", (front + path).c_str());
+  std::fflush(stdout);
+}
+
+/* Which onnxruntime.dll this process uses, loaded once: SPATIALHUB_ORT_DIR (a folder) if it is set; else, on a machine with
+   NVIDIA's driver, a CUDA build the user put in `onnxruntime-cuda\` beside the program (Microsoft ships CUDA and DirectML in
+   separate builds); else the DirectML build beside the program, which cmake/platform-windows.cmake puts there with its
+   DirectML.dll (beside the program, so that the old one in System32 is never the one loaded). Without any, the converter is not
+   available, as on Linux without the library. The headers are ONNX Runtime 1.24's: an older DLL is passed over */
+bool ortLoaded(std::string *why) {
+  static std::once_flag once;
+  static bool loaded = false;
+  static std::string said;
+  std::call_once(once, [] {
+    namespace fs = std::filesystem;
+    const std::wstring here = programFolder();
+    std::vector<std::wstring> candidates;
+    const std::wstring asked = environmentWide(L"SPATIALHUB_ORT_DIR");
+    if (!asked.empty()) candidates.push_back(asked + L"\\onnxruntime.dll");
+    if (cudaDriver()) candidates.push_back(here + L"\\onnxruntime-cuda\\onnxruntime.dll");
+    candidates.push_back(here + L"\\onnxruntime.dll");
+    for (const std::wstring &file : candidates) {
+      std::error_code ec;
+      if (!fs::is_regular_file(file, ec)) continue;
+      const std::wstring folder = fs::path(file).parent_path().wstring();
+      if (folder != here) addCudaFoldersToPath(folder);
+      HMODULE lib = LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+      if (!lib) {
+        said += (said.empty() ? "" : "; ") + utf8FromWide(file) + " did not load (error " + std::to_string(GetLastError()) + ")";
+        continue;
+      }
+      using GetBase = decltype(&OrtGetApiBase);
+      const GetBase getBase = reinterpret_cast<GetBase>(reinterpret_cast<void *>(GetProcAddress(lib, "OrtGetApiBase")));
+      const OrtApiBase *base = getBase ? getBase() : nullptr;
+      const OrtApi *api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
+      if (!api) {
+        said += (said.empty() ? "" : "; ") + utf8FromWide(file) + " is older than ONNX Runtime 1.24 (" +
+                (base ? base->GetVersionString() : "no OrtGetApiBase") + ")";
+        FreeLibrary(lib);
+        continue;
+      }
+      Ort::InitApi(api);
+      loaded = true;
+      std::printf("[conversor] ONNX Runtime %s from %s\n", base->GetVersionString(), utf8FromWide(file).c_str());
+      std::fflush(stdout);
+      return;
+    }
+    if (said.empty()) said = "there is no onnxruntime.dll beside the program (" + utf8FromWide(here) + ")";
+  });
+  if (!loaded && why) *why = said;
+  return loaded;
+}
+
+/* the first entry of dml_provider_factory.h's OrtDmlApi (whose header needs DirectML.h and d3d12.h): DirectML on adapter
+   `device_id`, IDXGIFactory::EnumAdapters' order */
+struct DmlApiFirstEntry {
+  OrtStatusPtr(ORT_API_CALL *appendDml)(OrtSessionOptions *options, int device_id) NO_EXCEPTION;
+};
+void appendDirectMl(Ort::SessionOptions &so, int adapter) {
+  try {
+    so.AppendExecutionProvider("DML", {{"device_id", std::to_string(adapter)}});
+  } catch (const Ort::Exception &) {   /* a build that does not take it by name: the provider's own table */
+    const void *table = nullptr;
+    Ort::ThrowOnError(Ort::GetApi().GetExecutionProviderApi("DML", ORT_API_VERSION, &table));
+    if (!table) throw std::runtime_error("this ONNX Runtime has no DirectML");
+    Ort::ThrowOnError(static_cast<const DmlApiFirstEntry *>(table)->appendDml(so, adapter));
+  }
+}
+#endif
+bool g_netWorker = false;  /* this process IS a network's: its own networks open here */
 bool g_netRefused = false;  /* a worker of this process said no to a network: the next ones open in a worker too (net_process.h) */
 }  // namespace
 #endif
@@ -472,6 +695,114 @@ struct TarjetaGpu {
   std::string id, nombre;
   long libreMiB = -1, totalMiB = -1;
 };
+#ifdef _WIN32
+/* (Windows) The cards by DXGI, in IDXGIFactory::EnumAdapters' order, which is DirectML's device_id. The free memory is what
+   QueryVideoMemoryInfo says this process may still take on the card (its budget less its own use: the budget already shrinks
+   with what the other processes hold), where Linux asks nvidia-smi. A software adapter (WARP) keeps its place with no id:
+   nothing chooses it. `luids`, when asked, gets each one's LUID to match CUDA's numbers against */
+static std::vector<TarjetaGpu> tarjetasDxgi(std::vector<LUID> *luids = nullptr) {
+  std::vector<TarjetaGpu> tarjetas;
+  static HMODULE lib = LoadLibraryExW(L"dxgi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+  using Create = HRESULT(WINAPI *)(REFIID, void **);
+  const Create create = lib ? reinterpret_cast<Create>(reinterpret_cast<void *>(GetProcAddress(lib, "CreateDXGIFactory1"))) : nullptr;
+  IDXGIFactory1 *factory = nullptr;
+  if (!create || FAILED(create(__uuidof(IDXGIFactory1), (void **)&factory)) || !factory) return tarjetas;
+  IDXGIAdapter1 *a = nullptr;
+  for (UINT i = 0; factory->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; ++i) {
+    TarjetaGpu t;
+    DXGI_ADAPTER_DESC1 d{};
+    if (a && SUCCEEDED(a->GetDesc1(&d))) {
+      if (luids) luids->push_back(d.AdapterLuid);
+      if (!(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)) {
+        char id[40];
+        std::snprintf(id, sizeof id, "luid-%08lx-%08lx", (unsigned long)d.AdapterLuid.HighPart, (unsigned long)d.AdapterLuid.LowPart);
+        t.id = id;
+        std::string n = strTrim(utf8FromWide(d.Description));
+        for (const char *q : {"NVIDIA GeForce ", "NVIDIA ", "AMD Radeon(TM) ", "AMD "})
+          if (n.rfind(q, 0) == 0) {
+            n = n.substr(std::strlen(q));
+            break;
+          }
+        t.nombre = n;
+        t.totalMiB = (long)(d.DedicatedVideoMemory >> 20);
+        IDXGIAdapter3 *a3 = nullptr;
+        DXGI_QUERY_VIDEO_MEMORY_INFO m{};
+        if (SUCCEEDED(a->QueryInterface(__uuidof(IDXGIAdapter3), (void **)&a3)) && a3) {
+          if (SUCCEEDED(a3->QueryVideoMemoryInfo(0, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &m)))
+            t.libreMiB = (long)((m.Budget > m.CurrentUsage ? m.Budget - m.CurrentUsage : 0) >> 20);
+          a3->Release();
+        }
+      }
+    } else if (luids) {
+      luids->push_back(LUID{});
+    }
+    tarjetas.push_back(t);
+    if (a) a->Release(), a = nullptr;
+  }
+  factory->Release();
+  return tarjetas;
+}
+
+/* (Windows) The same as Linux's by CUDA's numbers: the UUID from nvcuda.dll (the same «gpu-…» nvidia-smi prints), the memory
+   and the name from DXGI's card with the same LUID. Without NVIDIA's driver, empty */
+static std::vector<TarjetaGpu> tarjetasCuda() {
+  std::vector<TarjetaGpu> tarjetas;
+  struct Uuid { unsigned char bytes[16]; };
+  const auto init = cudaSymbol<int (*)(unsigned)>("cuInit");
+  const auto count = cudaSymbol<int (*)(int *)>("cuDeviceGetCount");
+  const auto device = cudaSymbol<int (*)(int *, int)>("cuDeviceGet");
+  auto uuid = cudaSymbol<int (*)(Uuid *, int)>("cuDeviceGetUuid_v2");
+  if (!uuid) uuid = cudaSymbol<int (*)(Uuid *, int)>("cuDeviceGetUuid");
+  const auto luidOf = cudaSymbol<int (*)(char *, unsigned *, int)>("cuDeviceGetLuid");
+  int n = 0;
+  if (!init || !count || !device || !uuid || init(0) != 0 || count(&n) != 0 || n <= 0) return tarjetas;
+  std::vector<LUID> luids;
+  const std::vector<TarjetaGpu> dxgi = tarjetasDxgi(&luids);
+  tarjetas.resize((size_t)n);
+  for (int i = 0; i < n; ++i) {
+    int d = 0;
+    Uuid u{};
+    if (device(&d, i) != 0 || uuid(&u, d) != 0) continue;
+    std::string id = "gpu-";
+    static constexpr char hex[] = "0123456789abcdef";
+    for (int k = 0; k < 16; ++k) {
+      if (k == 4 || k == 6 || k == 8 || k == 10) id += '-';
+      id += hex[u.bytes[k] >> 4];
+      id += hex[u.bytes[k] & 15];
+    }
+    tarjetas[(size_t)i].id = id;
+    char l[8] = {};
+    unsigned mask = 0;
+    if (!luidOf || luidOf(l, &mask, d) != 0) continue;
+    LUID luid{};
+    std::memcpy(&luid, l, sizeof luid);
+    for (size_t k = 0; k < luids.size() && k < dxgi.size(); ++k)
+      if (luids[k].LowPart == luid.LowPart && luids[k].HighPart == luid.HighPart) {
+        tarjetas[(size_t)i].nombre = dxgi[k].nombre;
+        tarjetas[(size_t)i].libreMiB = dxgi[k].libreMiB;
+        tarjetas[(size_t)i].totalMiB = dxgi[k].totalMiB;
+      }
+  }
+  return tarjetas;
+}
+
+/* (Windows) as on Linux (below): card `gpu` as CUDA's current one in this thread before the CUDA provider is added */
+static void tarjetaActualCuda(int gpu) {
+  static void *retenidos[64] = {};
+  if (gpu < 0 || gpu >= 64) return;
+  const auto init = cudaSymbol<int (*)(unsigned)>("cuInit");
+  const auto disp = cudaSymbol<int (*)(int *, int)>("cuDeviceGet");
+  const auto retener = cudaSymbol<int (*)(void **, int)>("cuDevicePrimaryCtxRetain");
+  const auto poner = cudaSymbol<int (*)(void *)>("cuCtxSetCurrent");
+  if (!init || !disp || !retener || !poner || init(0) != 0) return;
+  int d = 0;
+  if (!retenidos[gpu] && (disp(&d, gpu) != 0 || retener(&retenidos[gpu], d) != 0)) {
+    retenidos[gpu] = nullptr;
+    return;
+  }
+  poner(retenidos[gpu]);
+}
+#else
 static std::vector<TarjetaGpu> tarjetasCuda() {
   std::vector<TarjetaGpu> tarjetas;
   void *lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
@@ -592,12 +923,18 @@ static std::vector<TarjetaGpu> tarjetasHip() {
   }
   return tarjetas;
 }
+#endif  // _WIN32
 #endif
 
-/* How much system memory is available (MemAvailable of /proc/meminfo). With the CPU ahead the network takes a few hundred
-   megabytes; if main memory is almost full creating the session blows up inside ONNX Runtime and cannot be caught with
-   try/catch. */
+/* How much system memory is available (MemAvailable of /proc/meminfo; on Windows, GlobalMemoryStatusEx's available
+   physical memory). With the CPU ahead the network takes a few hundred megabytes; if main memory is almost full creating the
+   session blows up inside ONNX Runtime and cannot be caught with try/catch. */
 static long ramDisponibleMiB() {
+#ifdef _WIN32
+  MEMORYSTATUSEX m{};
+  m.dwLength = sizeof m;
+  return GlobalMemoryStatusEx(&m) ? (long)(m.ullAvailPhys >> 20) : -1;
+#else
   std::ifstream in("/proc/meminfo");
   std::string k;
   long mib = -1;
@@ -609,6 +946,7 @@ static long ramDisponibleMiB() {
     std::getline(in, k);
   }
   return mib;
+#endif
 }
 
 /* (3.2.36) see depth.h */
@@ -645,6 +983,290 @@ bool DepthNet::workerGone() const {
 }
 
 #ifdef HAVE_ORT
+#ifdef _WIN32
+/* (Windows) The same two processes as on Linux (below), with what Windows has: the shared memory is a section reserved at
+   netproc::kWindowsSectionBytes and committed as far as the worker needs (a section cannot grow as the memfd does), the socket's
+   bytes go in netproc::Mailbox with an event each way, and the worker is this same program started by CreateProcessW with only
+   those handles and the log's inherited (PROC_THREAD_ATTRIBUTE_HANDLE_LIST, as posix_spawn's closefrom). The model's path goes
+   in the header, so that a path outside the ANSI code page reaches it whole. The worker ends when the viewer does: it waits on
+   the viewer's process handle */
+namespace {
+/* an inheritable copy of `h` for the child, or null */
+HANDLE inheritable(HANDLE h) {
+  HANDLE copy = nullptr;
+  if (!h || h == INVALID_HANDLE_VALUE) return nullptr;
+  return DuplicateHandle(GetCurrentProcess(), h, GetCurrentProcess(), &copy, 0, TRUE, DUPLICATE_SAME_ACCESS) ? copy : nullptr;
+}
+std::string handleText(HANDLE h) { return std::to_string((unsigned long long)(uintptr_t)h); }
+HANDLE handleFrom(const std::string &t) { return (HANDLE)(uintptr_t)std::strtoull(t.c_str(), nullptr, 10); }
+/* what the end of a process says: its exit code, or the exception that ended it */
+std::string endText(HANDLE process) {
+  DWORD code = 0;
+  if (!GetExitCodeProcess(process, &code)) return "it ended";
+  char t[96];
+  if (code >= 0xC0000000u) std::snprintf(t, sizeof t, "it was ended by exception 0x%08lx", (unsigned long)code);
+  else std::snprintf(t, sizeof t, "it ended with status %lu", (unsigned long)code);
+  return t;
+}
+/* the committed bytes from `view` on: what the worker made of the reserved section, as fstat's size on Linux */
+uint64_t committedFrom(const void *view) {
+  MEMORY_BASIC_INFORMATION m{};
+  if (!VirtualQuery(view, &m, sizeof m) || m.State != MEM_COMMIT) return 0;
+  return (uint64_t)m.RegionSize - (uint64_t)((const uint8_t *)view - (const uint8_t *)m.BaseAddress);
+}
+}  // namespace
+
+bool DepthNet::initRemote(const std::string &path, int gpu, const char *why, std::string *err, bool *started) {
+  *started = false;
+  const uint64_t reserve = netproc::kWindowsSectionBytes;
+  HANDLE section = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE | SEC_RESERVE, (DWORD)(reserve >> 32),
+                                      (DWORD)(reserve & 0xffffffffu), nullptr);
+  HANDLE go = CreateEventW(nullptr, FALSE, FALSE, nullptr), answer = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+  void *view = section ? MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, netproc::kHeaderBytes) : nullptr;
+  if (view && !VirtualAlloc(view, netproc::kHeaderBytes, MEM_COMMIT, PAGE_READWRITE)) UnmapViewOfFile(view), view = nullptr;
+  auto letGo = [&] {
+    if (view) UnmapViewOfFile(view);
+    for (HANDLE k : {section, go, answer})
+      if (k) CloseHandle(k);
+  };
+  if (!view || !go || !answer) {
+    letGo();
+    return false;
+  }
+  netproc::Header *h = (netproc::Header *)view;
+  h->magic = netproc::kMagic, h->version = netproc::kVersion, h->state = netproc::kStarting;
+  netproc::put(h->model, sizeof h->model, path);
+  netproc::mailbox(h)->toWorker.store(0), netproc::mailbox(h)->toViewer.store(0);
+  /* the child's copies: the three objects, this process (to know when it ends) and the log */
+  HANDLE self = nullptr;
+  DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self, SYNCHRONIZE, TRUE, 0);
+  HANDLE childSection = inheritable(section), childGo = inheritable(go), childAnswer = inheritable(answer);
+  HANDLE out = inheritable(GetStdHandle(STD_OUTPUT_HANDLE)), errh = inheritable(GetStdHandle(STD_ERROR_HANDLE));
+  std::vector<HANDLE> passed;
+  for (HANDLE k : {childSection, childGo, childAnswer, self, out, errh})
+    if (k) passed.push_back(k);
+  auto closeChildCopies = [&] {
+    for (HANDLE k : passed) CloseHandle(k);
+  };
+  if (!childSection || !childGo || !childAnswer || !self) {
+    closeChildCopies();
+    letGo();
+    return false;
+  }
+  std::string off;
+  for (int g : g_keptOff) off += (off.empty() ? "" : ",") + std::to_string(g);
+  std::wstring line = L"\"" + programFile() + L"\" net-worker --ctl " +
+                      wideFromUtf8(handleText(childGo) + "," + handleText(childAnswer) + "," + handleText(self)) + L" --mem " +
+                      wideFromUtf8(handleText(childSection)) + L" --gpu " + std::to_wstring(gpu);
+  if (!off.empty()) line += L" --keep-off " + wideFromUtf8(off);
+  SIZE_T attrBytes = 0;
+  InitializeProcThreadAttributeList(nullptr, 1, 0, &attrBytes);
+  std::vector<uint8_t> attrMem(attrBytes);
+  auto *attrs = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attrMem.data());
+  bool attrsOk = attrBytes && InitializeProcThreadAttributeList(attrs, 1, 0, &attrBytes) &&
+                 UpdateProcThreadAttribute(attrs, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, passed.data(), passed.size() * sizeof(HANDLE),
+                                           nullptr, nullptr);
+  STARTUPINFOEXW si{};
+  si.StartupInfo.cb = sizeof si;
+  si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  si.StartupInfo.hStdInput = nullptr, si.StartupInfo.hStdOutput = out, si.StartupInfo.hStdError = errh;
+  si.lpAttributeList = attrsOk ? attrs : nullptr;
+  PROCESS_INFORMATION pi{};
+  std::fflush(stdout), std::fflush(stderr);   /* the worker writes to the same log */
+  const BOOL made = attrsOk && CreateProcessW(nullptr, &line[0], nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                                              nullptr, nullptr, &si.StartupInfo, &pi);
+  const DWORD madeErr = made ? 0 : GetLastError();
+  if (attrsOk) DeleteProcThreadAttributeList(attrs);
+  closeChildCopies();
+  if (!made) {
+    std::printf("[conversor] the network's own process could not be started (error %lu)\n", (unsigned long)madeErr);
+    letGo();
+    return false;
+  }
+  CloseHandle(pi.hThread);
+  *started = true;
+  NetRemote *rm = new NetRemote;
+  rm->pid = (long)pi.dwProcessId, rm->process = pi.hProcess, rm->goEvent = go, rm->answerEvent = answer, rm->section = section;
+  rm->h = h;
+  /* its session: as long as it takes (DirectML and a new card prepare the network the first time), while that process lives */
+  const auto t0 = std::chrono::steady_clock::now();
+  char said = 0;
+  std::string ended;
+  for (;;) {
+    HANDLE waits[2] = {answer, pi.hProcess};
+    const DWORD r = WaitForMultipleObjects(2, waits, FALSE, 250);
+    if (r == WAIT_OBJECT_0) {
+      said = (char)netproc::mailbox(h)->toViewer.load();
+      break;
+    }
+    if (r == WAIT_OBJECT_0 + 1) {
+      /* what it said on its way out, if it got to say it */
+      if (WaitForSingleObject(answer, 0) == WAIT_OBJECT_0) said = (char)netproc::mailbox(h)->toViewer.load();
+      if (said) break;
+      ended = endText(pi.hProcess) + " before its session was open";
+      break;
+    }
+    if (r == WAIT_FAILED) {
+      ended = "it could not be waited for";
+      break;
+    }
+    if (std::chrono::steady_clock::now() - t0 > std::chrono::minutes(15)) {
+      ended = "its session was not open after 15 minutes";
+      break;
+    }
+  }
+  if (said != netproc::kIsReady || !netproc::readyHeaderOk(*h, reserve)) {
+    std::string text = netproc::get(h->error, sizeof h->error);
+    if (text.empty()) text = !ended.empty() ? "the network's process: " + ended : "the network's process answered with a header that is not one";
+    if (err) *err = text;
+    delete rm;   /* tells it to end, takes it away if it stays, lets go of the section */
+    return false;
+  }
+  const uint64_t total = h->total;
+  void *whole = MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, (SIZE_T)total);
+  if (!whole || committedFrom(whole) < total) {
+    if (whole) UnmapViewOfFile(whole);
+    if (err) *err = "the memory shared with the network's process could not be mapped";
+    delete rm;
+    return false;
+  }
+  UnmapViewOfFile(view);
+  rm->base = (uint8_t *)whole, rm->bytes = total, rm->h = (netproc::Header *)whole;
+  rm->window = rm->h->window;
+  if (rm->window) rm->frame.assign(rm->frameFloats(), 0.0f);
+  remote_ = rm;
+  if (rm->h->gpu >= 0) gpu_ = rm->h->gpu;
+  dev_ = netproc::get(rm->h->device, sizeof rm->h->device);
+  inW_ = rm->h->inW, inH_ = rm->h->inH;
+  ventana_ = rm->window, ventanaN_ = 0;
+  ruta_ = netproc::get(rm->h->model, sizeof rm->h->model);
+  if (ruta_.empty() || ruta_.size() + 1 >= sizeof rm->h->model) ruta_ = path;
+  ready_ = true;
+  std::printf("[conversor] the network runs in a process of its own (pid %ld): %s\n", rm->pid, why);
+  std::fflush(stdout);
+  return true;
+}
+
+/* the network's process itself (see depth.h; on Windows `--ctl GO,ANSWER,VIEWER --mem SECTION`, handle numbers) */
+int DepthNet::workerMain(int argc, char **argv) {
+  HANDLE go = nullptr, answer = nullptr, viewer = nullptr, section = nullptr;
+  int gpu = 0;
+  std::string model;
+  std::vector<int> off;
+  for (int i = 0; i + 1 < argc; i += 2) {
+    const std::string a = argv[i], v = argv[i + 1];
+    if (a == "--ctl") {
+      const size_t c1 = v.find(','), c2 = c1 == std::string::npos ? c1 : v.find(',', c1 + 1);
+      if (c2 != std::string::npos)
+        go = handleFrom(v.substr(0, c1)), answer = handleFrom(v.substr(c1 + 1, c2 - c1 - 1)), viewer = handleFrom(v.substr(c2 + 1));
+    } else if (a == "--mem") section = handleFrom(v);
+    else if (a == "--model") model = v;
+    else if (a == "--gpu") gpu = std::atoi(v.c_str());
+    else if (a == "--keep-off") {
+      for (size_t k = 0; k < v.size();) {
+        off.push_back(std::atoi(v.c_str() + k));
+        const size_t c = v.find(',', k);
+        if (c == std::string::npos) break;
+        k = c + 1;
+      }
+    }
+  }
+  netproc::Header *h = go && answer && viewer && section
+                           ? (netproc::Header *)MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, netproc::kHeaderBytes)
+                           : nullptr;
+  if (!h || committedFrom(h) < netproc::kHeaderBytes) {
+    std::fprintf(stderr, "net-worker is started by the viewer, with the network it is to run\n");
+    return 2;
+  }
+  /* It ends as soon as the viewer is gone, wherever it is (opening the session or inside a run), as the socket's watcher on
+     Linux */
+  std::thread([viewer] {
+    WaitForSingleObject(viewer, INFINITE);
+    std::fflush(stdout), std::fflush(stderr);
+    _exit(0);
+  }).detach();
+  if (h->magic != netproc::kMagic || h->version != netproc::kVersion) return 2;
+  if (model.empty()) model = netproc::get(h->model, sizeof h->model);
+  if (model.empty()) return 2;
+  g_netWorker = true;
+  keepOff(off);
+  netproc::Mailbox *box = netproc::mailbox(h);
+  auto say = [&](char what) {
+    box->toViewer.store(what);
+    return SetEvent(answer) != 0;
+  };
+  auto noSession = [&](const std::string &whyNot) {
+    netproc::put(h->error, sizeof h->error, whyNot);
+    h->state = netproc::kFailed;
+    std::fflush(stdout), std::fflush(stderr);
+    say(netproc::kNoSession);
+    return 1;
+  };
+  DepthNet net;
+  net.setFollowNoNetworkEnv(false);
+  std::string err;
+  if (!net.init(model, &err, gpu)) return noSession(err.empty() ? "the network did not open" : err);
+  OrtImpl *im = (OrtImpl *)net.impl_;
+  const int inW = net.inW_, inH = net.inH_, window = im ? im->ventana : 0;
+  if (!im || !netproc::plausible(inW, inH, window)) return noSession("the network opened with an input this build does not carry between processes");
+  const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
+  Ort::MemoryInfo cpu = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+  std::vector<int64_t> shape{1, 3, inH, inW};
+  if (window) shape = {1, window, 3, inH, inW};
+  uint64_t outCap = 0;
+  try {
+    std::vector<float> &probe = window ? im->hist : im->in;
+    Ort::Value tin = Ort::Value::CreateTensor<float>(cpu, probe.data(), probe.size(), shape.data(), shape.size());
+    std::vector<Ort::Value> outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
+    outCap = netproc::outputFor(inW, inH, window, outs[0].GetTensorTypeAndShapeInfo().GetElementCount());
+  } catch (const std::exception &e) {
+    return noSession("the network did not run, in a process of its own: " + resumenOrt(e.what()));
+  }
+  if (!outCap) return noSession("the network answers more than this build carries between processes");
+  const uint64_t total = netproc::totalBytes(inW, inH, window, outCap);
+  if (total > netproc::kWindowsSectionBytes) return noSession("the network needs more memory between processes than this build reserves");
+  uint8_t *base = (uint8_t *)MapViewOfFile(section, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, (SIZE_T)total);
+  if (!base || !VirtualAlloc(base, (SIZE_T)total, MEM_COMMIT, PAGE_READWRITE)) return noSession("no memory to share the frames with the viewer");
+  UnmapViewOfFile(h);
+  h = (netproc::Header *)base;
+  box = netproc::mailbox(h);
+  h->gpu = net.dev_ == "CPU" ? -1 : net.gpu_;
+  h->inW = inW, h->inH = inH, h->window = window;
+  h->inFloats = netproc::inputFloats(inW, inH, window), h->outCapacity = outCap, h->total = total;
+  netproc::put(h->device, sizeof h->device, net.dev_);
+  netproc::put(h->model, sizeof h->model, net.ruta_);
+  h->error[0] = 0;
+  std::vector<float>().swap(im->in), std::vector<float>().swap(im->hist);
+  float *input = (float *)(base + netproc::inputOffset());
+  float *output = (float *)(base + netproc::outputOffset(inW, inH, window));
+  h->state = netproc::kReady;
+  std::fflush(stdout), std::fflush(stderr);
+  if (!say(netproc::kIsReady)) return 0;
+  for (;;) {
+    if (WaitForSingleObject(go, INFINITE) != WAIT_OBJECT_0) break;
+    const char what = (char)box->toWorker.load();
+    if (what == netproc::kStop) break;   /* the viewer let go */
+    if (what != netproc::kGo) continue;
+    char reply = netproc::kDone;
+    try {
+      Ort::Value tin = Ort::Value::CreateTensor<float>(cpu, input, (size_t)h->inFloats, shape.data(), shape.size());
+      std::vector<Ort::Value> outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
+      auto info = outs[0].GetTensorTypeAndShapeInfo();
+      const size_t n = info.GetElementCount();
+      const std::vector<int64_t> shp = info.GetShape();
+      if (n == 0 || n > h->outCapacity || shp.size() > 8) throw std::runtime_error("the network answered " + std::to_string(n) + " values: more than fit");
+      std::memcpy(output, outs[0].GetTensorData<float>(), n * sizeof(float));
+      h->outFloats = n, h->outDims = (int32_t)shp.size();
+      for (size_t i = 0; i < shp.size(); i++) h->outShape[i] = shp[i];
+    } catch (const std::exception &e) {
+      netproc::put(h->error, sizeof h->error, std::string("the network failed: ") + resumenOrt(e.what()));
+      reply = netproc::kError;
+    }
+    if (!say(reply)) break;
+  }
+  return 0;
+}
+#else
 extern char **environ;
 
 /* Starts the network's process for `path` on card `gpu` and waits until its session is open. True: the network is ready
@@ -905,6 +1527,7 @@ int DepthNet::workerMain(int argc, char **argv) {
   }
   return 0;
 }
+#endif  // _WIN32
 #else
 int DepthNet::workerMain(int, char **) {
   std::fprintf(stderr, "this build has no ONNX Runtime: there is no network to run\n");
@@ -983,8 +1606,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     return true;
   }
 #endif
-  struct stat stt {};
-  if (stat(path.c_str(), &stt) != 0) {
+  if (fileBytes(path) < 0) {
     if (err)
       *err = "no esta el modelo de profundidad en " + path +
              "\n    la red abierta se baja con: spatialhub ctl net download [fp32] (o su casilla en la pestana 3D)";
@@ -1021,8 +1643,20 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
   }
   /* ONNX Runtime's CUDA plugin does not find cuDNN's symbols by itself: they have to be loaded in the global scope before
      opening it (tested with onnxruntime 1.29 + cudnn 9.28). */
+#ifdef _WIN32
+  /* (Windows) ONNX Runtime is loaded here, the first time (ortLoaded): a CUDA build gets cuDNN's folders in the DLL search path
+     there, where Linux preloads it */
+  {
+    std::string why;
+    if (!ortLoaded(&why)) {
+      if (err) *err = "ONNX Runtime is not available: " + why;
+      return false;
+    }
+  }
+#else
   for (const char *lib : {"libcudnn.so.9", "libcudnn_cnn.so.9", "libcudnn_adv.so.9", "libcudnn_graph.so.9"})
     dlopen(lib, RTLD_NOW | RTLD_GLOBAL);
+#endif
   /* Choose where the network runs: if the ~1.1 GB it needs (CUDA context + model + activations) do not fit on the requested
      card, look for the one with most free memory. And if it fits on none, go straight to the CPU before creating the
      session blows up. */
@@ -1040,27 +1674,45 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
      cuda?»): CUDA (NVIDIA, the onnxruntime-cuda package), MIGraphX (AMD, onnxruntime-rocm: since Arch's 1.29 that is its
      engine) or ROCm (AMD, the earlier one, in old builds). ODYSSEYVK_PROVEEDOR=cuda|migraphx|rocm|cpu forces it (to test
      each one's path) */
-  enum class Motor { Cpu, Cuda, Migraphx, Rocm };
+  enum class Motor { Cpu, Cuda, Migraphx, Rocm, Dml };
   Motor motor = Motor::Cpu;
   const std::vector<std::string> provs = Ort::GetAvailableProviders();
   auto hay = [&](const char *nombre) { return std::find(provs.begin(), provs.end(), nombre) != provs.end(); };
   const std::string forzado = entornoOdyssey("ODYSSEYVK_PROVEEDOR") ? strLower(entornoOdyssey("ODYSSEYVK_PROVEEDOR")) : std::string();
+#ifdef _WIN32
+  /* (Windows) DirectML by default: part of Windows, on any vendor's card. CUDA when this ONNX Runtime brings it (a CUDA build,
+     see ortLoaded) and NVIDIA's driver sees a card: faster where both exist (old port, RTX 4090: 5.2 against 9.0 ms a map with
+     the FP16 network). MIGraphX and ROCm are not on Windows. ODYSSEYVK_PROVEEDOR=cuda|dml|cpu forces one */
+  if (forzado == "cuda" || (forzado.empty() && hay("CUDAExecutionProvider") && !tarjetasCuda().empty())) motor = Motor::Cuda;
+  else if (forzado == "dml" || forzado == "directml" || (forzado.empty() && hay("DmlExecutionProvider"))) motor = Motor::Dml;
+#else
   if (forzado == "cuda" || (forzado.empty() && hay("CUDAExecutionProvider"))) motor = Motor::Cuda;
   else if (forzado == "migraphx" || (forzado.empty() && hay("MIGraphXExecutionProvider"))) motor = Motor::Migraphx;
   else if (forzado == "rocm" || (forzado.empty() && hay("ROCMExecutionProvider"))) motor = Motor::Rocm;
+#endif
   const bool amd = motor == Motor::Migraphx || motor == Motor::Rocm;
-  const char *nombreMotor = motor == Motor::Cuda ? "CUDA" : (motor == Motor::Migraphx ? "MIGraphX" : "ROCm");
+  const char *nombreMotor = motor == Motor::Cuda ? "CUDA" : motor == Motor::Dml ? "DirectML" : (motor == Motor::Migraphx ? "MIGraphX" : "ROCm");
   if (motor == Motor::Cpu && !sinGpu) {
     std::string lista;
     for (const std::string &pv : provs) lista += (lista.empty() ? "" : ", ") + pv;
+#ifdef _WIN32
+    if (forzado == "cpu") std::printf("[conversor] ODYSSEYVK_PROVEEDOR=cpu: the network runs on the CPU (%s)\n", lista.c_str());
+    else std::printf("[conversor] this ONNX Runtime brings neither DirectML nor CUDA (%s): the network runs on the CPU\n", lista.c_str());
+#else
     std::printf("[conversor] este ONNX Runtime no trae CUDA, MIGraphX ni ROCm (%s): la red va por la CPU\n", lista.c_str());
+#endif
     std::fflush(stdout);
     sinGpu = true;
   }
+#ifdef _WIN32
+  const std::vector<TarjetaGpu> tarjetas = sinGpu ? std::vector<TarjetaGpu>{} : (motor == Motor::Dml ? tarjetasDxgi() : tarjetasCuda());
+#else
   const std::vector<TarjetaGpu> tarjetas = sinGpu ? std::vector<TarjetaGpu>{} : (amd ? tarjetasHip() : tarjetasCuda());
+#endif
   if (!tarjetas.empty()) {
     if ((size_t)gpu_ >= tarjetas.size()) {
-      std::printf("[conversor] %s %d no se ve (hay %zu): se prueba la 0\n", amd ? "HIP" : "CUDA", gpu_, tarjetas.size());
+      std::printf("[conversor] %s %d is not there (there are %zu): card 0 is tried\n", amd ? "HIP" : (motor == Motor::Dml ? "DirectML" : "CUDA"),
+                  gpu_, tarjetas.size());
       gpu_ = 0;
     }
     /* (3.2.36) the card asked for is one the network must stay off (the game's own): the allowed one with most free memory */
@@ -1173,6 +1825,24 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       std::printf("[conversor] %s no se pudo usar (%s): se hara con la CPU, mas despacio\n", nombreMotor, resumenOrt(e.what()).c_str());
       dev_ = "CPU";
     }
+#ifdef _WIN32
+  } else if (motor == Motor::Dml) {
+    /* (Windows) DirectML: no memory pattern and one stream, as its provider asks. The first session on a card prepares the
+       network for it: up to 105 s the first time ever with the old port, 1.3 s afterwards (docs/PORT-WINDOWS.md) */
+    try {
+      im->so.DisableMemPattern();
+      im->so.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+      appendDirectMl(im->so, gpu_);
+      dev_ = "DirectML";
+      std::printf("[conversor] DirectML on adapter %d%s%s: the first time on a card the network is prepared for it, and that may take "
+                  "a while\n", gpu_, (size_t)gpu_ < tarjetas.size() && !tarjetas[(size_t)gpu_].nombre.empty() ? " " : "",
+                  (size_t)gpu_ < tarjetas.size() ? tarjetas[(size_t)gpu_].nombre.c_str() : "");
+    } catch (const std::exception &e) {
+      std::printf("[conversor] DirectML could not be used (%s): the network runs on the CPU, slower\n", resumenOrt(e.what()).c_str());
+      dev_ = "CPU";
+    }
+    std::fflush(stdout);
+#endif
   } else {
     /* (v1.16) CUDA's options go the V2 way (CUDAProviderOptions). MEASURED on 27 Nov with onnxruntime-cuda 1.29:
        AppendExecutionProvider("CUDA", ...) by name no longer accepts CUDA (only DML, QNN, OpenVINO, ...), so it always
@@ -1228,8 +1898,7 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       processor much faster (MEASURED by Noa3 on a Ryzen 9 7950X3D, 4 threads: 298 ms per map the FP32 and 1447 the FP16).
       On the card the FP16 stays. Without the FP32, how to download it is said */
     if (path == rutaRedLigera()) {
-      struct stat s32 {};
-      if (::stat(rutaRedVieja().c_str(), &s32) == 0 && s32.st_size == 99060839) {
+      if (fileBytes(rutaRedVieja()) == 99060839) {
         std::printf("[conversor] por la CPU se usa la FP32 (%s): la FP16 alli va unas 5 veces mas lenta\n", rutaRedVieja().c_str());
         path = rutaRedVieja();
       } else {
@@ -1244,6 +1913,13 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
       std::printf("[depth] CPU only: FP32 at 252 input (about 4x faster)\n");
       std::fflush(stdout);
     }
+#ifdef _WIN32
+    /* (Windows) MEASURED in the Windows CI job (14 Dec 2026, ONNX Runtime 1.24.4 with DirectML, the FP16 network on the CPU):
+       the session does not open, «Attempting to get index by a name which does not exist: InsertedPrecisionFreeCast_...
+       for node: /blocks.0/norm1/Mul/SimplifiedLayerNormFusion/». The casts the CPU needs around FP16 and that fusion do not
+       go together in that build (Linux's 1.29 opens it). Without the fusion it opens; the FP32 network has no such casts */
+    im->so.AddConfigEntry("optimization.disable_specified_optimizers", "SimplifiedLayerNormFusion");
+#endif
     const long mib = ramDisponibleMiB();
     if (mib >= 0 && mib < 1500) {
       std::printf("[conversor] la memoria de sistema esta justa (%ld MB disponibles): el conversor se "
@@ -1256,7 +1932,11 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
     }
   }
   auto abrir = [](OrtImpl *q, const std::string &ruta, int &iw, int &ih) {
+#ifdef _WIN32
+    q->ses = new Ort::Session(q->env, wideFromUtf8(ruta).c_str(), q->so);   /* wide characters on Windows */
+#else
     q->ses = new Ort::Session(q->env, ruta.c_str(), q->so);
+#endif
     q->inN = q->ses->GetInputNameAllocated(0, q->alloc).get();
     q->outN = q->ses->GetOutputNameAllocated(0, q->alloc).get();
     /* a network with a fixed-size input (MiDaS small: 256 x 256) is used at that size: the patches of 14 are a Depth
@@ -1318,6 +1998,12 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
               topeArrastre_ ? " · tope de arrastre" : "", dev_.c_str(),
               dev_ == "NVIDIA" ? (" (CUDA " + std::to_string(gpu_) +
                                   ((size_t)gpu_ < tarjetas.size() ? " " + tarjetas[(size_t)gpu_].id : std::string()) + ")").c_str()
+              : dev_ == "DirectML"
+                  ? (" (adapter " + std::to_string(gpu_) +
+                     ((size_t)gpu_ < tarjetas.size() && !tarjetas[(size_t)gpu_].nombre.empty() ? " " + tarjetas[(size_t)gpu_].nombre : std::string()) +
+                     " · ready in " +
+                     secondsText(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0Abrir).count()) + " s)")
+                        .c_str()
               : dev_ == "AMD"
                   ? (" (" + std::string(nombreMotor) + " · HIP " + std::to_string(gpu_) +
                      ((size_t)gpu_ < tarjetas.size() && !tarjetas[(size_t)gpu_].nombre.empty() ? " " + tarjetas[(size_t)gpu_].nombre : std::string()) +
@@ -1364,9 +2050,22 @@ std::vector<DepthNet::Candidata> DepthNet::candidatas(const std::string &modelo,
   const char *f = entornoOdyssey("ODYSSEYVK_PROVEEDOR");
   const std::string forzado = f ? strLower(f) : std::string();
   if (forzado == "cpu") return todas;
+#ifdef _WIN32
+  if (!ortLoaded(nullptr)) return todas;
+#endif
   const std::vector<std::string> provs = Ort::GetAvailableProviders();
   auto hay = [&](const char *n) { return std::find(provs.begin(), provs.end(), n) != provs.end(); };
   bool amd = false;
+#ifdef _WIN32
+  /* (Windows) init's choice: CUDA's cards, or DXGI's for DirectML. `amd` is then the rule for integrated cards below, as DXGI
+     lists every vendor's */
+  if (forzado == "cuda" || (forzado.empty() && hay("CUDAExecutionProvider") && !tarjetasCuda().empty())) amd = false;
+  else if (forzado == "dml" || forzado == "directml" || (forzado.empty() && hay("DmlExecutionProvider"))) amd = true;
+  else
+    return todas;
+  const std::vector<TarjetaGpu> ts = amd ? tarjetasDxgi() : tarjetasCuda();
+  const char *engine = amd ? "DirectML " : "CUDA ";
+#else
   if (forzado == "cuda" || (forzado.empty() && hay("CUDAExecutionProvider"))) amd = false;
   else if (forzado == "migraphx" || forzado == "rocm" ||
            (forzado.empty() && (hay("MIGraphXExecutionProvider") || hay("ROCMExecutionProvider"))))
@@ -1374,6 +2073,8 @@ std::vector<DepthNet::Candidata> DepthNet::candidatas(const std::string &modelo,
   else
     return todas;
   const std::vector<TarjetaGpu> ts = amd ? tarjetasHip() : tarjetasCuda();
+  const char *engine = amd ? "HIP " : "CUDA ";
+#endif
   long grande = 0;
   for (const TarjetaGpu &t : ts) grande = std::max(grande, t.totalMiB);
   const long falta = requisitoMiB(modelo.empty() ? defaultModelPath() : modelo);
@@ -1381,7 +2082,7 @@ std::vector<DepthNet::Candidata> DepthNet::candidatas(const std::string &modelo,
     const TarjetaGpu &t = ts[i];
     Candidata c;
     c.gpu = (int)i, c.id = t.id, c.libreMiB = t.libreMiB;
-    c.nombre = !t.nombre.empty() ? t.nombre : std::string(amd ? "HIP " : "CUDA ") + std::to_string(i);
+    c.nombre = !t.nombre.empty() ? t.nombre : std::string(engine) + std::to_string(i);
     /* NVIDIA: all discrete (in a PC there are no integrated NVIDIA ones). AMD: the processor's brings little memory of its
        own (0.5 to 2 GB of a Ryzen 7000 or 9000), or much less than the large one: the same rule as init */
     c.dedicada = !amd || !(t.totalMiB >= 0 && (t.totalMiB < 4096 || (grande > 0 && t.totalMiB * 4 < grande)));
@@ -1392,6 +2093,23 @@ std::vector<DepthNet::Candidata> DepthNet::candidatas(const std::string &modelo,
   (void)modelo, (void)actual;
 #endif
   return todas;
+}
+
+std::vector<std::string> DepthNet::engines(std::string *why) {
+#ifdef HAVE_ORT
+#ifdef _WIN32
+  if (!ortLoaded(why)) return {};
+#endif
+  try {
+    return Ort::GetAvailableProviders();
+  } catch (const std::exception &e) {
+    if (why) *why = resumenOrt(e.what());
+    return {};
+  }
+#else
+  if (why) *why = "this build has no ONNX Runtime";
+  return {};
+#endif
 }
 
 bool DepthNet::moverA(int gpu, std::string *err) {

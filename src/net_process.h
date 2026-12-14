@@ -25,6 +25,7 @@
    A network that fails there fails in that process, and the viewer can still open another: no session is «burnt».
 
    Pure: no ONNX Runtime, no Vulkan. tools/test_net_process.cpp walks it; DepthNet (depth.cpp) does the rest. */
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -127,7 +128,7 @@ struct Header {
   uint64_t inFloats;      /* the input's size: max(1, window) * 3 * inW * inH */
   uint64_t outCapacity;   /* floats the output area holds */
   uint64_t total;         /* the whole region, in bytes */
-  char device[16];        /* "NVIDIA", "AMD", "CPU" */
+  char device[16];        /* "NVIDIA", "AMD", "DirectML" (Windows), "CPU" */
   char model[1024];       /* the file it opened (on the CPU the FP16 one becomes the FP32) */
   /* written by the worker after each run */
   int32_t outDims;
@@ -137,6 +138,22 @@ struct Header {
   char error[1024];       /* of the session (kNoSession) or of the last run (kError) */
 };
 static_assert(sizeof(Header) <= kHeaderBytes, "the header fits its page");
+
+/* (Windows) There is no control socket: two events say «look» each way and this says what, at the end of the header's page.
+   The viewer writes `toWorker` (kGo, kStop) and the worker `toViewer` (kIsReady, kNoSession, kDone, kError) before setting its
+   event. On Linux the socket carries the same bytes and this stays unused */
+constexpr char kStop = 'S';     /* (Windows) viewer: let go and end; on Linux, closing the socket says it */
+struct Mailbox {
+  std::atomic<int32_t> toWorker, toViewer;
+};
+constexpr uint64_t kMailboxOffset = kHeaderBytes - 64;
+static_assert(sizeof(Header) <= kMailboxOffset && sizeof(Mailbox) <= 64, "the mailbox fits after the header");
+inline Mailbox *mailbox(void *headerPage) {
+  return reinterpret_cast<Mailbox *>(static_cast<uint8_t *>(headerPage) + kMailboxOffset);
+}
+/* (Windows) A section cannot grow as the memfd does: it is reserved at this size and committed as far as the worker needs
+   (SEC_RESERVE). A network that needs more opens in the viewer's process, as one that answers larger than this build carries */
+constexpr uint64_t kWindowsSectionBytes = 512ull << 20;
 
 /* the input area: one frame, or a video network's whole window */
 inline uint64_t inputFloats(int inW, int inH, int window) {

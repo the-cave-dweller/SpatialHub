@@ -21,6 +21,7 @@ jobs:
         compiler: [msvc, clang-cl]
     env:
       VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}\.vcpkg-cache
+      SPATIALHUB_DOWNLOAD_CACHE: ${{ github.workspace }}\.download-cache
     steps:
       - uses: actions/checkout@v7
 
@@ -30,6 +31,14 @@ jobs:
           path: .vcpkg-cache
           key: vcpkg-${{ runner.os }}-${{ matrix.compiler }}-${{ hashFiles('vcpkg.json') }}
           restore-keys: vcpkg-${{ runner.os }}-${{ matrix.compiler }}-
+
+      # ONNX Runtime with DirectML and DirectML itself (cmake/platform-windows.cmake, pinned by SHA-256), and the depth model
+      - name: Restore the pinned downloads
+        uses: actions/cache@v4
+        with:
+          path: .download-cache
+          key: downloads-${{ hashFiles('cmake/platform-windows.cmake') }}
+          restore-keys: downloads-
 
       - name: Configure
         shell: pwsh
@@ -51,13 +60,41 @@ jobs:
         shell: pwsh
         run: ctest --test-dir build -C Release --output-on-failure
 
+      # The depth network on Windows for real, on the runner's processor (no card here): the converter's own model
+      # (Depth Anything V2 Small FP16, Apache-2.0, pinned by SHA-256) opened and run by spatialhub-depth-bench
+      - name: Depth network on the CPU
+        shell: pwsh
+        run: |
+          $model = Join-Path $env:SPATIALHUB_DOWNLOAD_CACHE 'depth_anything_v2_small_fp16.onnx'
+          $sha = '2df6223f206b5164e21f664ace61dabeb9bb6a49b8b5a3e00510b4807d0f5b04'
+          if (-not (Test-Path $model) -or (Get-FileHash $model -Algorithm SHA256).Hash.ToLower() -ne $sha) {
+            New-Item -ItemType Directory -Force -Path $env:SPATIALHUB_DOWNLOAD_CACHE | Out-Null
+            Invoke-WebRequest -Uri 'https://huggingface.co/onnx-community/depth-anything-v2-small/resolve/main/onnx/model_fp16.onnx' -OutFile $model
+            if ((Get-FileHash $model -Algorithm SHA256).Hash.ToLower() -ne $sha) { Write-Error 'the model does not match its SHA-256'; exit 1 }
+          }
+          build\Release\spatialhub-depth-bench.exe --providers cpu --runs 5 --reopen --model $model
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Summary
         if: always()
         shell: pwsh
         run: |
           "### Windows (${{ matrix.compiler }})" >> $env:GITHUB_STEP_SUMMARY
           "- version: $(Get-Content VERSION)" >> $env:GITHUB_STEP_SUMMARY
-          "- targets: reshadefx, spatialhub_core, spatialhub_platform, spatialhub-core-check, spatialhub-dx.dll, dxgi.dll (proxy), spatialhub-dx-launch.exe, spatialhub_hook_source, tests" >> $env:GITHUB_STEP_SUMMARY
+          "- targets: reshadefx, spatialhub_core, spatialhub_platform, spatialhub-core-check, spatialhub-dx.dll, dxgi.dll (proxy), spatialhub-dx-launch.exe, spatialhub_hook_source, spatialhub_depth, spatialhub-depth-bench, tests" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Upload the depth bench
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spatialhub-depth-bench-${{ matrix.compiler }}
+          path: |
+            build/Release/spatialhub-depth-bench.exe
+            build/Release/onnxruntime.dll
+            build/Release/onnxruntime_providers_shared.dll
+            build/Release/DirectML.dll
+            build/Release/licences/
+          if-no-files-found: warn
 
       - name: Upload the DirectX hook
         if: success()

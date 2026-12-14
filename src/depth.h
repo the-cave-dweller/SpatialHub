@@ -106,7 +106,8 @@ public:
   // Full 3D picks its depth mode from the settings: when false, init() ignores a stale ODYSSEYVK_SIN_RED.
   void setFollowNoNetworkEnv(bool follow) { followNoNetworkEnv_ = follow; }
   /* path of the .onnx model; empty = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
-  bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: NVIDIA card to use */
+  /* gpu: the card by its engine's number (CUDA's or HIP's; on Windows DirectML's adapter, IDXGIFactory::EnumAdapters' order) */
+  bool init(const std::string &model, std::string *err, int gpu = 0);
   /* (3.2.36) The cards (engine numbers) no network of this process may open on or move to by itself: the one that draws the
      game when the viewer is on another (net_card.h). init then goes to another card with room, else to the CPU */
   static void keepOff(const std::vector<int> &gpus);
@@ -147,13 +148,16 @@ public:
   };
   /* All the cards the network's engine sees (CUDA or ROCm), in its order, and whether `modelo` fits in each one. `actual`
      (the number of the card it already runs on, or -1) always fits: its free memory no longer counts the network's. Empty
-     without CUDA or ROCm (or with ODYSSEYVK_PROVEEDOR=cpu) */
+     without CUDA, ROCm or DirectML (or with ODYSSEYVK_PROVEEDOR=cpu) */
   static std::vector<Candidata> candidatas(const std::string &modelo, int actual = -1);
+  /* The execution providers this build's ONNX Runtime brings («CUDAExecutionProvider», «DmlExecutionProvider»,
+     «CPUExecutionProvider»...): empty without it, with `why`. On Windows this loads it (tools/depth_bench.cpp) */
+  static std::vector<std::string> engines(std::string *why = nullptr);
   /* The same network on card `gpu`, with the viewer running (like cambiar). If it does not open there, or init sends it to
      another for lack of memory, it goes back to the earlier one and returns false */
   bool moverA(int gpu, std::string *err);
   int tarjeta() const { return gpu_; }                                  /* its engine's number */
-  bool enTarjeta() const { return dev_ == "NVIDIA" || dev_ == "AMD"; }  /* and not on the CPU */
+  bool enTarjeta() const { return dev_ == "NVIDIA" || dev_ == "AMD" || dev_ == "DirectML"; }  /* and not on the CPU */
 
   /* True if ONNX Runtime already blew up a session inside this process (an .onnx that did not open with CUDA). After that
      no network can be opened again without risking an abort: the viewer has to be closed and opened again. */
@@ -193,7 +197,7 @@ public:
      output is resampled to the sz_ map. ODYSSEYVK_MAPA changes sz_, which is a separate thing. */
   int entradaAncho() const { return inW_; }
   int entradaAlto() const { return inH_; }
-  const std::string &device() const { return dev_; }  /* "NVIDIA", "AMD" (v1.16) or "CPU" */
+  const std::string &device() const { return dev_; }  /* "NVIDIA", "AMD" (v1.16), "DirectML" (Windows) or "CPU" */
   double lastMs() const { return ms_; }               /* what the last estimation took */
   double lastMsRed() const { return msRed_; }          /* only the network's pass */
   double lastMsPost() const { return msPost_; }        /* clean, dilate, rest, upload the texture */
