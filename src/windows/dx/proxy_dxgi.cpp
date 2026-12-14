@@ -7,7 +7,8 @@
    already in the process: a D3D11 game never loads it.
 
    Every other export is a jump through an address filled in at load: six bytes of `jmp [rip+0]` and the eight-byte address of
-   the system's function, in a section of our own that is writable and executable (the linker gives it /SECTION:.shthk,RWE).
+   the system's function, in an executable section of our own, made writable only while DllMain fills the addresses in (MSVC
+   ignores a `write` attribute on an executable section).
    No signature is needed, so the undocumented exports d3d11.dll uses pass through untouched. An export the system's dxgi.dll
    does not have answers E_NOTIMPL. Windows only. */
 #include "hooks.h"
@@ -38,7 +39,7 @@ struct Thunk {
 
 }  // namespace
 
-#pragma section(".shthk", read, write, execute)
+#pragma section(".shthk", read, execute)
 #define SH_THUNK(name) extern "C" __declspec(allocate(".shthk")) Thunk thunk_##name = {{0xFF, 0x25, 0, 0, 0, 0}, (void *)&missingExport};
 SH_THUNK(ApplyCompatResolutionQuirking)
 SH_THUNK(CompatString)
@@ -77,8 +78,14 @@ void fillThunks() {
                            SH_ENTRY(DXGIReportAdapterConfiguration), SH_ENTRY(PIXBeginCapture), SH_ENTRY(PIXEndCapture),
                            SH_ENTRY(PIXGetCaptureState), SH_ENTRY(SetAppCompatStringPointer), SH_ENTRY(UpdateHMDEmulationStatus)};
 #undef SH_ENTRY
-  for (const Entry &e : entries)
-    if (FARPROC p = GetProcAddress(sys, e.name)) e.thunk->target = (void *)p;
+  for (const Entry &e : entries) {
+    FARPROC p = GetProcAddress(sys, e.name);
+    DWORD old = 0;
+    if (!p || !VirtualProtect(e.thunk, sizeof(Thunk), PAGE_EXECUTE_READWRITE, &old)) continue;
+    e.thunk->target = (void *)p;
+    VirtualProtect(e.thunk, sizeof(Thunk), old, &old);
+    FlushInstructionCache(GetCurrentProcess(), e.thunk, sizeof(Thunk));
+  }
 }
 
 template <class F>

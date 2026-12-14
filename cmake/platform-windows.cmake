@@ -115,7 +115,6 @@ set_target_properties(spatialhub_dx PROPERTIES OUTPUT_NAME spatialhub-dx)
 add_library(spatialhub_dxgi_proxy SHARED src/windows/dx/proxy_dxgi.cpp src/windows/dx/dxgi_proxy.def)
 target_link_libraries(spatialhub_dxgi_proxy PRIVATE spatialhub_dx_core)
 set_target_properties(spatialhub_dxgi_proxy PROPERTIES OUTPUT_NAME dxgi)
-target_link_options(spatialhub_dxgi_proxy PRIVATE /SECTION:.shthk,RWE)   # the export thunks are filled in at load
 
 add_executable(spatialhub-dx-launch tools/windows/dx_launch.cpp src/windows/dx/inject.cpp)
 target_link_libraries(spatialhub-dx-launch PRIVATE spatialhub_dx_common psapi)
