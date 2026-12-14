@@ -156,10 +156,15 @@ bool aLaPapelera(const std::string &ruta, std::string *destino, std::string *err
   }
   if (destino) *destino = dst.string();
   /* where it came from, so that it can go back there (a tab: neither name has one) */
+#ifdef _WIN32
+  /* a path's c_str() is wide there, and fopen has no «e» mode */
+  if (std::ofstream f(pap / ".origins", std::ios::app); f) f << dst.filename().string() << '\t' << origen.string() << '\n';
+#else
   if (FILE *f = std::fopen((pap / ".origins").c_str(), "ae")) {
     std::fprintf(f, "%s\t%s\n", dst.filename().c_str(), origen.c_str());
     std::fclose(f);
   }
+#endif
   return true;
 }
 
