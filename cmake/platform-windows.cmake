@@ -143,3 +143,9 @@ if(BUILD_TESTING)
 endif()
 
 message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5, written)")
+
+# --- Windows Graphics Capture source (src/windows/capture.cpp, docs/PORT-WINDOWS.md «Frame sources») ----------------
+add_executable(test_capture_slots tools/test_capture_slots.cpp)
+if(BUILD_TESTING)
+  add_test(NAME capture_slots COMMAND test_capture_slots)
+endif()
