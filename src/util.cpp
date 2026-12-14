@@ -946,7 +946,10 @@ bool updateTabLayout(const std::vector<std::string> &factoryPins, const std::fun
 #ifdef _WIN32
   /* Windows: the session's named mutex stands for the folder's lock */
   HANDLE lock = ec ? nullptr : CreateMutexW(nullptr, FALSE, L"Local\\spatialhub-pinned-tabs");
-  const bool locked = lock && WaitForSingleObject(lock, 5000) != WAIT_FAILED;
+  /* blocks as Linux's flock does: a timeout would edit without the lock (and release a mutex this thread does not own);
+     WAIT_ABANDONED is ownership too (a panel that died holding it) */
+  const DWORD waited = lock ? WaitForSingleObject(lock, INFINITE) : WAIT_FAILED;
+  const bool locked = waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED;
   const int fd = locked ? 0 : -1;
 #else
   const int fd = ec ? -1 : ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
