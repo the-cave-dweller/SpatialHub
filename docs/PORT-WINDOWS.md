@@ -199,7 +199,7 @@ apart from `cmake/shaders.cmake` as a configure dependency, and the full build h
 | Neural host (`neural_stage.cpp`, `neural_switch.h`, `neural_plugin_ctl.h`, `neural_forge_ctl.h`, `neural_in_game.h`, `neural_viewer_host.h`) | **not yet**: `dlopen` (M4's `plat::loadModule`), `dirent`, `stat` nanoseconds, `getuid`, `access` |
 | Main depth reader (`profjuego.cpp`, `depth_memory.h`) | **not yet**: five `shm_open` sites; same change as `game_depth_reader.h` (numbered sections) |
 | `pngLoadRGBA` (in `glutil.cpp`, an OpenGL file) used by `efectos_vk.cpp` | **not yet**: on Windows a WIC loader like the hook's (`fx_runtime_d3d11.cpp`, `loadImage`) |
-| `vkdev.cpp` | **not yet**: on Windows it must enable `VK_KHR_external_memory_win32`, `VK_KHR_external_semaphore_win32` and timeline semaphores for the hook's shared textures |
+| `vkdev.cpp` | portable (M0 core): on Windows it enables `VK_KHR_external_memory_win32` and `VK_KHR_external_semaphore_win32` (and timeline semaphores, as on Linux) for the hook's and WGC's shared textures; the DMA-BUF import answers «not here» |
 
 ## M5 — our own DirectX hook
 
@@ -289,7 +289,8 @@ not follow (the proxy `dxgi.dll` does not have this problem).
 
 From the CI run's artifact (or a local build), with the 4090 driving the Odyssey:
 - [ ] The "Build on Windows" run is green for MSVC and clang-cl, CTest included (`core-check`, `depth_pick`, `frame_source`,
-      `shared_region`, `dx_share`, `effects_core`).
+      `shared_region`, `dx_share`, `effects_core`, and weft_test's no-card `weft_pacing`, `weft_route`, `weft_adaptive`,
+      `weft_depthreader`).
 - [ ] A D3D11 game without anticheat, from Steam with `"<path>\spatialhub-dx-launch.exe" %command%` in its launch options:
       it starts normally, and `%LOCALAPPDATA%\spatialhub\logs\dx-hook-<pid>.log` says `installed`, `D3D11 swapchain followed`
       and, after a few seconds of play, `depth: WxH, format N` with the game's render size.
@@ -347,7 +348,26 @@ Checklist on Windows:
   `FrameSource` (stamped with WGC's `SystemRelativeTime` through `framesrc::wgcTimeNs`). Not written here.
 - `framesrc::choose`: the hook when it is alive and the game is not on the anticheat list, WGC otherwise.
 - `framesrc::PresentClock`: the game's interval as the median of present times, and each frame put on that grid (arrival
-  jitter out, real hitches kept), for Weft's moments. `tools/test_frame_source.sh`: 22 checks.
+  jitter out, real hitches kept), for Weft's moments.
+- `framesrc::Intake` (branch `claude/windows-hook-frames`): what the viewer's loop holds. It keeps the hook asked, picks the
+  hook or WGC with `choose` each turn, hands out each frame with a lease that gives it back to its source once the viewer's
+  copy is done (no other frame of that source meanwhile), counts presents the source did not hand over and the
+  present-to-pickup delay, and gives Weft each frame's moment: its present time on the game's grid, at the least recent
+  distance from arrival, on the viewer's clock. `tools/test_frame_source.sh`: 258 checks.
+- In the viewer (`vkview.cpp`, Windows only): the sources are opened for the game behind the viewer's window (its HWND's
+  process: `dxhook::gamePidOfWindow`, `SPATIALHUB_DX_PID` for tests) and, while one gives frames, they replace the window's
+  capture. `VkWeave::sourceFromFrame` copies a frame into the weaver's source on its queue: the submission waits for the
+  frame's timeline value, the image is acquired from `VK_QUEUE_FAMILY_EXTERNAL` and given back around the copy, and the lease
+  goes once the copy's fence passes. The hook hands out a frame only when its fence already reached the frame's value, so the
+  viewer's queue never waits for the game's card. Host-memory frames (the game on the other card) go through the Linux
+  direct frames' upload. `FgVideo` converts a source that is not 8-bit (A2B10G10R10, FP16) to RGBA8 with a blit on the way
+  into Weft; 8-bit sources keep the copy. The game's depth is the hook's game's, paired with the frame by its number
+  (`gamedepth::Reader::takeBySeq`: the frame's own slot, or the present before's, one frame late). A hook that cannot give
+  frames (a format it does not copy, no path, shared textures not imported with no host path) is not alive, so WGC takes
+  the game. Log tags: `[frames]`, `[hook]`. `SPATIALHUB_DX=0` leaves the hook out in the viewer too.
+- Only testable in a game: the shared-texture import and its colours (Raji's r10g10b10a2 through the blit), the
+  present-to-pickup delay and the pace in the `[frames]` line, depth paired by number (`[weft] ... the game's own depth`),
+  and the host path with the game on the other card.
 
 ## What is left, in order
 
