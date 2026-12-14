@@ -95,7 +95,7 @@ add_executable(spatialhub-core-check tools/windows/core_check.cpp)
 target_link_libraries(spatialhub-core-check PRIVATE spatialhub_core spatialhub_platform)
 
 # --- the DirectX hook (src/windows/dx, docs/PORT-WINDOWS.md M5) ---------------------------------------------------
-# DXGI, D3D11 and D3D12 are reached through COM vtables and LoadLibrary, never imported: dxgi.dll below IS a dxgi.dll
+# DXGI, D3D9, D3D11 and D3D12 are reached through COM vtables and LoadLibrary, never imported: dxgi.dll below IS a dxgi.dll
 add_library(spatialhub_dx_common STATIC src/windows/dx/common.cpp)
 target_include_directories(spatialhub_dx_common PUBLIC src capa)
 target_link_libraries(spatialhub_dx_common PUBLIC shell32 ole32)
@@ -103,8 +103,10 @@ target_link_libraries(spatialhub_dx_common PUBLIC shell32 ole32)
 add_library(spatialhub_dx_core STATIC
   src/windows/dx/publisher.cpp
   src/windows/dx/dxgi_hook.cpp
+  src/windows/dx/d3d9_hook.cpp
   src/windows/dx/d3d11_hook.cpp
   src/windows/dx/d3d12_hook.cpp
+  src/windows/dx/fx_runtime_d3d9.cpp
   src/windows/dx/fx_runtime_d3d11.cpp)
 target_link_libraries(spatialhub_dx_core PUBLIC spatialhub_dx_common reshadefx windowscodecs)
 

@@ -5,6 +5,7 @@
 
 #include <shlobj.h>
 
+#include <cstring>
 #include <filesystem>
 #include <vector>
 
@@ -104,6 +105,89 @@ const Settings &settings() {
     return v;
   }();
   return s;
+}
+
+bool claimProcess() {
+  static const bool claimed = [] {
+    const Settings &s = settings();
+    if (s.disabled) {
+      log("SPATIALHUB_DX=0: not installing");
+      return false;
+    }
+    if (!s.anticheat.empty()) {
+      log("the game's folder carries %s: the hook stays out of it", s.anticheat.c_str());
+      return false;
+    }
+    const std::wstring marker = L"Local\\spatialhub-dx-hook-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE mark = CreateMutexW(nullptr, FALSE, marker.c_str());   /* kept open for the life of the process */
+    if (mark && GetLastError() == ERROR_ALREADY_EXISTS) {
+      CloseHandle(mark);
+      log("another copy of the hook is already in this game: this one stays out");
+      return false;
+    }
+    return true;
+  }();
+  return claimed;
+}
+
+bool imports(HMODULE module, const char *dll) {
+  auto *base = (const uint8_t *)(module ? module : GetModuleHandleW(nullptr));
+  if (!base) return false;
+  const auto *dos = (const IMAGE_DOS_HEADER *)base;
+  if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+  const auto *nt = (const IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+  if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+  const IMAGE_DATA_DIRECTORY *dirs = nt->OptionalHeader.DataDirectory;
+  const IMAGE_DATA_DIRECTORY &imp = dirs[IMAGE_DIRECTORY_ENTRY_IMPORT];
+  if (imp.VirtualAddress && imp.Size)
+    for (auto *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + imp.VirtualAddress); d->Name; d++)
+      if (_stricmp((const char *)(base + d->Name), dll) == 0) return true;
+  const IMAGE_DATA_DIRECTORY &delay = dirs[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT];
+  if (delay.VirtualAddress && delay.Size)
+    for (auto *d = (const IMAGE_DELAYLOAD_DESCRIPTOR *)(base + delay.VirtualAddress); d->DllNameRVA; d++)
+      if (_stricmp((const char *)(base + d->DllNameRVA), dll) == 0) return true;
+  return false;
+}
+
+void *hookImport(HMODULE module, const char *dll, const char *function, void *replacement) {
+  auto *base = (uint8_t *)(module ? module : GetModuleHandleW(nullptr));
+  if (!base) return nullptr;
+  const auto *dos = (const IMAGE_DOS_HEADER *)base;
+  const auto *nt = (const IMAGE_NT_HEADERS *)(base + dos->e_lfanew);
+  if (dos->e_magic != IMAGE_DOS_SIGNATURE || nt->Signature != IMAGE_NT_SIGNATURE) return nullptr;
+  const IMAGE_DATA_DIRECTORY &imp = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+  if (!imp.VirtualAddress || !imp.Size) return nullptr;
+  HMODULE target = GetModuleHandleA(dll);
+  void *exported = target ? (void *)GetProcAddress(target, function) : nullptr;
+  for (auto *d = (const IMAGE_IMPORT_DESCRIPTOR *)(base + imp.VirtualAddress); d->Name; d++) {
+    if (_stricmp((const char *)(base + d->Name), dll) != 0) continue;
+    auto *iat = (IMAGE_THUNK_DATA *)(base + d->FirstThunk);
+    const auto *names = d->OriginalFirstThunk ? (const IMAGE_THUNK_DATA *)(base + d->OriginalFirstThunk) : nullptr;
+    for (size_t i = 0; iat[i].u1.Function; i++) {
+      bool match = false;
+      if (names && !IMAGE_SNAP_BY_ORDINAL(names[i].u1.Ordinal))
+        match = std::strcmp((const char *)((const IMAGE_IMPORT_BY_NAME *)(base + names[i].u1.AddressOfData))->Name, function) == 0;
+      else if (exported)
+        match = (void *)iat[i].u1.Function == exported;
+      if (!match) continue;
+      void **slot = (void **)&iat[i].u1.Function;
+      DWORD old = 0;
+      if (!VirtualProtect(slot, sizeof(void *), PAGE_READWRITE, &old)) return nullptr;
+      void *original = InterlockedExchangePointer(slot, replacement);
+      VirtualProtect(slot, sizeof(void *), old, &old);
+      return original == replacement ? nullptr : original;
+    }
+  }
+  return nullptr;
+}
+
+std::string moduleOf(const void *address) {
+  HMODULE m = nullptr;
+  wchar_t path[MAX_PATH];
+  if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)address, &m) ||
+      !GetModuleFileNameW(m, path, MAX_PATH))
+    return "?";
+  return narrow(std::filesystem::path(path).filename().wstring());
 }
 
 }  // namespace dxhook
