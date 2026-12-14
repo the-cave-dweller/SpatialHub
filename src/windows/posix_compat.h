@@ -113,6 +113,57 @@ inline int fchmod(int, mode_t) { return 0; }
 void *spatialhub_lock_folder(const char *folder, bool wait);
 void spatialhub_unlock_folder(void *lock);
 
+/* (M8) posix_spawn and posix_spawnp for the helper programs the common code starts and waits for (curl, its own tools):
+   CreateProcessW with the arguments quoted as the C runtime splits them, no console window and no inherited handles; the
+   program is looked up in PATH with .exe added (posix_spawn takes it as given). File actions and attributes are not supported:
+   the callers pass none. waitpid() waits for, or with WNOHANG looks at, a child started that way (or any process of the session
+   by its number) and reports its exit code; a Windows process always ends with one, so WIFEXITED is true. posix_compat.cpp */
+typedef struct { int unused; } posix_spawn_file_actions_t;
+typedef struct { int unused; } posix_spawnattr_t;
+int posix_spawn(pid_t *pid, const char *path, const posix_spawn_file_actions_t *actions, const posix_spawnattr_t *attr,
+                char *const argv[], char *const envp[]);
+int posix_spawnp(pid_t *pid, const char *file, const posix_spawn_file_actions_t *actions, const posix_spawnattr_t *attr,
+                 char *const argv[], char *const envp[]);
+#ifndef WNOHANG
+#define WNOHANG 1
+#endif
+pid_t waitpid(pid_t pid, int *status, int options);
+#define WIFEXITED(s) ((void)(s), 1)
+#define WEXITSTATUS(s) ((int)(s))
+#define WIFSIGNALED(s) ((void)(s), 0)
+#define WTERMSIG(s) ((void)(s), 0)
+
+/* (M8) the C runtime's narrow environment under its POSIX name, as a variable: <stdlib.h> makes `environ` a macro, which also
+   took the common code's own variables and parameters called so */
+#ifdef environ
+#undef environ
+#endif
+inline char **&environ = *__p__environ();
+
+/* (M8) what the bug report and the crash monitor ask for: the computer's name (GetComputerNameExA), the system's version as
+   uname() gives it (RtlGetVersion), the clock tick and the processors (sysconf), pread and pwrite at an offset. readlink has
+   nothing to read on Windows (it is asked for /proc's links): it answers EINVAL, as for a file that is not a link.
+   posix_compat.cpp */
+int gethostname(char *name, size_t size);
+struct utsname {
+  char sysname[65], nodename[65], release[65], version[65], machine[65];
+};
+int uname(struct utsname *u);
+inline ssize_t readlink(const char *, char *, size_t) { return errno = EINVAL, -1; }
+#ifndef _SC_CLK_TCK
+#define _SC_CLK_TCK 2
+#define _SC_PAGESIZE 30
+#define _SC_NPROCESSORS_ONLN 84
+#endif
+inline long sysconf(int name) {
+  if (name == _SC_CLK_TCK) return 100;
+  if (name == _SC_PAGESIZE) return 4096;
+  if (name == _SC_NPROCESSORS_ONLN) return (long)std::thread::hardware_concurrency();
+  return errno = EINVAL, -1;
+}
+ssize_t pread(int fd, void *buf, size_t n, long long offset);
+ssize_t pwrite(int fd, const void *buf, size_t n, long long offset);
+
 /* popen and pclose through cmd.exe; the exit status comes back as the program's code (Wine's headers, which
    tools/windows/syntax_check.sh parses with, have them already) */
 #ifndef __WINE_STDIO_H

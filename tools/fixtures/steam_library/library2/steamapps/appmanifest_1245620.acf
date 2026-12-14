@@ -1,0 +1,17 @@
+"AppState"
+{
+	"appid"		"1245620"
+	"universe"		"1"
+	"LauncherPath"		"C:\\Program Files (x86)\\Steam\\steam.exe"
+	"name"		"ELDEN RING"
+	"StateFlags"		"4"
+	"installdir"		"ELDEN RING"
+	"LastUpdated"		"1699000000"
+	"LastPlayed"		"1710000000"
+	"SizeOnDisk"		"12884901888"
+	"buildid"		"1234567"
+	"UserConfig"
+	{
+		"language"		"spanish"
+	}
+}

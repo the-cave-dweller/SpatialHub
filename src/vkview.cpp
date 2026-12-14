@@ -606,9 +606,17 @@ static void abrirPanelDeAjustes(VkUi *viewer = nullptr, SettingsPage page = Sett
   if (viewer && viewer->opts && !viewer->opts->desktop && !viewer->opts->captureUuid.empty()) sobreJuego(*viewer);
   const auto args = viewerPanelArgs(viewer, page, fromPad);
 #ifdef _WIN32
-  /* (Windows) the settings panel is not built there yet (docs/PORT-WINDOWS.md, M8) */
-  std::printf("[panel] the settings panel is not on Windows yet (%zu arguments asked)\n", args.size());
-  std::fflush(stdout);
+  /* (Windows, M8) spatialhub-panel.exe beside the viewer, loose (it outlives the viewer and toggles itself as on Linux) */
+  {
+    std::string exe = plat::rutaEjecutable();
+    const size_t slash = exe.find_last_of("\\/");
+    exe = (slash == std::string::npos ? std::string() : exe.substr(0, slash + 1)) + "spatialhub-panel.exe";
+    std::vector<std::string> argv{exe};
+    argv.insert(argv.end(), args.begin(), args.end());
+    const bool started = plat::lanzarSuelto(argv);
+    std::printf("[panel] %s %s (%zu arguments)\n", started ? "opened" : "could not open", exe.c_str(), args.size());
+    std::fflush(stdout);
+  }
 #else
   const pid_t pid = ::fork();
   if (pid == 0) {

@@ -32,7 +32,9 @@
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#ifndef _WIN32
 #include <sys/xattr.h>
+#endif
 #include <unistd.h>
 
 #include "bususuario.h"
@@ -45,7 +47,9 @@
 #include "handover.h"
 #include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
 
-extern char **environ;
+#ifndef _WIN32
+extern char **environ;   /* (Windows: the C runtime's, from <stdlib.h>) */
+#endif
 
 #include "ajuste.h"
 #include "atajos.h"
@@ -105,6 +109,10 @@ extern char **environ;
 #include "hdr_eyes.h"
 
 #include "stores.h"   /* (1.98) Heroic, Lutris and Faugus in Juegos */
+#include "game_library.h"   /* (M8) Steam's library, the same reader on Linux and Windows */
+#ifdef _WIN32
+#include "glutil.h"   /* (M8) pngLoadRGBA: covers through WIC */
+#endif
 #include "accounts.h"   /* (1.98) and Epic, GOG and Amazon with the user's account */
 #include <mutex>
 #if defined(HAVE_PNG)
@@ -138,54 +146,16 @@ bool leeTexto(const std::string &ruta, std::string &sal) {
   return true;
 }
 
-/* the value of `"key"   "value"` in a Steam file (VDF): the first time the key appears */
-std::string valorVdf(const std::string &txt, const std::string &clave) {
-  const std::string aguja = "\"" + clave + "\"";
-  size_t p = txt.find(aguja);
-  if (p == std::string::npos) return {};
-  p = txt.find('"', p + aguja.size());
-  if (p == std::string::npos) return {};
-  std::string v;
-  for (size_t i = p + 1; i < txt.size() && txt[i] != '"'; i++) {
-    if (txt[i] == '\\' && i + 1 < txt.size()) i++;
-    v += txt[i];
-  }
-  return v;
+/* the priority helper carries its capability (the file's security.capability); Windows has no file capabilities to miss */
+bool hasCapability(const std::string &file) {
+#ifdef _WIN32
+  (void)file;
+  return true;
+#else
+  return ::getxattr(file.c_str(), "security.capability", nullptr, 0) > 0;
+#endif
 }
 
-std::vector<std::string> todosVdf(const std::string &txt, const std::string &clave) {
-  std::vector<std::string> sal;
-  const std::string aguja = "\"" + clave + "\"";
-  size_t p = 0;
-  while ((p = txt.find(aguja, p)) != std::string::npos) {
-    size_t q = txt.find('"', p + aguja.size());
-    if (q == std::string::npos) break;
-    std::string v;
-    size_t i = q + 1;
-    for (; i < txt.size() && txt[i] != '"'; i++) {
-      if (txt[i] == '\\' && i + 1 < txt.size()) i++;
-      v += txt[i];
-    }
-    sal.push_back(v);
-    p = i;
-  }
-  return sal;
-}
-
-/* A game's vertical cover in Steam's cache: `library_600x900.jpg`, loose or inside a folder named after a hash; otherwise,
-   `library_capsule.jpg`, which in the new cache is the same. */
-std::string coverFile(const std::string &raizSteam, const std::string &id) {
-  const std::string dir = raizSteam + "/appcache/librarycache/" + id;
-  std::error_code ec;
-  std::string mejor, segunda;
-  for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator();
-       it.increment(ec)) {
-    const std::string n = it->path().filename().string();
-    if (n == "library_600x900.jpg") mejor = it->path().string();
-    else if (n == "library_capsule.jpg") segunda = it->path().string();
-  }
-  return !mejor.empty() ? mejor : segunda;
-}
 #if defined(HAVE_JPEG)
 /* `whole`: as it is, and not at half or less */
 bool readJpeg(const std::string &ruta, bool whole, std::vector<uint8_t> &src, int &sw, int &sh) {
@@ -305,6 +275,11 @@ bool readImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int 
 #if defined(HAVE_PNG)
   if (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G') return readPng(path, rgba, w, h);
 #endif
+#if defined(_WIN32)
+  /* (M8) Windows has neither library: the Windows Imaging Component reads both (src/windows/png_wic.cpp), whole */
+  if ((head[0] == 0xFF && head[1] == 0xD8) || (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G'))
+    return pngLoadRGBA(path, w, h, rgba) && w >= 16 && h >= 16;
+#endif
   (void)whole, (void)w, (void)h, (void)rgba;
   return false;
 }
@@ -321,9 +296,12 @@ void loadCoverFile(const std::string &path, Juego &j) {
 /* (1.98) the other stores' covers by id, for coverWhole (which may go on another thread) */
 std::mutex g_coverPathsMutex;
 std::map<std::string, std::string> g_coverPaths;
+std::map<std::string, std::string> g_shortcutCovers;   /* (M8) Steam shortcuts' grid covers by game id (Windows) */
 void cargaCaratula(const std::string &raizSteam, Juego &j) {
-#if defined(HAVE_JPEG) || defined(HAVE_OPENCV)
-  const std::string ruta = coverFile(raizSteam, j.id);
+#if defined(_WIN32)
+  loadCoverFile(gamelib::libraryCover(raizSteam, j.id), j);   /* (M8) through WIC (readImage) */
+#elif defined(HAVE_JPEG) || defined(HAVE_OPENCV)
+  const std::string ruta = gamelib::libraryCover(raizSteam, j.id);
   if (ruta.empty()) return;
 #if defined(HAVE_JPEG)
   std::vector<uint8_t> src;
@@ -358,13 +336,6 @@ bool juegoEn3D(const Valores &v, const std::string &id) {
   for (auto it = v.recordadas.rbegin(); it != v.recordadas.rend(); ++it)
     if (it->first == app) return it->second != "flat";
   return v.modo != "flat";
-}
-
-bool esHerramienta(const std::string &nombre) {
-  static const char *kPrefijos[] = {"Proton ", "Steam Linux Runtime", "Steamworks Common", "Steam Controller"};
-  for (const char *p : kPrefijos)
-    if (nombre.rfind(p, 0) == 0) return true;
-  return nombre == "Proton" || nombre.empty();
 }
 
 bool si(const std::string &v, bool porDefecto) {
@@ -468,6 +439,9 @@ bool copiarAlPortapapeles(const std::string &texto, std::string *err) {
     if (r >= 0) return true;
   }
 #endif
+#ifdef _WIN32
+  if (plat::copyToClipboard(texto)) return true;   /* (M8) Windows' own clipboard */
+#endif
   pid_t pid = 0;
   const char *argv[] = {"wl-copy", "--", texto.c_str(), nullptr};
   if (posix_spawnp(&pid, "wl-copy", nullptr, nullptr, (char *const *)argv, environ) == 0) {
@@ -530,31 +504,31 @@ bool readWallpaperImage(const std::string &path, std::vector<uint8_t> &rgba, int
 }
 
 bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h) {
-  if (stores::isOther(id)) {   /* (1.98) another store's, from the file allGames found */
+  if (stores::isOther(id) || gamelib::isShortcutGameId(id)) {   /* (1.98) another store's, from the file allGames found; (M8) or a Steam shortcut's */
     std::string path;
     {
       std::lock_guard<std::mutex> lock(g_coverPathsMutex);
       if (const auto it = g_coverPaths.find(id); it != g_coverPaths.end()) path = it->second;
+      else if (const auto sc = g_shortcutCovers.find(id); sc != g_shortcutCovers.end()) path = sc->second;
     }
     return !path.empty() && readImage(path, rgba, w, h, true);
   }
+  const std::vector<std::string> roots = gamelib::steamRoots();   /* Steam's cache is in the first one, as in juegosSteam */
+  if (roots.empty()) return false;
 #if defined(HAVE_JPEG)
-  const char *home = std::getenv("HOME");
-  if (!home) return false;
-  for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
-    std::error_code ec;
-    if (!std::filesystem::exists(std::string(home) + rel + "/steamapps/libraryfolders.vdf", ec)) continue;
-    const std::string file = coverFile(std::string(home) + rel, id);   /* Steam's cache is in the first one, as in juegosSteam */
-    std::vector<uint8_t> rgb;
-    if (file.empty() || !readJpeg(file, true, rgb, w, h)) return false;
-    rgba.resize((size_t)w * h * 4u);
-    for (size_t k = 0; k < (size_t)w * h; k++) rgba[4 * k] = rgb[3 * k], rgba[4 * k + 1] = rgb[3 * k + 1], rgba[4 * k + 2] = rgb[3 * k + 2], rgba[4 * k + 3] = 255;
-    return true;
-  }
+  const std::string file = gamelib::libraryCover(roots.front(), id);
+  std::vector<uint8_t> rgb;
+  if (file.empty() || !readJpeg(file, true, rgb, w, h)) return false;
+  rgba.resize((size_t)w * h * 4u);
+  for (size_t k = 0; k < (size_t)w * h; k++) rgba[4 * k] = rgb[3 * k], rgba[4 * k + 1] = rgb[3 * k + 1], rgba[4 * k + 2] = rgb[3 * k + 2], rgba[4 * k + 3] = 255;
+  return true;
+#elif defined(_WIN32)
+  const std::string file = gamelib::libraryCover(roots.front(), id);
+  return !file.empty() && readImage(file, rgba, w, h, true);
 #else
   (void)id, (void)rgba, (void)w, (void)h;
-#endif
   return false;
+#endif
 }
 
 static bool g_seeHidden = false;   /* (v1.74) Juegos shows the hidden ones */
@@ -598,44 +572,38 @@ static Hud::State::Store storeFor(int t) {
 
 std::vector<Juego> juegosSteam(bool conCaratulas) {
   std::vector<Juego> sal;
-  const char *home = std::getenv("HOME");
-  if (!home) return sal;
-  std::vector<std::string> raices;
-  for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
-    const std::string base = std::string(home) + rel;
-    std::string vdf;
-    if (!leeTexto(base + "/steamapps/libraryfolders.vdf", vdf)) continue;
-    raices.push_back(base);
-    for (const std::string &p : todosVdf(vdf, "path")) raices.push_back(p);
+  /* (M8) the libraries, the appmanifests and the tools left out: src/game_library.h, shared with Windows */
+  const std::vector<std::string> raices = gamelib::steamRoots();
+  if (raices.empty()) return sal;
+  for (const gamelib::SteamApp &a : gamelib::installedApps(raices)) {
+    Juego j;
+    j.id = a.appid;
+    j.nombre = a.name;
+    j.ultimaVez = a.lastPlayed;
+    if (conCaratulas) cargaCaratula(raices.front(), j);
+    sal.push_back(std::move(j));
   }
-  std::vector<std::string> vistas, ids;
-  for (const std::string &r : raices) {
-    std::error_code ec;
-    const std::filesystem::path real = std::filesystem::weakly_canonical(r, ec);
-    const std::string clave = ec ? r : real.string();
-    if (std::find(vistas.begin(), vistas.end(), clave) != vistas.end()) continue;
-    vistas.push_back(clave);
-    for (const auto &e : std::filesystem::directory_iterator(clave + "/steamapps", ec)) {
-      const std::string n = e.path().filename().string();
-      if (n.rfind("appmanifest_", 0) != 0 || n.size() < 17 || n.substr(n.size() - 4) != ".acf") continue;
-      std::string txt;
-      if (!leeTexto(e.path().string(), txt)) continue;
-      Juego j;
-      j.id = valorVdf(txt, "appid");
-      j.nombre = valorVdf(txt, "name");
-      j.ultimaVez = std::atoll(valorVdf(txt, "LastPlayed").c_str());
-      /* StateFlags 4 = fully installed; half downloaded it is not offered */
-      if (j.id.empty() || esHerramienta(j.nombre) || !(std::atoi(valorVdf(txt, "StateFlags").c_str()) & 4)) continue;
-      if (std::find(ids.begin(), ids.end(), j.id) != ids.end()) continue;
-      ids.push_back(j.id);
-      if (conCaratulas) cargaCaratula(raices.front(), j);
-      sal.push_back(j);
-    }
+#ifdef _WIN32
+  /* (M8) and the games added to Steam by hand (shortcuts.vdf), by the 64-bit id Steam starts them with; their grid covers */
+  std::map<std::string, std::string> covers;
+  for (const gamelib::Shortcut &sc : gamelib::steamShortcuts(raices.front())) {
+    Juego j;
+    j.id = std::to_string(gamelib::shortcutGameId(sc.appid));
+    j.nombre = sc.name;
+    j.ultimaVez = sc.lastPlayed;
+    if (conCaratulas) loadCoverFile(sc.cover, j);
+    if (!sc.cover.empty()) covers[j.id] = sc.cover;
+    sal.push_back(std::move(j));
   }
-  std::sort(sal.begin(), sal.end(), [](const Juego &a, const Juego &b) {
+  {
+    std::lock_guard<std::mutex> lock(g_coverPathsMutex);
+    g_shortcutCovers = std::move(covers);
+  }
+  std::stable_sort(sal.begin(), sal.end(), [](const Juego &a, const Juego &b) {
     if (a.ultimaVez != b.ultimaVez) return a.ultimaVez > b.ultimaVez;
     return a.nombre < b.nombre;
   });
+#endif
   return sal;
 }
 
@@ -691,6 +659,15 @@ bool lanzarJuego(const std::string &id, std::string *err, const std::string &con
     return false;
   }
   const std::string url = "steam://rungameid/" + id;
+#ifdef _WIN32
+  /* (M8) Steam's own handler starts it, with the launch options Integraciones wrote (the hook's launcher among them when the game
+     allows it: anticheat::hookAllowed); a shortcut's 64-bit id goes the same way */
+  if (!plat::abrirDireccion(url)) {
+    if (err) *err = idioma::tr("no se pudo arrancar");
+    return false;
+  }
+  return true;
+#else
   const pid_t pid = ::fork();
   if (pid < 0) {
     if (err) *err = std::string("no se pudo arrancar: ") + std::strerror(errno);
@@ -713,6 +690,7 @@ bool lanzarJuego(const std::string &id, std::string *err, const std::string &con
   int st = 0;
   ::waitpid(pid, &st, 0);
   return true;
+#endif
 }
 
 Valores leer() {
@@ -889,11 +867,22 @@ bool descargar(int cual, std::string *err) {
   g_descarga.lista.clear();
   g_descarga.parte = destino + ".parte";
   ::unlink(g_descarga.parte.c_str());
+#ifdef _WIN32
+  /* (M8) Windows' own curl.exe (Windows 10 1803 and later), as the child that vigilarDescarga looks at */
+  pid_t pid = -1;
+  {
+    const std::string url = urlDe(cual);
+    const char *argv[] = {"curl", "-fsSL", "--max-time", "1800", "--retry", "2", "-o", g_descarga.parte.c_str(), url.c_str(), nullptr};
+    if (posix_spawnp(&pid, "curl", nullptr, nullptr, (char *const *)argv, environ) != 0) pid = -1, errno = ENOENT;
+  }
+#else
   const pid_t pid = ::fork();
+#endif
   if (pid < 0) {
     if (err) *err = std::string("no se pudo arrancar la descarga: ") + std::strerror(errno);
     return false;
   }
+#ifndef _WIN32
   if (pid == 0) {
     /* the child: curl on its own, without inheriting the terminal or anything of ours */
     const int nulo = ::open("/dev/null", O_RDWR);
@@ -902,6 +891,7 @@ bool descargar(int cual, std::string *err) {
              urlDe(cual), (char *)nullptr);
     ::_exit(127);
   }
+#endif
   g_descarga.pid = pid;
   g_descarga.fallo = false;
   g_descarga.bytes = 0;
@@ -1203,11 +1193,22 @@ bool comprobarActualizacion(std::string *err) {
   if (g_comprobacion.pid > 0) return true;
   g_comprobacion.parte = rutaActualizacion() + ".parte";
   ::unlink(g_comprobacion.parte.c_str());
+#ifdef _WIN32
+  /* (M8) curl.exe once, on the release's address (the Windows build has no shell for the two-step look) */
+  pid_t pid = -1;
+  {
+    const char *url = std::getenv("ODYSSEYVK_URL_VERSION");
+    const char *argv[] = {"curl", "-q", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), url ? url : kUrlLatestRelease, nullptr};
+    if (posix_spawnp(&pid, "curl", nullptr, nullptr, (char *const *)argv, environ) != 0) pid = -1, errno = ENOENT;
+  }
+#else
   const pid_t pid = ::fork();
+#endif
   if (pid < 0) {
     if (err) *err = std::string("no se pudo arrancar la comprobacion: ") + std::strerror(errno);
     return false;
   }
+#ifndef _WIN32
   if (pid == 0) {
     const int nulo = ::open("/dev/null", O_RDWR);
     if (nulo >= 0) { ::dup2(nulo, 0); ::dup2(nulo, 1); ::dup2(nulo, 2); }
@@ -1223,6 +1224,7 @@ bool comprobarActualizacion(std::string *err) {
                g_comprobacion.parte.c_str(), kUrlVersionApi, kUrlVersionRemota, (char *)nullptr);
     ::_exit(127);
   }
+#endif
   g_comprobacion.pid = pid;
   return true;
 }
@@ -10779,6 +10781,9 @@ static bool abrirConXdg(const std::string &path) {
     std::printf("[informe] would open %s\n", path.c_str());
     return true;
   }
+#ifdef _WIN32
+  const pid_t pid = plat::abrirDireccion(path) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::setsid();
@@ -10792,6 +10797,7 @@ static bool abrirConXdg(const std::string &path) {
     int stt = 0;
     ::waitpid(pid, &stt, 0);
   }
+#endif
   return pid > 0;
 }
 
@@ -10893,6 +10899,9 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
       g_captureFile = reportcapture::save(reportcapture::collect({}).text, g_captureAsked), g_captureAsked.clear();
       return !g_captureFile.empty();
     }
+#ifdef _WIN32
+    const pid_t pid = -1;   /* (M8) `spatialhub report capture` is not in the Windows program yet */
+#else
     const std::string exe = rutaProgramaPrincipal();
     const pid_t pid = ::fork();
     if (pid == 0) {
@@ -10907,11 +10916,15 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
       int stt = 0;
       ::waitpid(pid, &stt, 0);
     }
+#endif
     if (aviso) *aviso = idioma::tr(pid > 0 ? "capturando: unos segundos" : "no se pudo capturar");
     return pid > 0;
   }
   if (que == "ver-captura" && !g_captureFile.empty()) {
     if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) return true;
+#ifdef _WIN32
+    const pid_t pid = plat::abrirDireccion(g_captureFile) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
     const pid_t pid = ::fork();
     if (pid == 0) {
       ::setsid();
@@ -10925,6 +10938,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
       int stt = 0;
       ::waitpid(pid, &stt, 0);
     }
+#endif
     return pid > 0;
   }
   if (que == "quitar-captura") {
@@ -11007,6 +11021,9 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     g_browser = true;
     return true;
   }
+#ifdef _WIN32
+  const pid_t pid = plat::abrirDireccion(u) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::setsid();
@@ -11020,6 +11037,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     int stt = 0;
     ::waitpid(pid, &stt, 0);
   }
+#endif
   g_browser = pid > 0;
   if (aviso && pid > 0 && !g_captureFile.empty())
     *aviso = idioma::trf("abierto en el navegador: arrastra {} al informe, revísalo y pulsa «Submit new issue»", {g_captureFile.substr(g_captureFile.rfind('/') + 1)});
@@ -12404,7 +12422,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       std::string helper = n > 0 ? std::string(exe, (size_t)n) : std::string();
       const size_t bar = helper.rfind("/bin/");
       helper = bar == std::string::npos ? std::string() : helper.substr(0, bar) + "/lib/odysseyvk/odysseyvk-priority";
-      if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0 && ::getxattr(helper.c_str(), "security.capability", nullptr, 0) <= 0) {
+      if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0 && !hasCapability(helper)) {
         Hud::ItemPanel n2;
         n2.tipo = Hud::ItemPanel::Nota;
         n2.rotulo = idioma::tr("Sin permiso para esa prioridad: el visor va con la normal. Lo da instalar SpatialHub otra vez (el paquete de tu distribución o spatialhub update), que pide la clave.");
@@ -14546,6 +14564,9 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
         if (aviso) *aviso = idioma::trf("no se pudo empezar: {}", {err});
         return false;
       }
+#ifdef _WIN32
+      const pid_t pid = plat::abrirDireccion(url) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
       const pid_t pid = ::fork();
       if (pid == 0) {
         ::setsid();
@@ -14559,6 +14580,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
         int stt = 0;
         ::waitpid(pid, &stt, 0);
       }
+#endif
       if (aviso) *aviso = idioma::trf("abierta la página de {} en tu navegador", {store});
       return true;
     }

@@ -247,13 +247,18 @@ inline bool spawn(Runner &r, const std::vector<std::string> &args, std::string *
   argv.push_back(const_cast<char *>(bin.c_str()));
   for (const std::string &a : args) argv.push_back(const_cast<char *>(a.c_str()));
   argv.push_back(nullptr);
+#ifdef _WIN32
+  const pid_t pid = -1;   /* (M8) the plugin's models program is not on Windows yet (M4) */
+#else
   const pid_t pid = ::fork();
+#endif
   if (pid < 0) {
     ::close(fd);
     ::unlink(tmp.c_str());
     if (err) *err = "could not start a process";
     return false;
   }
+#ifndef _WIN32
   if (pid == 0) {
     const int none = ::open("/dev/null", O_RDWR);
     if (none >= 0) ::dup2(none, 0), ::dup2(none, 2);
@@ -261,6 +266,7 @@ inline bool spawn(Runner &r, const std::vector<std::string> &args, std::string *
     ::execv(bin.c_str(), argv.data());
     ::_exit(127);
   }
+#endif
   ::close(fd);
   r.pid = pid, r.out = tmp, r.args = args;
   return true;

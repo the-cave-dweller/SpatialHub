@@ -1,0 +1,17 @@
+"AppState"
+{
+	"appid"		"1091500"
+	"universe"		"1"
+	"LauncherPath"		"C:\\Program Files (x86)\\Steam\\steam.exe"
+	"name"		"Cyberpunk 2077"
+	"StateFlags"		"6"
+	"installdir"		"Cyberpunk 2077"
+	"LastUpdated"		"1699000000"
+	"LastPlayed"		"1690000000"
+	"SizeOnDisk"		"12884901888"
+	"buildid"		"1234567"
+	"UserConfig"
+	{
+		"language"		"spanish"
+	}
+}

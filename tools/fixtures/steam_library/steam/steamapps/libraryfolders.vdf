@@ -1,0 +1,26 @@
+"libraryfolders"
+{
+	"0"
+	{
+		"path"		"@ROOT@steam"
+		"label"		""
+		"contentid"		"4128947329874329874"
+		"totalsize"		"0"
+		"apps"
+		{
+			"620"		"12884901888"
+			"228980"		"0"
+		}
+	}
+	"1"
+	{
+		"path"		"@ROOT@library2"
+		"label"		"Games"
+		"contentid"		"839274932874932"
+		"totalsize"		"2000381014016"
+		"apps"
+		{
+			"1245620"		"60000000000"
+		}
+	}
+}

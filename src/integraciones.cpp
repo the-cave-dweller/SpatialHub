@@ -9,6 +9,11 @@
 #include "neural_forge_ctl.h"   /* (2.6.25) what Neural Forge's installed layer can do with a second card */
 #include "weft_profile.h"   /* (2.6.17) whether Weft is a game's generator */
 #include "stores.h"   /* (1.98) the other stores' games */
+#ifdef _WIN32
+#include "dx_launch_line.h"   /* (M8) the hook's launcher in Windows' Steam lines */
+#include "game_library.h"   /* (M8) Steam's folder from the registry */
+#include "plataforma.h"     /* (M8) steam.exe among the processes */
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -1073,10 +1078,41 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
     if (!custom.empty()) delante.push_back(custom);
   }
   r.options = val("opciones");
+#ifdef _WIN32
+  /* (M8) Windows' Steam takes «"wrapper.exe" %command% options», but no NAME=value words, no env and no gamescope: what reaches its
+     line is the DirectX hook's launcher (spatialhub-dx-launch.exe, as the saved invocation: steamLine writes its path) when the game
+     wants what the hook brings (its own depth, the effects in the game, Weft's frames), the user's own command and the game's options.
+     The launcher asks the anticheat check itself (anticheat::hookAllowed) and starts a game it may not touch without the hook */
+  r.gamescope = false, r.gsArgs.clear(), r.vars.clear(), r.steamOuter.clear(), r.steamEnv.clear(), r.gamescopeRenderDevice.clear();
+  r.gameWrapper = si("odysseyvk") || si("efectos_juego") || generatorIn(a) == launchdecision::Generator::Weft;
+  r.hookEffects = si("efectos_juego");
+  r.front.erase(std::remove_if(r.front.begin(), r.front.end(), [](const std::string &f) {
+                  return f == game_command::kSavedInvocation || f == "vkdaedalus-run";
+                }), r.front.end());
+  if (r.gameWrapper) r.front.insert(r.front.begin(), game_command::kSavedInvocation);
+#endif
   return r;
 }
 
+#ifdef _WIN32
+/* (M8) the hook's launcher beside the running program, quoted for Steam's line (dx_launch_line.h) */
+static std::string dxLauncherWord(bool effects) {
+  const std::string exe = plat::rutaEjecutable();
+  const size_t slash = exe.find_last_of("\\/");
+  return dxlaunchline::launcherWord(slash == std::string::npos ? std::string() : exe.substr(0, slash), effects);
+}
+#endif
+
 static std::string steamLine(const Recipe &r) {
+#ifdef _WIN32
+  if (r.empty()) return "";
+  std::vector<std::string> words;
+  for (const std::string &f : r.front)
+    words.push_back(f == game_command::kSavedInvocation ? dxLauncherWord(r.hookEffects) : f);
+  words.push_back("%command%");
+  if (!r.options.empty()) words.push_back(r.options);
+  return unir(words);
+#endif
   if (r.empty()) return "";
   /* Rodolfo's format: «gamescope ... -- env (los parametros) (un comando) %command% (un flag)» */
   std::vector<std::string> partes;
@@ -1100,7 +1136,12 @@ std::string linea(const Ajustes &a, const std::string &nfExe, const std::string 
   return steamLine(recipe(a, nfExe, nfGpu, makoEscala));
 }
 
-static bool readSteamLine(const std::string &lin, Leida &l, bool splitOuter, launchdecision::Generator generator) {
+static bool readSteamLine(const std::string &linIn, Leida &l, bool splitOuter, launchdecision::Generator generator) {
+#ifdef _WIN32
+  const std::string lin = dxlaunchline::toSavedInvocation(linIn, game_command::kSavedInvocation);   /* (M8) */
+#else
+  const std::string &lin = linIn;
+#endif
   l = Leida{};
   std::vector<game_command::Word> t;
   if (!game_command::split(lin, t)) return false;
@@ -1404,6 +1445,11 @@ bool leerLinea(const std::string &lin, Leida &l, launchdecision::Generator gener
 /* ---- Steam ---- */
 std::string raizSteam() {
   if (const char *r = std::getenv("ODYSSEYVK_STEAM_RAIZ")) return r;   /* for the tests */
+#ifdef _WIN32
+  /* (M8) the folder the registry names (src/game_library.h); userdata and steamapps are laid out as on Linux */
+  const std::vector<std::string> roots = gamelib::steamRoots();
+  return roots.empty() ? std::string() : roots.front();
+#else
   const char *home = std::getenv("HOME");
   if (!home) return {};
   for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
@@ -1412,6 +1458,7 @@ std::string raizSteam() {
     if (std::filesystem::is_directory(b + "/userdata", ec) || std::filesystem::is_directory(b + "/steamapps", ec)) return b;
   }
   return {};
+#endif
 }
 
 namespace {
@@ -1481,6 +1528,9 @@ std::string buscarLocalconfig(const std::string &raiz) {
 /* process `pid` is this user's Steam */
 bool esSteam(long pid) {
   if (pid <= 0) return false;
+#ifdef _WIN32
+  return plat::procesoVivo(pid, "steam");   /* (M8) steam.exe or steamwebhelper.exe, by its image's name */
+#else
   const std::string base = "/proc/" + std::to_string(pid);
   struct stat sb {};
   if (::stat(base.c_str(), &sb) != 0 || sb.st_uid != ::getuid()) return false;
@@ -1488,10 +1538,17 @@ bool esSteam(long pid) {
   if (!readSmallFile(base + "/comm", comm)) return false;
   comm = strTrim(comm);
   return comm == "steam" || comm == "steamwebhelper";
+#endif
 }
 
 /* a Steam of this user in the whole /proc (some 600 processes): for when there is no steam.pid and before writing */
 bool recorrerProc(long *pid) {
+#ifdef _WIN32
+  /* (M8) Windows: steam.exe in this session */
+  const long found = plat::findProcess("steam.exe");
+  if (found && pid) *pid = found;
+  return found != 0;
+#else
   DIR *d = ::opendir("/proc");
   if (!d) return false;
   bool hay = false;
@@ -1506,6 +1563,7 @@ bool recorrerProc(long *pid) {
   }
   ::closedir(d);
   return hay;
+#endif
 }
 
 /* before writing, the whole look: steam.pid might lie */

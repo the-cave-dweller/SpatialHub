@@ -95,6 +95,9 @@ inline bool runApart(const std::string &id, const std::string &command, std::str
   }
   const char header[] = "\n--- run ---\n";
   if (::write(log, header, sizeof header - 1) < 0) {}
+#ifdef _WIN32
+  const pid_t pid = -1;   /* (M8) a shell command line is Linux's (the package managers); nothing to run it with here */
+#else
   const pid_t pid = ::fork();
   if (pid == 0) {   /* only calls that are safe between fork and exec */
     ::setsid();
@@ -103,6 +106,7 @@ inline bool runApart(const std::string &id, const std::string &command, std::str
     ::execl("/bin/sh", "sh", "-c", command.c_str(), (char *)nullptr);
     ::_exit(127);
   }
+#endif
   ::close(log), ::close(null);
   if (pid < 0) {
     if (err) *err = "cannot start it";

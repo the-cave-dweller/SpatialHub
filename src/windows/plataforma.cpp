@@ -8,8 +8,10 @@
 #endif
 #include <windows.h>
 #include <shellapi.h>
+#include <tlhelp32.h>
 
 #include <cstdlib>
+#include <cstring>
 
 namespace plat {
 
@@ -118,6 +120,88 @@ void *moduleSymbol(void *module, const char *name) {
 }
 
 bool freeModule(void *module) { return module && FreeLibrary((HMODULE)module); }
+
+void *holdFlag(const std::string &name) {
+  const std::wstring w = L"Local\\" + widen(name);
+  return (void *)CreateEventW(nullptr, TRUE, TRUE, w.c_str());
+}
+
+void releaseFlag(void *flag) {
+  if (flag) CloseHandle((HANDLE)flag);
+}
+
+bool flagHeld(const std::string &name) {
+  const std::wstring w = L"Local\\" + widen(name);
+  HANDLE h = OpenEventW(SYNCHRONIZE, FALSE, w.c_str());
+  if (!h) return false;
+  CloseHandle(h);
+  return true;
+}
+
+void *listenSignal(const std::string &name) {
+  const std::wstring w = L"Local\\" + widen(name);
+  return (void *)CreateEventW(nullptr, FALSE, FALSE, w.c_str());
+}
+
+bool sendSignal(const std::string &name) {
+  const std::wstring w = L"Local\\" + widen(name);
+  HANDLE h = OpenEventW(EVENT_MODIFY_STATE, FALSE, w.c_str());
+  if (!h) return false;
+  const bool ok = SetEvent(h) != 0;
+  CloseHandle(h);
+  return ok;
+}
+
+int waitSignal(void *const *events, int count, int ms) {
+  if (count <= 0 || count > MAXIMUM_WAIT_OBJECTS) return -1;
+  const DWORD r = WaitForMultipleObjects((DWORD)count, (const HANDLE *)events, FALSE, ms < 0 ? INFINITE : (DWORD)ms);
+  return r >= WAIT_OBJECT_0 && r < WAIT_OBJECT_0 + (DWORD)count ? (int)(r - WAIT_OBJECT_0) : -1;
+}
+
+void logWhenDetached(const std::string &file) {
+  const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (out && out != INVALID_HANDLE_VALUE && GetFileType(out) != FILE_TYPE_UNKNOWN) return;
+  const std::wstring w = widen(file);
+  FILE *f = nullptr;
+  if (_wfreopen_s(&f, w.c_str(), L"a", stdout) == 0 && f) setvbuf(stdout, nullptr, _IOLBF, 4096);
+  FILE *g = nullptr;
+  _wfreopen_s(&g, w.c_str(), L"a", stderr);
+}
+
+bool copyToClipboard(const std::string &text) {
+  const std::wstring w = widen(text);
+  if (!OpenClipboard(nullptr)) return false;
+  bool ok = false;
+  EmptyClipboard();
+  if (HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, (w.size() + 1) * sizeof(wchar_t))) {
+    if (void *p = GlobalLock(mem)) {
+      std::memcpy(p, w.c_str(), (w.size() + 1) * sizeof(wchar_t));
+      GlobalUnlock(mem);
+      ok = SetClipboardData(CF_UNICODETEXT, mem) != nullptr;
+    }
+    if (!ok) GlobalFree(mem);   /* the clipboard owns it once set */
+  }
+  CloseClipboard();
+  return ok;
+}
+
+long findProcess(const std::string &exeName) {
+  const std::wstring want = widen(exeName);
+  HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (snap == INVALID_HANDLE_VALUE) return 0;
+  DWORD session = 0;
+  ProcessIdToSessionId(GetCurrentProcessId(), &session);
+  PROCESSENTRY32W e{};
+  e.dwSize = sizeof e;
+  long found = 0;
+  for (BOOL ok = Process32FirstW(snap, &e); ok && !found; ok = Process32NextW(snap, &e)) {
+    DWORD theirs = 0;
+    if (_wcsicmp(e.szExeFile, want.c_str()) == 0 && ProcessIdToSessionId(e.th32ProcessID, &theirs) && theirs == session)
+      found = (long)e.th32ProcessID;
+  }
+  CloseHandle(snap);
+  return found;
+}
 
 void prepareEnvironment() {
   const auto folder = [](const wchar_t *variable) {

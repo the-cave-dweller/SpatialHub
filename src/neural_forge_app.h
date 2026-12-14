@@ -39,7 +39,9 @@
 #include "linux/kde_config.h"
 #include "util.h"
 
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 namespace nfapp {
 
@@ -287,6 +289,11 @@ inline bool keptOut(const std::string &kv) {
 /* starts it, detached; `how` says how. False when nothing could be started */
 inline bool start(const std::vector<std::string> &words, std::string *how) {
   if (words.empty()) return false;
+#ifdef _WIN32
+  /* (M8) Neural Forge's app is a Linux one */
+  if (how) *how = "not on Windows";
+  return false;
+#else
   const std::vector<std::string> display = desktopDisplay();
   /* through the user's service manager: not a child of ours, so not under Steam's reaper */
   std::string active;
@@ -332,6 +339,7 @@ inline bool start(const std::vector<std::string> &words, std::string *how) {
   while (::waitpid(p, &st, 0) < 0 && errno == EINTR) {}
   if (how) *how = "detached, in a session of its own";
   return WIFEXITED(st) && WEXITSTATUS(st) == 0;
+#endif
 }
 
 }  // namespace nfapp

@@ -14,13 +14,21 @@
 
 #include "../util.h"
 
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 namespace kdeconfig {
 
 /* Runs `args` (looked for in PATH) and waits for it. With `output`, its standard output is kept, without the last line break.
    `quiet` sends its standard output and errors to /dev/null when they are not kept. True if it ended with 0. */
 inline bool run(std::vector<std::string> args, std::string *output = nullptr, bool quiet = false) {
+#ifdef _WIN32
+  /* (M8) no KDE on Windows: nothing to read or write */
+  (void)args, (void)quiet;
+  if (output) output->clear();
+  return false;
+#else
   std::vector<char *> argv;
   for (auto &arg : args) argv.push_back(arg.data());
   argv.push_back(nullptr);
@@ -64,6 +72,7 @@ inline bool run(std::vector<std::string> args, std::string *output = nullptr, bo
   pid_t waited;
   do { waited = ::waitpid(child, &status, 0); } while (waited < 0 && errno == EINTR);
   return waited == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+#endif
 }
 
 inline std::vector<std::string> args(const char *program, const std::string &file, const std::vector<std::string> &groups,

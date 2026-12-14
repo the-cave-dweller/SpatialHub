@@ -38,7 +38,9 @@
 #pragma once
 
 #include <fcntl.h>
+#ifndef _WIN32
 #include <sys/file.h>
+#endif
 #include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
@@ -777,7 +779,11 @@ inline bool swapIn(const std::string &fresh, const std::string &current, const s
   namespace fs = std::filesystem;
   std::vector<std::pair<std::string, std::string>> moved;
   if (!carry(current, fresh, keptOf(current, fresh), &moved, err)) return uncarry(moved), false;
+#ifdef _WIN32
+  bool exchanged = (errno = ENOSYS, false);   /* (M8) no atomic exchange on Windows: the two renames below */
+#else
   bool exchanged = ::renameat2(AT_FDCWD, fresh.c_str(), AT_FDCWD, current.c_str(), RENAME_EXCHANGE) == 0;
+#endif
   const std::string displaced = fresh;   /* after the exchange, the old folder is at `fresh` */
   if (!exchanged && (errno == EINVAL || errno == ENOSYS || errno == ENOTSUP)) {   /* a file system without it: two renames */
     const std::string aside = current + ".old";
@@ -1377,6 +1383,9 @@ inline int runInTerminal(const std::string &id, const std::string &command, cons
   argv.insert(argv.end(), {"sh", script});
   std::printf("[plugins] %s: in a terminal window (%s): %s\n", id.c_str(), argv[0].c_str(), command.c_str());
   std::fflush(stdout);
+#ifdef _WIN32
+  return -3;   /* (M8) no terminal window to run a package manager's command in on Windows */
+#else
   const pid_t p = ::fork();
   if (p < 0) return -3;
   if (p == 0) {
@@ -1412,6 +1421,7 @@ inline int runInTerminal(const std::string &id, const std::string &command, cons
     }
     std::this_thread::sleep_for(std::chrono::milliseconds(250));
   }
+#endif
 }
 
 /* ---- the whole «Actualizar» */
@@ -1534,6 +1544,15 @@ inline int lock(bool wait) {
   const std::string dir = plugins::envOr("XDG_STATE_HOME", plugins::home() + "/.local/state") + "/spatialhub/plugins";
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);
+#ifdef _WIN32
+  /* (M8) opened without sharing: a second opener is refused while the first holds it, which is the lock (waited for by retrying) */
+  for (;;) {
+    int fd = -1;
+    if (_sopen_s(&fd, (dir + "/updates.lock").c_str(), _O_RDWR | _O_CREAT | _O_NOINHERIT, _SH_DENYRW, _S_IREAD | _S_IWRITE) == 0) return fd;
+    if (!wait || errno != EACCES) return -1;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+#else
   const int fd = ::open((dir + "/updates.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
   if (fd < 0) return -1;
   if (::flock(fd, LOCK_EX | (wait ? 0 : LOCK_NB)) != 0) {
@@ -1541,6 +1560,7 @@ inline int lock(bool wait) {
     return -1;
   }
   return fd;
+#endif
 }
 
 /* ---------------------------------------------------------------- starting a look from the panel or the service */
@@ -1551,6 +1571,10 @@ inline bool startLook(const std::string &exe, long maxAge) {
   std::error_code ec;
   std::filesystem::create_directories(std::filesystem::path(log).parent_path(), ec);
   const std::string age = std::to_string(maxAge);
+#ifdef _WIN32
+  (void)exe;
+  return false;   /* (M8) `spatialhub plugin updates` is not in the Windows program yet (M4) */
+#else
   const pid_t pid = ::fork();
   if (pid < 0) return false;
   if (pid == 0) {
@@ -1567,6 +1591,7 @@ inline bool startLook(const std::string &exe, long maxAge) {
   int st = 0;
   ::waitpid(pid, &st, 0);
   return true;
+#endif
 }
 
 /* ---------------------------------------------------------------- removing a tool, only the ways SpatialHub can really do

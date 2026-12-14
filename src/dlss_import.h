@@ -17,7 +17,11 @@
    tools/test_dlss_import.cpp */
 #pragma once
 
+#ifdef _WIN32
+#include "plataforma.h"   /* plat::loadModule */
+#else
 #include <dlfcn.h>
+#endif
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -201,21 +205,33 @@ inline void noteExtracted(const Result &r, const std::string &into) {
 }
 /* (2.8.2) through the plugin's extract.so: dlopen, its ABI, then shn_extract_dlssnr into the plugin's own place. Blocking */
 inline Result extractWithLibrary(Result r, const std::string &lib) {
+#ifdef _WIN32
+  void *h = plat::loadModule(lib);
+  if (!h) {
+    r.outcome = Outcome::Failed, r.detail = "could not load " + lib;
+    return r;
+  }
+  auto symbol = [&](const char *name) { return plat::moduleSymbol(h, name); };
+  auto release = [&] { plat::freeModule(h); };
+#else
   void *h = ::dlopen(lib.c_str(), RTLD_NOW | RTLD_LOCAL);
   if (!h) {
     r.outcome = Outcome::Failed, r.detail = ::dlerror();
     return r;
   }
-  auto abi = reinterpret_cast<int (*)()>(::dlsym(h, "shn_extract_abi"));
-  auto run = reinterpret_cast<int (*)(const char *, const char *, int, char *, size_t)>(::dlsym(h, "shn_extract_dlssnr"));
+  auto symbol = [&](const char *name) { return ::dlsym(h, name); };
+  auto release = [&] { ::dlclose(h); };
+#endif
+  auto abi = reinterpret_cast<int (*)()>(symbol("shn_extract_abi"));
+  auto run = reinterpret_cast<int (*)(const char *, const char *, int, char *, size_t)>(symbol("shn_extract_dlssnr"));
   if (!abi || !run || abi() != SHN_EXTRACT_ABI) {
-    ::dlclose(h);
+    release();
     r.outcome = Outcome::Failed, r.detail = lib + " speaks another extraction ABI";
     return r;
   }
   char message[4096] = {};
   const int rc = run(r.path.c_str(), nullptr, 0, message, sizeof message);
-  ::dlclose(h);
+  release();
   const std::string text(message);
   if (rc != 0) {
     r.outcome = Outcome::Failed, r.detail = messageValue(text, "error");
@@ -239,6 +255,13 @@ inline Result extract(Result r) {
     r.outcome = Outcome::NeedsExtractor;
     return r;
   }
+#ifdef _WIN32
+  pid_t pid = -1;   /* (M8) through the POSIX shim's posix_spawn (no console, nothing inherited) */
+  {
+    const char *argv[] = {cli.c_str(), "extract-model", r.path.c_str(), "--network", "full", nullptr};
+    if (posix_spawn(&pid, cli.c_str(), nullptr, nullptr, (char *const *)argv, nullptr) != 0) pid = -1;
+  }
+#else
   const pid_t pid = ::fork();
   if (pid == 0) {
     const int null = ::open("/dev/null", O_RDWR);
@@ -246,6 +269,7 @@ inline Result extract(Result r) {
     ::execl(cli.c_str(), cli.c_str(), "extract-model", r.path.c_str(), "--network", "full", (char *)nullptr);
     ::_exit(127);
   }
+#endif
   int status = 0;
   if (pid < 0 || ::waitpid(pid, &status, 0) != pid || !WIFEXITED(status) || WEXITSTATUS(status) != 0 ||
       ::access((forgeExtractionDir() + "/manifest.json").c_str(), R_OK) != 0) {

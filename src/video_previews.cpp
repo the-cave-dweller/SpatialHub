@@ -21,9 +21,7 @@ struct pollfd {
 };
 #define POLLIN 1
 static int poll(pollfd *, unsigned, int) { return -1; }
-static pid_t waitpid(pid_t, int *, int) { return -1; }
-#define WIFEXITED(status) 0
-#define WEXITSTATUS(status) 0
+/* waitpid and its macros: the POSIX shim's (src/windows/posix_compat.h) */
 #else
 #include <poll.h>
 #include <spawn.h>
