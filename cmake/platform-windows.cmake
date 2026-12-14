@@ -123,6 +123,7 @@ add_library(spatialhub_platform STATIC
   src/windows/plataforma.cpp
   src/windows/anticheat.cpp       # src/anticheat.h on the core of capa/anticheat.h; needs json_mini (spatialhub_core) where used
   src/windows/game_library.cpp    # src/game_library.h's Steam folder, from the registry (M8)
+  src/windows/vm_probe.cpp        # src/vm_role.h's probes: the hypervisor, the firmware, Guesthouse's agent, the displays (M8)
   src/windows/stubs/notify.cpp
   src/windows/stubs/bandeja.cpp
   src/windows/stubs/mpris.cpp
@@ -130,7 +131,7 @@ add_library(spatialhub_platform STATIC
   src/windows/stubs/ircam.cpp
   src/windows/stubs/idle.cpp)
 target_include_directories(spatialhub_platform PUBLIC src)
-target_link_libraries(spatialhub_platform PUBLIC shell32 ole32)
+target_link_libraries(spatialhub_platform PUBLIC shell32 ole32 advapi32 user32)
 
 # --- the M0 check ------------------------------------------------------------------------------------------------
 add_executable(spatialhub-core-check tools/windows/core_check.cpp)
@@ -304,6 +305,9 @@ set_target_properties(test_effects_core PROPERTIES CXX_STANDARD 20 CXX_STANDARD_
 
 # Steam's library on fixtures (src/game_library.h): the libraries, the appmanifests, the covers and the shortcuts (M8)
 add_executable(test_game_library tools/test_game_library.cpp)
+# the Windows port's role from its probes (src/vm_role.h), and what the runner itself is detected as (printed)
+add_executable(test_vm_role tools/test_vm_role.cpp src/windows/vm_probe.cpp)
+target_include_directories(test_vm_role PRIVATE src)
 
 # Weft's test without a card (tools/weft_test.cpp, WEFT_TEST_NO_CARD): the pacing, the route, the adaptive target and the
 # game's depth reader, all on the processor. The subcommands that measure Weft on the card join once the viewer links (M1)
@@ -338,6 +342,10 @@ if(BUILD_TESTING)
   if(TARGET test_game_library)
     add_test(NAME game_library COMMAND test_game_library "${CMAKE_SOURCE_DIR}/tools/fixtures/steam_library")
     set_tests_properties(game_library PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
+  endif()
+  if(TARGET test_vm_role)
+    add_test(NAME vm_role COMMAND test_vm_role)
+    set_tests_properties(vm_role PROPERTIES PASS_REGULAR_EXPRESSION "all ok")
   endif()
   if(TARGET spatialhub-depth-bench)
     # ONNX Runtime loads from beside the program and brings DirectML (no card needed to list it)
