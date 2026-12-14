@@ -72,10 +72,8 @@
 #include "../capa/shared_region.h"   /* the machine's clock the frame sources stamp their frames with */
 #ifdef _WIN32
 #include "windows/dx/hook_source.h"   /* the game's frames from our DirectX hook inside it (frame_source.h's Hook) */
-#if __has_include("windows/capture.h")
 #include "windows/capture.h"          /* Windows Graphics Capture when nothing is injected (frame_source.h's Wgc) */
-#define SPATIALHUB_WGC_SOURCE 1
-#endif
+#include "anticheat.h"                /* hookAllowed: may this game's frames come from the hook (capa/anticheat.h's core) */
 #endif
 #include "net_card.h"               /* (3.2.36) the depth network never on the card that draws the game */
 #include "net_process.h"   /* (3.2.40) */
@@ -128,6 +126,11 @@
 #include "attract.h"   /* (2.4.1) kHeadUp: Full 3D mode's up and down, as the covers' */
 
 #include <GLFW/glfw3.h>
+#ifdef _WIN32
+/* (Windows) the viewer's HWND, to keep it out of the captures (wgc::excludeFromCapture) */
+#define GLFW_EXPOSE_NATIVE_WIN32 1
+#include <GLFW/glfw3native.h>
+#endif
 #ifdef HAVE_WAYLAND_WM
 /* GLFW provides the viewer's window, but the compositor asks for the input region: for that we need the wl_surface GLFW
    created behind the scenes */
@@ -4845,6 +4848,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     glfwTerminate();
     return 1;
   }
+#ifdef _WIN32
+  /* a capture of a monitor (WGC, Desktop Duplication) must not see the viewer itself: its own picture would come back in */
+  if (!wgc::excludeFromCapture(glfwGetWin32Window(win), true)) std::printf("[frames] the viewer's window could not be kept out of captures\n");
+#endif
   if (!opts.windowed && !opts.borderless && !overDesktop) glfwSetWindowMonitor(win, mon, 0, 0, W, H, hz);
   if (opts.borderless) {
     /* maximised is no good: Plasma's panel keeps a strip and the window would end up 42 px lower, so we put it at the
@@ -5180,6 +5187,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   framesrc::Intake frameIntake;     /* after the sources, so it lets go of them first */
   long framesPid = 0;          /* the game the sources are open for: the hook's region and the depth's owner */
 #ifdef _WIN32
+  bool framesHookAllowed = true;   /* anticheat::hookAllowed's verdict for that game: false leaves the hook out */
   uint64_t hookHostSeq = 0;    /* the hook's newest frame taken through host memory (the game on another card) */
 #endif
   double frameMoment = -1.0;   /* Weft's moment for the real frame fgVideoReal is given; -1 = the turn's clock */
@@ -8803,7 +8811,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             cannotImport = true;
           } else {
             if (pid > 0) hookSource = std::make_unique<dxhook::HookFrameSource>(dxhook::VulkanDevice{dev.instance(), dev.phys(), dev.device()}, pid);
-#ifdef SPATIALHUB_WGC_SOURCE
             wgc::Options capture;
             capture.window = (HWND)(uintptr_t)std::strtoull(opts.captureUuid.c_str(), nullptr, 0);
             if (capture.window && wgc::supported()) {
@@ -8811,26 +8818,57 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               if (w->start()) wgcSource = std::move(w);
               else std::printf("[frames] Windows Graphics Capture did not start for window %s: %s\n", opts.captureUuid.c_str(), w->error().c_str());
             }
-#endif
           }
           frameIntake.attach(hookSource.get(), wgcSource.get());
           std::printf("[frames] window %s, game process %ld: %s%s\n", opts.captureUuid.c_str(), pid, hookSource ? "the DirectX hook's frames when it gives them" : "no hook",
                       wgcSource ? ", Windows Graphics Capture otherwise" : ", no Windows Graphics Capture");
           std::fflush(stdout);
         }
+        /* the anticheat check the launcher and the hook ask too (anticheat::hookAllowed): the game's executable, its
+           Steam appid once known, VAC and the catalog, and SPATIALHUB_DX=0. Asked again only when the game or its appid
+           changes, since VAC reads Steam's whole appinfo.vdf */
+        static long verdictPid = -1;
+        static std::string verdictAppid;
+        if (pid != verdictPid || ui.appJuego != verdictAppid) {
+          verdictPid = pid, verdictAppid = ui.appJuego;
+          std::string exe;
+          if (pid > 0) {
+            if (HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid)) {
+              wchar_t path[32768];
+              DWORD len = (DWORD)(sizeof path / sizeof path[0]);
+              if (QueryFullProcessImageNameW(proc, 0, path, &len) && len > 0) {
+                const int n = WideCharToMultiByte(CP_UTF8, 0, path, (int)len, nullptr, 0, nullptr, nullptr);
+                exe.assign((size_t)(n > 0 ? n : 0), '\0');
+                if (n > 0) WideCharToMultiByte(CP_UTF8, 0, path, (int)len, exe.data(), n, nullptr, nullptr);
+              }
+              CloseHandle(proc);
+            }
+          }
+          /* a store ID that is not Steam's says nothing here: the core then finds the appid from the install folder */
+          const std::string steamAppid = anticheat::isAppid(ui.appJuego) ? ui.appJuego : std::string();
+          const anticheat::Verdict v = pid > 0 || !steamAppid.empty() ? anticheat::hookAllowed(steamAppid, exe) : anticheat::Verdict{};
+          if (v.allowed != framesHookAllowed || pid > 0) {
+            std::printf("[frames] game process %ld%s%s: %s\n", pid, ui.appJuego.empty() ? "" : ", appid ", ui.appJuego.c_str(),
+                        v.allowed ? "the hook may give its frames" : ("the hook is left out, " + v.reason).c_str());
+            std::fflush(stdout);
+          }
+          framesHookAllowed = v.allowed;
+        }
       }
     }
 #endif
-    /* the frame sources' turn (framesrc::Intake): the hook is asked, and the hook or WGC is picked. SPATIALHUB_DX=0 leaves
-       the hook out, as the launcher does (the game is taken as nothing were injected) */
+    /* the frame sources' turn (framesrc::Intake): the hook is asked, and the hook or WGC is picked. On Windows the
+       anticheat check above decides whether the hook may be used; elsewhere SPATIALHUB_DX=0 leaves it out, as the launcher
+       does (the game is taken as nothing were injected) */
+#ifdef _WIN32
+    constexpr bool kWindows = true;
+    const bool hookAllowed = framesHookAllowed;
+#else
+    constexpr bool kWindows = false;
     static const bool hookAllowed = [] {
       const char *e = std::getenv("SPATIALHUB_DX");
       return !(e && e[0] == '0');
     }();
-#ifdef _WIN32
-    constexpr bool kWindows = true;
-#else
-    constexpr bool kWindows = false;
 #endif
     const bool framesOn = frameIntake.attached() && kind == SourceKind::Capture && !opts.desktop;
     if (framesOn && frameIntake.turn(kWindows, true, hookAllowed, g_hzPanel)) {
