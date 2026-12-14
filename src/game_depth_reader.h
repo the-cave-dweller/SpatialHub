@@ -99,9 +99,11 @@ public:
   /* once per real frame while Weft runs over a game: is the region there, or was it made again. `ask`: also tell the
      layer that someone reads, so that it copies the depth even with the viewer's 3D off (see the head of this file) */
   void poll(double now, bool ask, int32_t capturedPid) {
-    if (capturedPid != pid_) scale_ = 0.0f;
+    /* another game: looked for at once (on Windows its region is another numbered section) */
+    const bool newOwner = capturedPid != pid_;
+    if (newOwner) scale_ = 0.0f;
     pid_ = capturedPid;
-    if (now - lastOpen_ > 1.0 || now < lastOpen_) {
+    if (newOwner || now - lastOpen_ > 1.0 || now < lastOpen_) {
       lastOpen_ = now;
       if (!map_ || stale()) open();
     }
@@ -124,13 +126,10 @@ public:
   bool take(uint64_t depthSeq, int fieldsOld, Map &out, uint64_t fieldPresents = UINT64_MAX) {
     if (!depthSeq || fieldsOld < 0 || fieldsOld > 1 || !matches()) return false;
     const volatile OdvkProfCabecera *c = (const volatile OdvkProfCabecera *)map_;
-    const uint32_t w = c->ancho, h = c->alto, bpp = c->bytesPunto, slots = c->huecos, format = c->formato, origin = c->origen;
-    const uint64_t slotSize = c->tamHueco;
-    if (w < 16 || h < 16 || (bpp != 2 && bpp != 4) || slots == 0 || slotSize < ODVK_PROF_DATOS + 8 || slotSize % 8 ||
-        slotSize > (size_ - ODVK_PROF_CABECERA) / slots || (uint64_t)w * h > (slotSize - ODVK_PROF_DATOS - 8) / bpp)
-      return false;
-    const bool known = bpp == 2 ? format == 124 || format == 128 : format == 100 || format == 125 || format == 126 || format == 129 || format == 130;
-    if (!known || origin > 1) return false;
+    Layout l;
+    if (!layout(l)) return false;
+    const uint32_t w = l.w, h = l.h, bpp = l.bpp, slots = l.slots, format = l.format, origin = l.origin;
+    const uint64_t slotSize = l.slotSize;
     /* the frame's own depth first, then the one a game frame late (see the head of this file) */
     uint64_t tries[2] = {0, 0};
     int lates[2] = {0, 0}, count = 0;
@@ -150,7 +149,44 @@ public:
     return false;
   }
 
+  /* (Windows) the depth of the frame the DirectX hook numbered `frameSeq`. The hook gives a present's picture and its depth
+     the same number (src/windows/dx/publisher.cpp, Plan::seq; capa/host_slots.h writes the depth's slot under it), so no
+     field of vectors is needed to pair them: the slot with that number is the frame's own depth (late 0). The hook reads
+     the depth back a present or two later, so when the picture arrives first the slot of the number before is taken, the
+     present before's, one game frame late, if the hook copied that present's depth too; older ones are not given, as in
+     take(). False = none for this frame */
+  bool takeBySeq(uint64_t frameSeq, Map &out) {
+    if (!frameSeq || !matches()) return false;
+    Layout l;
+    if (!layout(l)) return false;
+    for (int late = 0; late < 2 && frameSeq > (uint64_t)late; late++) {
+      const uint64_t seq = frameSeq - (uint64_t)late;
+      if (!sample(seq, l.w, l.h, l.bpp, l.slots, l.slotSize, l.format)) continue;
+      const volatile OdvkProfCabecera *c = (const volatile OdvkProfCabecera *)map_;
+      if (!matches() || c->origen != l.origin) return false;
+      out.seq = seq, out.pid = pid_, out.late = late, out.origin = l.origin, out.sourceW = l.w, out.sourceH = l.h;
+      return nearness(out);
+    }
+    return false;
+  }
+
 private:
+  struct Layout {
+    uint32_t w = 0, h = 0, bpp = 0, slots = 0, format = 0, origin = 0;
+    uint64_t slotSize = 0;
+  };
+  /* the region's header, checked: sizes that fit what is mapped, and a depth format the readers know */
+  bool layout(Layout &l) const {
+    const volatile OdvkProfCabecera *c = (const volatile OdvkProfCabecera *)map_;
+    l.w = c->ancho, l.h = c->alto, l.bpp = c->bytesPunto, l.slots = c->huecos, l.format = c->formato, l.origin = c->origen;
+    l.slotSize = c->tamHueco;
+    if (l.w < 16 || l.h < 16 || (l.bpp != 2 && l.bpp != 4) || l.slots == 0 || l.slotSize < ODVK_PROF_DATOS + 8 || l.slotSize % 8 ||
+        l.slotSize > (size_ - ODVK_PROF_CABECERA) / l.slots || (uint64_t)l.w * l.h > (l.slotSize - ODVK_PROF_DATOS - 8) / l.bpp)
+      return false;
+    const bool known = l.bpp == 2 ? l.format == 124 || l.format == 128
+                                  : l.format == 100 || l.format == 125 || l.format == 126 || l.format == 129 || l.format == 130;
+    return known && l.origin <= 1;
+  }
   bool matches() const {
     const volatile auto *c = (const OdvkProfCabecera *)map_;
     return c && pid_ > 0 && c->magia == ODVK_PROF_MAGIA && c->version == ODVK_PROF_VERSION && c->pid == pid_;
