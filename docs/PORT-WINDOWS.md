@@ -213,7 +213,7 @@ or NGX hooks».
 | File | What it does |
 |---|---|
 | `dxgi_hook.cpp` | `install()`: swaps DXGI's factory methods (`CreateSwapChain`, `...ForHwnd`, `...ForCoreWindow`, `...ForComposition`); every new swapchain gets `Present`, `Present1`, `ResizeBuffers`, `ResizeBuffers1` and `Release` swapped and its device goes to its backend. One hook per process (named mutex) |
-| `d3d11_hook.cpp` | the immediate context's `OMSetRenderTargets`(`AndUnorderedAccessViews`), `Draw*` (all seven) and `ClearDepthStencilView` feed the depth tracker; the chosen depth is copied before the clear that ends the frame's heaviest segment, or at the present; at each present the effects run, then the frame and the depth are copied for the viewer |
+| `d3d11_hook.cpp` | the immediate context's `OMSetRenderTargets`(`AndUnorderedAccessViews`), `Draw*` (all seven), `ClearDepthStencilView` and `OMSetDepthStencilState` feed the depth tracker; the chosen depth is copied before the clear that ends the frame's heaviest segment, or at the present; at each present the effects run, then the frame and the depth are copied for the viewer. d3d11.dll writes its own `Draw*` and `ClearDepthStencilView` back into the vtable (seen in Raji): then each depth binding counts as a draw and the depth tests vote reversed Z, and the copy is taken at the present |
 | `d3d12_hook.cpp` | D3D12 through command lists: depth views known from `CreateDepthStencilView`; each list logs `OMSetRenderTargets`, draws, `ClearDepthStencilView` and the depth's `ResourceBarrier` states; the log is replayed into the tracker when the game's queue executes the list; the depth copy is recorded into the game's own list at a clear or at `Close`; the frame copy goes in a list of ours on the game's queue before `Present` |
 | `publisher.cpp` | the channels to the viewer and a worker thread for the big copies |
 | `fx_runtime_d3d11.cpp` | the in-game ReShade FX runtime (below) |
@@ -274,6 +274,17 @@ its `shm_open`/`mmap` (depth, direct frames, motion, the FG counter) on `capa/sh
 card can still write the regions directly; `getpid`/`getuid`/`/proc` in `process_role.h` and `crash_timeline.h` behind
 `_WIN32`; the anticheat check unchanged. DXVK games get it through DXVK's own Vulkan device.
 
+### First run (2026-12-14, Guesthouse W11 VM, RTX 4090 by GPU-PV)
+
+Raji: An Ancient Epic demo (UE4, D3D11, 1600x900 windowed, r10g10b10a2 back buffer, render scale 2/3) started with
+`spatialhub-dx-launch.exe --effects` on the game's own executable. The hook installs, follows the swapchain and runs
+the in-game effects; it found no depth until the fallback above (`8a23145`, `381562b`). Against ReShade 6.9.0 with
+the same MXAO, Vibrance and LumaSharpen, the picture matches within the run-to-run noise and DisplayDepth is the same;
+the frame rate stays at the game's own (CPU-bound in the VM: 167.5 fps against 168.6 without effects, three runs
+each), where ReShade gets 147.2; on the card the chain takes 0.19 ms against ReShade's 0.25 ms. Not covered yet:
+Steam's `%command%` for UE4 games is the bootstrap `Raji.exe`, which starts the real game as a child the launcher does
+not follow (the proxy `dxgi.dll` does not have this problem).
+
 ### Checklist on Windows (Rodolfo)
 
 From the CI run's artifact (or a local build), with the 4090 driving the Odyssey:
@@ -312,6 +323,8 @@ route setting).
 - **The depth is the game's own**: the hook's depth copy as the DEPTH texture, `RESHADE_DEPTH_INPUT_IS_REVERSED` from the
   tracker's vote, ReShade's far plane (1000). So depth effects can run in the game here, where the Linux layer has
   `depthCapture = off`; the route plan holds nothing back for depth.
+- Its cost: every 600 frames the log gets the chain's average time on the card (timestamp queries) and on the processor,
+  the numbers ReShade's statistics page shows.
 - Not yet: compute passes, 3D textures and the stencil (skipped and logged, as in the viewer); 16-bit HDR back buffers;
   **D3D12**: `fx_runtime_d3d12.h` holds the interface and the plan (one root signature, a PSO per pass, ring-allocated
   descriptor heaps, the back buffer from PRESENT and back), not written.
