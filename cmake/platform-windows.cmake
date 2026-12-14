@@ -238,3 +238,19 @@ if(BUILD_TESTING)
 endif()
 
 message(STATUS "SpatialHub ${ODYSSEYVK_VERSION_STRING} for Windows: core and platform skeleton (M0), DirectX hook (M5, written)")
+
+# --- Windows Graphics Capture source (src/windows/capture.cpp, docs/PORT-WINDOWS.md «Frame sources») ----------------
+# The viewer's Wgc frame source: WGC (or Desktop Duplication) copied on the card into textures shared with Vulkan. It
+# reaches Vulkan through the caller's vkGetInstanceProcAddr, so it needs no Vulkan loader to link
+add_library(spatialhub_wgc_source STATIC src/windows/capture.cpp)
+target_include_directories(spatialhub_wgc_source PUBLIC src)
+target_link_libraries(spatialhub_wgc_source PUBLIC Vulkan::Headers d3d11 dxgi runtimeobject shell32 user32)
+
+# measures a capture: frames a second, copy time on the card, stamp jitter, and the Vulkan import (vulkan-1.dll at run time)
+add_executable(spatialhub-wgc-probe tools/windows/wgc_probe.cpp)
+target_link_libraries(spatialhub-wgc-probe PRIVATE spatialhub_wgc_source)
+
+add_executable(test_capture_slots tools/test_capture_slots.cpp)
+if(BUILD_TESTING)
+  add_test(NAME capture_slots COMMAND test_capture_slots)
+endif()

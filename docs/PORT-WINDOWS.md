@@ -355,8 +355,19 @@ Checklist on Windows:
   shared clock (QueryPerformanceCounter, which `steady_clock` also reads with MSVC); the image imported from the shared
   texture with the semaphore value to wait for (`Frame::acquireFromExternal`: the viewer acquires it from
   `VK_QUEUE_FAMILY_EXTERNAL`), or the host slots' pixels for the viewer's upload path.
-- **Wgc**: Windows Graphics Capture when nothing is injected; Codex's `src/windows/capture.cpp` implements it as a
-  `FrameSource` (stamped with WGC's `SystemRelativeTime` through `framesrc::wgcTimeNs`). Not written here.
+- **Wgc** (`src/windows/capture.cpp`, `WgcFrameSource`): Windows Graphics Capture of a window or a monitor when nothing is
+  injected, on a D3D11 device of its own on the viewer's card (LUID match). A capture thread copies the newest frame on the
+  card into three `SHARED_NTHANDLE` textures and signals a shared D3D11 fence; the viewer imports them once per generation
+  (D3D11_TEXTURE handles, dedicated allocations; the fence as a timeline semaphore) and gets the same `Frame` as from the
+  hook (`acquireFromExternal`, the fence value to wait for, held until `release`). Stamped with WGC's `SystemRelativeTime`
+  through `framesrc::wgcTimeNs` (in `Timing::presentNs`: when the desktop composed it). The session asks for no border, no
+  cursor and a lowered `MinUpdateInterval` (Windows 11 24H2; before it WGC gives 60 frames a second at most); an HDR monitor
+  is captured in FP16 scRGB (`hdr()`). With `Backend::Auto`, a window in exclusive fullscreen switches to DXGI Desktop
+  Duplication of its monitor (only when that monitor is on the viewer's card) and back when it leaves.
+  `wgc::excludeFromCapture()` keeps the viewer's window out (`WDA_EXCLUDEFROMCAPTURE`). The WGC loop is Codex's, from
+  `codex/windows-native-candidate`'s `native_viewer.cpp`. `tools/test_capture_slots.sh`: the slot ring and stamp
+  statistics, 39 checks. `spatialhub-wgc-probe` (`tools/windows/wgc_probe.cpp`) measures a capture: frames a second, the
+  copy on the card, stamp jitter and the Vulkan import. Not wired into the viewer's loop yet.
 - `framesrc::choose`: the hook when it is alive and the game is not on the anticheat list, WGC otherwise.
 - `framesrc::PresentClock`: the game's interval as the median of present times, and each frame put on that grid (arrival
   jitter out, real hitches kept), for Weft's moments. `tools/test_frame_source.sh`: 22 checks.
