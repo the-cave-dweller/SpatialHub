@@ -85,6 +85,9 @@ struct State {
   DXGI_FORMAT sharedFormat = DXGI_FORMAT_UNKNOWN;
   bool sharedFailed = false;
   FxRuntimeD3D11 fx;
+  /* what the tracker was fed, for the log (report()) */
+  uint64_t presents = 0, depthBinds = 0, draws = 0, depthClears = 0, nextReport = 120;
+  bool loggedSkip = false;
 };
 
 std::mutex g_lock;
@@ -102,6 +105,7 @@ void bindDepth(State &s, ID3D11DepthStencilView *dsv) {
     s.tracker.bind(0);
     return;
   }
+  s.depthBinds++;
   Com<ID3D11Resource> res;
   dsv->GetResource(res.put());
   D3D11_DEPTH_STENCIL_VIEW_DESC vd{};
@@ -129,7 +133,12 @@ void copyDepth(State &s, ID3D11Resource *res) {
   D3D11_TEXTURE2D_DESC td{};
   tex->GetDesc(&td);
   const DepthFormat f = depthFormat(td.Format);
-  if (f.pick == depthpick::Format::Unknown || td.SampleDesc.Count > 1) return;
+  if (f.pick == depthpick::Format::Unknown || td.SampleDesc.Count > 1) {
+    if (!s.loggedSkip) log("depth: the chosen surface cannot be copied (%ux%u, format %u, %u samples)", td.Width, td.Height, (unsigned)td.Format,
+                           td.SampleDesc.Count);
+    s.loggedSkip = true;
+    return;
+  }
   OwnCalls own;
   if (!s.depthCopy || s.depthW != td.Width || s.depthH != td.Height || s.depthFormat.family != f.family) {
     s.depthCopy.reset(), s.depthView.reset();
@@ -163,31 +172,31 @@ void STDMETHODCALLTYPE hookOMSetUav(ID3D11DeviceContext *ctx, UINT n, ID3D11Rend
   g_omSetUav(ctx, n, rtv, dsv, uavStart, nUav, uav, counts);
 }
 void STDMETHODCALLTYPE hookDraw(ID3D11DeviceContext *ctx, UINT vertices, UINT start) {
-  if (State *s = tracked(ctx)) s->tracker.draw(vertices);
+  if (State *s = tracked(ctx)) s->draws++, s->tracker.draw(vertices);
   g_draw(ctx, vertices, start);
 }
 void STDMETHODCALLTYPE hookDrawIndexed(ID3D11DeviceContext *ctx, UINT indices, UINT start, INT base) {
-  if (State *s = tracked(ctx)) s->tracker.draw(indices);
+  if (State *s = tracked(ctx)) s->draws++, s->tracker.draw(indices);
   g_drawIndexed(ctx, indices, start, base);
 }
 void STDMETHODCALLTYPE hookDrawInstanced(ID3D11DeviceContext *ctx, UINT vertices, UINT instances, UINT start, UINT startInstance) {
-  if (State *s = tracked(ctx)) s->tracker.draw((uint64_t)vertices * instances);
+  if (State *s = tracked(ctx)) s->draws++, s->tracker.draw((uint64_t)vertices * instances);
   g_drawInstanced(ctx, vertices, instances, start, startInstance);
 }
 void STDMETHODCALLTYPE hookDrawIndexedInstanced(ID3D11DeviceContext *ctx, UINT indices, UINT instances, UINT start, INT base, UINT startInstance) {
-  if (State *s = tracked(ctx)) s->tracker.draw((uint64_t)indices * instances);
+  if (State *s = tracked(ctx)) s->draws++, s->tracker.draw((uint64_t)indices * instances);
   g_drawIndexedInstanced(ctx, indices, instances, start, base, startInstance);
 }
 void STDMETHODCALLTYPE hookDrawAuto(ID3D11DeviceContext *ctx) {
-  if (State *s = tracked(ctx)) s->tracker.draw(kIndirectVertices);
+  if (State *s = tracked(ctx)) s->draws++, s->tracker.draw(kIndirectVertices);
   g_drawAuto(ctx);
 }
 void STDMETHODCALLTYPE hookDrawIndexedIndirect(ID3D11DeviceContext *ctx, ID3D11Buffer *args, UINT offset) {
-  if (State *s = tracked(ctx)) s->tracker.draw(kIndirectVertices);
+  if (State *s = tracked(ctx)) s->draws++, s->tracker.draw(kIndirectVertices);
   g_drawIndexedIndirect(ctx, args, offset);
 }
 void STDMETHODCALLTYPE hookDrawInstancedIndirect(ID3D11DeviceContext *ctx, ID3D11Buffer *args, UINT offset) {
-  if (State *s = tracked(ctx)) s->tracker.draw(kIndirectVertices);
+  if (State *s = tracked(ctx)) s->draws++, s->tracker.draw(kIndirectVertices);
   g_drawInstancedIndirect(ctx, args, offset);
 }
 void STDMETHODCALLTYPE hookClearDepth(ID3D11DeviceContext *ctx, ID3D11DepthStencilView *dsv, UINT flags, FLOAT depth, UINT8 stencil) {
@@ -195,6 +204,7 @@ void STDMETHODCALLTYPE hookClearDepth(ID3D11DeviceContext *ctx, ID3D11DepthStenc
     Com<ID3D11Resource> res;
     dsv->GetResource(res.put());
     const uint64_t id = (uint64_t)(uintptr_t)res.get();
+    s->depthClears++;
     /* the heaviest part of the frame ends here: the scene's depth is copied before the clear wipes it */
     if (s->tracker.clear(id, depth, (flags & D3D11_CLEAR_DEPTH) != 0)) copyDepth(*s, res.get());
   }
@@ -338,7 +348,10 @@ void attach(IDXGISwapChain *swap, ID3D11Device *device) {
   keep(g_clearDepth, swapMethod(c, vt::kClearDepthStencilView11, (void *)&hookClearDepth));
   Publisher::get().device(SH_DX_API_D3D11, s->luid);
   g_state = s;
-  log("D3D11 swapchain followed (adapter %08llx)", (unsigned long long)s->luid);
+  const bool swapped = g_omSet && g_omSetUav && g_draw && g_drawIndexed && g_drawInstanced && g_drawIndexedInstanced && g_drawAuto &&
+                       g_drawIndexedIndirect && g_drawInstancedIndirect && g_clearDepth;
+  log("D3D11 swapchain followed (adapter %08llx)%s", (unsigned long long)s->luid,
+      swapped ? "" : ": some of the context's methods could not be swapped, the depth will not be found");
 }
 
 void present(IDXGISwapChain *swap, UINT flags) {
@@ -390,6 +403,16 @@ void present(IDXGISwapChain *swap, UINT flags) {
       s->immediate->CopyResource(r->tex.get(), s->depthCopy.get());
       r->plan = plan, r->pending = true;
     }
+  }
+  /* what the tracker saw, now and then: the first thing to read when a game's depth is not found */
+  if (++s->presents == s->nextReport) {
+    const depthpick::Choice &c = s->tracker.choice();
+    log("depth tracker after %llu presents: %llu depth bindings, %llu draws, %llu depth clears, %zu surfaces; pick %ux%u format %d score %.0f%s%s "
+        "(back buffer %ux%u, format %u)",
+        (unsigned long long)s->presents, (unsigned long long)s->depthBinds, (unsigned long long)s->draws, (unsigned long long)s->depthClears,
+        s->tracker.surfaces(), c.width, c.height, (int)c.format, c.score, c.id ? "" : " (none)", c.reversed ? ", reversed Z" : "", bd.Width,
+        bd.Height, (unsigned)bd.Format);
+    s->nextReport = s->nextReport < 3600 ? s->nextReport * 5 : s->nextReport + 36000;
   }
   /* the pick for the next frame */
   s->tracker.present();
