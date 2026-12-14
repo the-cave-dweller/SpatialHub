@@ -32,7 +32,9 @@
 #include <spawn.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#ifndef _WIN32
 #include <sys/xattr.h>
+#endif
 #include <unistd.h>
 
 #include "bususuario.h"
@@ -45,7 +47,9 @@
 #include "handover.h"
 #include "aspect.h"      /* (v1.57) the shape on a 4:3 monitor */
 
-extern char **environ;
+#ifndef _WIN32
+extern char **environ;   /* (Windows: the C runtime's, from <stdlib.h>) */
+#endif
 
 #include "ajuste.h"
 #include "atajos.h"
@@ -140,6 +144,16 @@ bool leeTexto(const std::string &ruta, std::string &sal) {
   while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) sal.append(buf, n);
   std::fclose(f);
   return true;
+}
+
+/* the priority helper carries its capability (the file's security.capability); Windows has no file capabilities to miss */
+bool hasCapability(const std::string &file) {
+#ifdef _WIN32
+  (void)file;
+  return true;
+#else
+  return ::getxattr(file.c_str(), "security.capability", nullptr, 0) > 0;
+#endif
 }
 
 #if defined(HAVE_JPEG)
@@ -425,6 +439,9 @@ bool copiarAlPortapapeles(const std::string &texto, std::string *err) {
     if (r >= 0) return true;
   }
 #endif
+#ifdef _WIN32
+  if (plat::copyToClipboard(texto)) return true;   /* (M8) Windows' own clipboard */
+#endif
   pid_t pid = 0;
   const char *argv[] = {"wl-copy", "--", texto.c_str(), nullptr};
   if (posix_spawnp(&pid, "wl-copy", nullptr, nullptr, (char *const *)argv, environ) == 0) {
@@ -642,6 +659,15 @@ bool lanzarJuego(const std::string &id, std::string *err, const std::string &con
     return false;
   }
   const std::string url = "steam://rungameid/" + id;
+#ifdef _WIN32
+  /* (M8) Steam's own handler starts it, with the launch options Integraciones wrote (the hook's launcher among them when the game
+     allows it: anticheat::hookAllowed); a shortcut's 64-bit id goes the same way */
+  if (!plat::abrirDireccion(url)) {
+    if (err) *err = idioma::tr("no se pudo arrancar");
+    return false;
+  }
+  return true;
+#else
   const pid_t pid = ::fork();
   if (pid < 0) {
     if (err) *err = std::string("no se pudo arrancar: ") + std::strerror(errno);
@@ -664,6 +690,7 @@ bool lanzarJuego(const std::string &id, std::string *err, const std::string &con
   int st = 0;
   ::waitpid(pid, &st, 0);
   return true;
+#endif
 }
 
 Valores leer() {
@@ -840,11 +867,22 @@ bool descargar(int cual, std::string *err) {
   g_descarga.lista.clear();
   g_descarga.parte = destino + ".parte";
   ::unlink(g_descarga.parte.c_str());
+#ifdef _WIN32
+  /* (M8) Windows' own curl.exe (Windows 10 1803 and later), as the child that vigilarDescarga looks at */
+  pid_t pid = -1;
+  {
+    const std::string url = urlDe(cual);
+    const char *argv[] = {"curl", "-fsSL", "--max-time", "1800", "--retry", "2", "-o", g_descarga.parte.c_str(), url.c_str(), nullptr};
+    if (posix_spawnp(&pid, "curl", nullptr, nullptr, (char *const *)argv, environ) != 0) pid = -1, errno = ENOENT;
+  }
+#else
   const pid_t pid = ::fork();
+#endif
   if (pid < 0) {
     if (err) *err = std::string("no se pudo arrancar la descarga: ") + std::strerror(errno);
     return false;
   }
+#ifndef _WIN32
   if (pid == 0) {
     /* the child: curl on its own, without inheriting the terminal or anything of ours */
     const int nulo = ::open("/dev/null", O_RDWR);
@@ -853,6 +891,7 @@ bool descargar(int cual, std::string *err) {
              urlDe(cual), (char *)nullptr);
     ::_exit(127);
   }
+#endif
   g_descarga.pid = pid;
   g_descarga.fallo = false;
   g_descarga.bytes = 0;
@@ -1154,11 +1193,22 @@ bool comprobarActualizacion(std::string *err) {
   if (g_comprobacion.pid > 0) return true;
   g_comprobacion.parte = rutaActualizacion() + ".parte";
   ::unlink(g_comprobacion.parte.c_str());
+#ifdef _WIN32
+  /* (M8) curl.exe once, on the release's address (the Windows build has no shell for the two-step look) */
+  pid_t pid = -1;
+  {
+    const char *url = std::getenv("ODYSSEYVK_URL_VERSION");
+    const char *argv[] = {"curl", "-q", "-fsSL", "--max-time", "25", "-o", g_comprobacion.parte.c_str(), url ? url : kUrlLatestRelease, nullptr};
+    if (posix_spawnp(&pid, "curl", nullptr, nullptr, (char *const *)argv, environ) != 0) pid = -1, errno = ENOENT;
+  }
+#else
   const pid_t pid = ::fork();
+#endif
   if (pid < 0) {
     if (err) *err = std::string("no se pudo arrancar la comprobacion: ") + std::strerror(errno);
     return false;
   }
+#ifndef _WIN32
   if (pid == 0) {
     const int nulo = ::open("/dev/null", O_RDWR);
     if (nulo >= 0) { ::dup2(nulo, 0); ::dup2(nulo, 1); ::dup2(nulo, 2); }
@@ -1174,6 +1224,7 @@ bool comprobarActualizacion(std::string *err) {
                g_comprobacion.parte.c_str(), kUrlVersionApi, kUrlVersionRemota, (char *)nullptr);
     ::_exit(127);
   }
+#endif
   g_comprobacion.pid = pid;
   return true;
 }
@@ -10730,6 +10781,9 @@ static bool abrirConXdg(const std::string &path) {
     std::printf("[informe] would open %s\n", path.c_str());
     return true;
   }
+#ifdef _WIN32
+  const pid_t pid = plat::abrirDireccion(path) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::setsid();
@@ -10743,6 +10797,7 @@ static bool abrirConXdg(const std::string &path) {
     int stt = 0;
     ::waitpid(pid, &stt, 0);
   }
+#endif
   return pid > 0;
 }
 
@@ -10844,6 +10899,9 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
       g_captureFile = reportcapture::save(reportcapture::collect({}).text, g_captureAsked), g_captureAsked.clear();
       return !g_captureFile.empty();
     }
+#ifdef _WIN32
+    const pid_t pid = -1;   /* (M8) `spatialhub report capture` is not in the Windows program yet */
+#else
     const std::string exe = rutaProgramaPrincipal();
     const pid_t pid = ::fork();
     if (pid == 0) {
@@ -10858,11 +10916,15 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
       int stt = 0;
       ::waitpid(pid, &stt, 0);
     }
+#endif
     if (aviso) *aviso = idioma::tr(pid > 0 ? "capturando: unos segundos" : "no se pudo capturar");
     return pid > 0;
   }
   if (que == "ver-captura" && !g_captureFile.empty()) {
     if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) return true;
+#ifdef _WIN32
+    const pid_t pid = plat::abrirDireccion(g_captureFile) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
     const pid_t pid = ::fork();
     if (pid == 0) {
       ::setsid();
@@ -10876,6 +10938,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
       int stt = 0;
       ::waitpid(pid, &stt, 0);
     }
+#endif
     return pid > 0;
   }
   if (que == "quitar-captura") {
@@ -10958,6 +11021,9 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     g_browser = true;
     return true;
   }
+#ifdef _WIN32
+  const pid_t pid = plat::abrirDireccion(u) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
   const pid_t pid = ::fork();
   if (pid == 0) {
     ::setsid();
@@ -10971,6 +11037,7 @@ static bool aplicarInforme(const std::string &que, std::string *aviso) {
     int stt = 0;
     ::waitpid(pid, &stt, 0);
   }
+#endif
   g_browser = pid > 0;
   if (aviso && pid > 0 && !g_captureFile.empty())
     *aviso = idioma::trf("abierto en el navegador: arrastra {} al informe, revísalo y pulsa «Submit new issue»", {g_captureFile.substr(g_captureFile.rfind('/') + 1)});
@@ -12355,7 +12422,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       std::string helper = n > 0 ? std::string(exe, (size_t)n) : std::string();
       const size_t bar = helper.rfind("/bin/");
       helper = bar == std::string::npos ? std::string() : helper.substr(0, bar) + "/lib/odysseyvk/odysseyvk-priority";
-      if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0 && ::getxattr(helper.c_str(), "security.capability", nullptr, 0) <= 0) {
+      if (!helper.empty() && ::access(helper.c_str(), X_OK) == 0 && !hasCapability(helper)) {
         Hud::ItemPanel n2;
         n2.tipo = Hud::ItemPanel::Nota;
         n2.rotulo = idioma::tr("Sin permiso para esa prioridad: el visor va con la normal. Lo da instalar SpatialHub otra vez (el paquete de tu distribución o spatialhub update), que pide la clave.");
@@ -14497,6 +14564,9 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
         if (aviso) *aviso = idioma::trf("no se pudo empezar: {}", {err});
         return false;
       }
+#ifdef _WIN32
+      const pid_t pid = plat::abrirDireccion(url) ? 1 : -1;   /* (M8) the shell opens it with the user's program */
+#else
       const pid_t pid = ::fork();
       if (pid == 0) {
         ::setsid();
@@ -14510,6 +14580,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
         int stt = 0;
         ::waitpid(pid, &stt, 0);
       }
+#endif
       if (aviso) *aviso = idioma::trf("abierta la página de {} en tu navegador", {store});
       return true;
     }

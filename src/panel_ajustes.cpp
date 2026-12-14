@@ -55,32 +55,43 @@
 #include "wheel_capture.h"   /* (3.1.2) the wheel out of every capture the viewer may show */
 #ifdef HAVE_WAYLAND_WM
 #include "kde_corners.h"
+#endif
 #include "overlay.h"
 #include "panel_window.h"   /* (3.1) the hub in a window, and when */
-#endif
+#ifndef _WIN32
 #include "capture.h"
 #include "glimport.h"
+#endif
 #include "vkdev.h"
 #include "vkprobe.h"
 #include <cctype>
 #include <climits>
 #include <future>
 #include <fcntl.h>
+#ifndef _WIN32
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#endif
 #include "notify.h"
 #include "scaler.h"
 #include "session.h"
+#ifndef _WIN32
 #include "testsrc.h"
+#endif
 #include "vkui.h"
 #include "util.h"
 #include "viewer.h"
 #include "virtual_input.h"
+#ifdef _WIN32
+#include "plataforma.h"   /* (M8) the panel's requests between processes, through named events */
+#endif
 #include "depth.h"
 #include "weave.h"
 #include <GLFW/glfw3.h>
-#include <linux/input-event-codes.h>
+#include <linux/input-event-codes.h>   /* (Windows: src/windows/posix_include's evdev numbers, for VirtualInput) */
+#ifndef _WIN32
 #include <poll.h>
+#endif
 #include <cerrno>
 #include <csignal>
 #include <deque>
@@ -139,6 +150,33 @@ static volatile sig_atomic_t g_wakePanel = 0;   /* (v1.72) the desktop's shortcu
 static void onWakePanel(int) { g_wakePanel = 1; }
 static volatile sig_atomic_t g_taskToggle = 0;   /* (3.1.2) the launcher again, with the panel open: hide it, or show it if hidden */
 static void onTaskToggle(int) { g_taskToggle = 1; }
+/* What another process asks of an open panel: close, wake (the desktop's shortcut) or toggle (the bare launcher again). Linux sends
+   it SIGTERM, SIGUSR1 and SIGUSR2; Windows has no such signals, so the open panel listens on three named events of the session,
+   one per request and process, and a thread sets the same flags (M8) */
+#ifdef _WIN32
+enum PanelAsk { kPanelClose = 1, kPanelWake = 2, kPanelToggle = 3 };
+static std::string panelAskName(long pid, int ask) {
+  return "spatialhub-panel-" + std::to_string(pid) + (ask == kPanelClose ? "-close" : ask == kPanelWake ? "-wake" : "-toggle");
+}
+static bool askPanel(long pid, int ask) { return plat::sendSignal(panelAskName(pid, ask)); }
+static void listenPanelAsks() {
+  static void *events[3] = {plat::listenSignal(panelAskName((long)::getpid(), kPanelClose)),
+                            plat::listenSignal(panelAskName((long)::getpid(), kPanelWake)),
+                            plat::listenSignal(panelAskName((long)::getpid(), kPanelToggle))};
+  std::thread([] {
+    for (;;) {
+      const int which = plat::waitSignal(events, 3, -1);
+      if (which == 0) alCerrarPanel(0);
+      else if (which == 1) onWakePanel(0);
+      else if (which == 2) onTaskToggle(0);
+      else std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    }
+  }).detach();
+}
+#else
+enum PanelAsk { kPanelClose = SIGTERM, kPanelWake = SIGUSR1, kPanelToggle = SIGUSR2 };
+static bool askPanel(long pid, int ask) { return ::kill((pid_t)pid, ask) == 0; }
+#endif
 
 namespace {
 // Use this only for options stored in serve.conf. Row building also needs live game and depth state.
@@ -599,17 +637,17 @@ int cmdAjustes(int argc, char **argv) {
     for (int i = 0; i < argc; i++) showOnly = showOnly || std::strcmp(argv[i], "--show") == 0;
     /* (3.1.2) only the user's bare launcher (the task bar's, the menu's or the tray's entry, nothing asked) toggles: the open one hides, or
        shows again if hidden, keeping its place, page and state (task_toggle.h). Rodolfo: «si toco el ícono en la barra de tareas se oculte» */
-    if (argc == 0 && other && ::kill((pid_t)viejo, SIGUSR2) == 0) return 0;
+    if (argc == 0 && other && askPanel(viejo, kPanelToggle)) return 0;
     /* (3.1.2) `--show` (the service and other callers that mean «open it»): a shown one is left as it is, a hidden one comes back; never
        hidden by this */
     if (showOnly && other) {
-      if (otherHidden) ::kill((pid_t)viejo, SIGUSR2);
+      if (otherHidden) askPanel(viejo, kPanelToggle);
       return 0;
     }
     /* (3.1.2) a hidden one, and this launch asks for something (a page, the controller, a game's effects): it goes, and this one opens */
-    if (otherHidden && ::kill((pid_t)viejo, SIGTERM) == 0) {
+    if (otherHidden && askPanel(viejo, kPanelClose)) {
       for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);
-    } else if (other && ::kill((pid_t)viejo, SIGTERM) == 0) {   /* (v1.25) unless it is this same process, started again to move to another screen */
+    } else if (other && askPanel(viejo, kPanelClose)) {   /* (v1.25) unless it is this same process, started again to move to another screen */
       if (crashId.empty()) return 0;
       for (int k = 0; k < 40 && ::kill((pid_t)viejo, 0) == 0; k++) ::usleep(50000);   /* it closes; this one opens on the crash */
     }
@@ -661,8 +699,12 @@ int cmdAjustes(int argc, char **argv) {
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
+#ifdef _WIN32
+  listenPanelAsks();
+#else
   std::signal(SIGUSR1, onWakePanel);
   std::signal(SIGUSR2, onTaskToggle);
+#endif
   /* (v1.16) what it takes to open, step by step, in the log (Rodolfo: «optimize the opening and closing of the
      layer»): since the process started (its start in /proc, in hundredths) and from here */
   auto relojA = [] {
@@ -672,6 +714,7 @@ int cmdAjustes(int argc, char **argv) {
   };
   const double tA0 = relojA();
   double msArranque = -1.0;
+#ifndef _WIN32   /* (Windows: no /proc to read the process's start from; the steps below are timed from here) */
   {
     std::string st;
     struct timespec tb{};
@@ -683,6 +726,7 @@ int cmdAjustes(int argc, char **argv) {
         if (k == 22) msArranque = ((double)tb.tv_sec + 1e-9 * (double)tb.tv_nsec - std::atof(campo.c_str()) / (double)sysconf(_SC_CLK_TCK)) * 1000.0;
     }
   }
+#endif
   std::vector<std::pair<const char *, double>> pasos;
   auto paso = [&](const char *que) { pasos.push_back({que, relojA()}); };
   Overlay ov;
@@ -717,11 +761,16 @@ int cmdAjustes(int argc, char **argv) {
       const bool sin = marca::equipoSin3D();
       const std::string title = idioma::trf("{} no puede abrir sus ajustes en este escritorio", {marca::nombre(sin)});
       const char *body = idioma::tr("Este escritorio no deja poner nada encima de las ventanas, y el panel va así (en GNOME, por ejemplo). «spatialhub environment» dice qué funciona.");
+#ifdef _WIN32
+      (void)title, (void)body;   /* (M8) Windows always lets a window go on top: this is Wayland's */
+      const pid_t p = -1;
+#else
       const pid_t p = ::fork();
       if (p == 0) {
         ::execlp("notify-send", "notify-send", "-a", marca::nombre(sin), "-i", hubidentity::kAppId, title.c_str(), body, (char *)nullptr);
         ::_exit(127);
       }
+#endif
       if (p > 0) ::waitpid(p, nullptr, 0);
     }
     return 1;
@@ -1821,6 +1870,9 @@ int cmdAjustes(int argc, char **argv) {
     headLine.clear();
   };
   auto headStart = [&] {
+#ifdef _WIN32
+    return;   /* (M8) `spatialhub headstream` (the tracker's pose for the probe) is not in the Windows program yet */
+#else
     const std::string program = rutaProgramaPrincipal();
     int p[2];
     if (::pipe2(p, O_CLOEXEC | O_NONBLOCK) != 0) return;
@@ -1836,6 +1888,7 @@ int cmdAjustes(int argc, char **argv) {
     ::close(p[1]);
     if (headPid < 0) ::close(p[0]);
     else headFd = p[0];
+#endif
   };
   /* Run the HDR test in its own process group while the panel shows the question. */
   pid_t hdrPid = -1;
@@ -1851,6 +1904,9 @@ int cmdAjustes(int argc, char **argv) {
   };
   auto hdrStart = [&]() -> bool {
     if (hdrPid > 0) return false;
+#ifdef _WIN32
+    return false;   /* (M8) `spatialhub screentest hdr` is not in the Windows program yet */
+#else
     const std::string program = rutaProgramaPrincipal();
     const std::string outputArg = "output=" + prefs::conectorDePantalla(st.pantalla);
     const char *fake = entornoOdyssey("ODYSSEYVK_HDR_TEST_FALSA");   /* (tests: another program in its place) */
@@ -1865,6 +1921,7 @@ int cmdAjustes(int argc, char **argv) {
     }
     if (hdrPid > 0) ::setpgid(hdrPid, hdrPid);
     return hdrPid > 0;
+#endif
   };
   /* (v1.16) the appearance: the interface comes out of the pill and becomes opaque (see below) */
   double t0Aparicion = reloj();

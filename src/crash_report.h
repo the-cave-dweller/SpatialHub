@@ -185,19 +185,29 @@ struct Exit {
 inline const char *signalName(int s) {
   switch (s) {
     case SIGILL: return "SIGILL";
+#ifdef SIGTRAP   /* (Windows has neither SIGTRAP, SIGBUS nor SIGHUP) */
     case SIGTRAP: return "SIGTRAP";
+#endif
     case SIGABRT: return "SIGABRT";
+#ifdef SIGBUS
     case SIGBUS: return "SIGBUS";
+#endif
     case SIGFPE: return "SIGFPE";
     case SIGKILL: return "SIGKILL";
     case SIGSEGV: return "SIGSEGV";
     case SIGTERM: return "SIGTERM";
     case SIGINT: return "SIGINT";
+#ifdef SIGHUP
     case SIGHUP: return "SIGHUP";
+#endif
     default: return "";
   }
 }
+#ifdef _WIN32
+inline bool crashSignal(int s) { return s == SIGSEGV || s == SIGABRT || s == SIGILL || s == SIGFPE; }
+#else
 inline bool crashSignal(int s) { return s == SIGSEGV || s == SIGABRT || s == SIGBUS || s == SIGILL || s == SIGFPE || s == SIGTRAP; }
+#endif
 /* the signal that ended it: its own, or a shell's «exit 128+N» */
 inline int endingSignal(const Exit &x) {
   if (x.signaled) return x.signal;

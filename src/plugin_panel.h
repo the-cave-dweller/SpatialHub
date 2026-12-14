@@ -9,7 +9,11 @@
    SPATIALHUB_PLUGINS=0 opens none (tests that must look like before). Only preferencias.cpp includes it. */
 #pragma once
 
+#ifdef _WIN32
+#include "plataforma.h"   /* plat::loadModule (LoadLibraryExW) */
+#else
 #include <dlfcn.h>
+#endif
 
 #include <cstdio>
 #include <cstring>
@@ -106,6 +110,32 @@ inline void readLang(Loaded &p, const std::string &path) {
   }
 }
 
+/* the module's library: dlopen on Linux, LoadLibraryExW on Windows (plataforma.h) */
+inline void *openLibrary(const std::string &path, std::string &why) {
+#ifdef _WIN32
+  void *lib = plat::loadModule(path);
+  if (!lib) why = "could not load " + path;
+#else
+  void *lib = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+  if (!lib) why = ::dlerror();
+#endif
+  return lib;
+}
+inline void *librarySymbol(void *lib, const char *name) {
+#ifdef _WIN32
+  return plat::moduleSymbol(lib, name);
+#else
+  return ::dlsym(lib, name);
+#endif
+}
+inline void closeLibrary(void *lib) {
+#ifdef _WIN32
+  plat::freeModule(lib);
+#else
+  ::dlclose(lib);
+#endif
+}
+
 /* opens the panel modules of the plugins the catalogue shows here. Called once per process; `facts` decides `requires` */
 inline void open(const plugins::Facts &facts) {
   static bool done = false;
@@ -117,16 +147,17 @@ inline void open(const plugins::Facts &facts) {
     if (!item.installed || !item.shown() || !item.installed->abiOk || item.installed->manifest.panel.empty()) continue;
     const std::string path = item.installed->module(item.installed->manifest.panel);
     if (path.empty()) continue;
-    void *lib = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    std::string why;
+    void *lib = openLibrary(path, why);
     if (!lib) {
-      std::fprintf(stderr, "[plugins] %s: %s\n", item.entry.id.c_str(), ::dlerror());
+      std::fprintf(stderr, "[plugins] %s: %s\n", item.entry.id.c_str(), why.c_str());
       continue;
     }
-    auto entry = reinterpret_cast<ShpPanelEntry>(::dlsym(lib, SHP_PANEL_ENTRY_SYMBOL));
+    auto entry = reinterpret_cast<ShpPanelEntry>(librarySymbol(lib, SHP_PANEL_ENTRY_SYMBOL));
     const ShpPanelModule *m = entry ? entry(SHP_ABI_VERSION) : nullptr;
     if (!m || m->struct_size < sizeof(ShpPanelModule) || m->abi_version != SHP_ABI_VERSION || !m->rows || m->page_count == 0 || !m->pages) {
       std::fprintf(stderr, "[plugins] %s: no panel module of ABI %u in %s\n", item.entry.id.c_str(), SHP_ABI_VERSION, path.c_str());
-      ::dlclose(lib);
+      closeLibrary(lib);
       continue;
     }
     auto p = std::make_unique<Loaded>();
@@ -140,7 +171,7 @@ inline void open(const plugins::Facts &facts) {
     p->self = m->create ? m->create(&p->host) : nullptr;
     if (m->create && !p->self) {
       std::fprintf(stderr, "[plugins] %s: its panel module declined to start\n", p->id.c_str());
-      ::dlclose(lib);
+      closeLibrary(lib);
       continue;
     }
     std::fprintf(stderr, "[plugins] %s %s: %u page(s) in the hub\n", p->id.c_str(), str(m->version).c_str(), m->page_count);
