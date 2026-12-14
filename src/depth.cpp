@@ -556,6 +556,16 @@ HMODULE cudaDriver() {
 template <class F> F cudaSymbol(const char *name) {
   return cudaDriver() ? reinterpret_cast<F>(reinterpret_cast<void *>(GetProcAddress(cudaDriver(), name))) : nullptr;
 }
+/* the cards CUDA sees, by the same calls tarjetasCuda() starts with (it is empty exactly when this is 0): none under GPU-PV,
+   or with a driver that cannot start CUDA */
+int cudaDevices() {
+  const auto init = cudaSymbol<int (*)(unsigned)>("cuInit");
+  const auto count = cudaSymbol<int (*)(int *)>("cuDeviceGetCount");
+  const bool uuid = cudaSymbol<void *>("cuDeviceGetUuid_v2") || cudaSymbol<void *>("cuDeviceGetUuid");
+  int n = 0;
+  if (!init || !count || !cudaSymbol<void *>("cuDeviceGet") || !uuid || init(0) != 0 || count(&n) != 0) return 0;
+  return n > 0 ? n : 0;
+}
 
 /* Where a CUDA build of ONNX Runtime finds what its CUDA provider needs, which Linux preloads with RTLD_GLOBAL: cuDNN 9
    (CUDNN_PATH, or its installer's %ProgramFiles%\NVIDIA\CUDNN\v9.*\bin\<CUDA version>) and the CUDA runtime (CUDA_PATH\bin,
@@ -599,7 +609,9 @@ void addCudaFoldersToPath(const std::wstring &ortFolder) {
    NVIDIA's driver, a CUDA build the user put in `onnxruntime-cuda\` beside the program (Microsoft ships CUDA and DirectML in
    separate builds); else the DirectML build beside the program, which cmake/platform-windows.cmake puts there with its
    DirectML.dll (beside the program, so that the old one in System32 is never the one loaded). Without any, the converter is not
-   available, as on Linux without the library. The headers are ONNX Runtime 1.24's: an older DLL is passed over */
+   available, as on Linux without the library. The headers are ONNX Runtime 1.24's: an older DLL is passed over. The CUDA build
+   has no DirectML, so it is taken only when its CUDA provider will work: CUDA sees a card and onnxruntime_providers_cuda.dll
+   loads with what it needs (cuDNN, the CUDA runtime); otherwise the DirectML build is tried, keeping CUDA > DML > CPU */
 bool ortLoaded(std::string *why) {
   static std::once_flag once;
   static bool loaded = false;
@@ -610,13 +622,33 @@ bool ortLoaded(std::string *why) {
     std::vector<std::wstring> candidates;
     const std::wstring asked = environmentWide(L"SPATIALHUB_ORT_DIR");
     if (!asked.empty()) candidates.push_back(asked + L"\\onnxruntime.dll");
-    if (cudaDriver()) candidates.push_back(here + L"\\onnxruntime-cuda\\onnxruntime.dll");
+    const std::wstring cudaBuild = here + L"\\onnxruntime-cuda\\onnxruntime.dll";
+    if (cudaDriver()) candidates.push_back(cudaBuild);
     candidates.push_back(here + L"\\onnxruntime.dll");
     for (const std::wstring &file : candidates) {
       std::error_code ec;
       if (!fs::is_regular_file(file, ec)) continue;
       const std::wstring folder = fs::path(file).parent_path().wstring();
       if (folder != here) addCudaFoldersToPath(folder);
+      if (file == cudaBuild) {
+        std::string unusable;
+        const std::wstring provider = folder + L"\\onnxruntime_providers_cuda.dll";
+        if (cudaDevices() <= 0) {
+          unusable = "CUDA sees no card (cuInit or cuDeviceGetCount failed, as under GPU-PV)";
+        } else if (HMODULE p = LoadLibraryExW(provider.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
+          (void)p;   /* kept loaded: ONNX Runtime takes the same module when the CUDA provider is added */
+        } else {
+          unusable = utf8FromWide(provider) + " did not load (error " + std::to_string(GetLastError()) +
+                     "; cuDNN 9 or the CUDA runtime missing?)";
+        }
+        if (!unusable.empty()) {
+          said += (said.empty() ? "" : "; ") + utf8FromWide(file) + " passed over: " + unusable;
+          std::printf("[conversor] the CUDA build %s is passed over: %s; the DirectML build is tried\n", utf8FromWide(file).c_str(),
+                      unusable.c_str());
+          std::fflush(stdout);
+          continue;
+        }
+      }
       HMODULE lib = LoadLibraryExW(file.c_str(), nullptr, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
       if (!lib) {
         said += (said.empty() ? "" : "; ") + utf8FromWide(file) + " did not load (error " + std::to_string(GetLastError()) + ")";
