@@ -9005,7 +9005,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_CAPTURE
         ultimoNuevo = lastArrival = now;
 #endif
-        if (g_hazStopped < 0.0) g_haz.arrived(now, now, g_hzPanel);   /* ShaderBeam's pace: the game's own arrival */
+        /* ShaderBeam's pace: the game's own arrival. A frame with its present time is put at it, as Linux's direct frames
+           are, so the jitter of when this turn picked it up stays out of the pace */
+        if (g_hazStopped < 0.0) {
+          const double age = f.timing.presentNs ? double(sharedNow >= f.timing.presentNs ? sharedNow - f.timing.presentNs : 0) * 1e-9 : 0.0;
+          g_haz.arrived(now - age, now, g_hzPanel);
+        }
       };
       framesrc::Frame f;
       std::shared_ptr<const void> lease;
