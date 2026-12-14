@@ -414,6 +414,7 @@ add_executable(spatialhub
   src/video_previews.cpp
   src/weave.cpp          # only lensCorner (the OpenGL weave is Linux's)
   src/weft_compose.cpp
+  src/capasajenas.cpp    # other layers' state (vkBasalt, vkDaedalus): Linux's, it finds none on Windows
   src/linux/atajos.cpp   # without HAVE_SDBUS only the shortcut table and serve.conf's keys are left, which Windows shares
   src/windows/posix_compat.cpp
   src/windows/png_wic.cpp

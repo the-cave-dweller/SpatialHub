@@ -48,6 +48,9 @@ bool arranque(long pid, uint64_t &ticks) {
 
 /* vkDaedalus's menu open in some game (see capasajenas.h) */
 bool menuAbierto() {
+#ifdef _WIN32
+  return false;   /* vkDaedalus is a Linux layer */
+#else
   const char *rt = std::getenv("ODYSSEYVK_AJENAS_DIR");   /* for the tests: a folder other than $XDG_RUNTIME_DIR */
   if (!rt || !*rt) rt = std::getenv("XDG_RUNTIME_DIR");
   if (!rt || !*rt) return false;
@@ -72,6 +75,7 @@ bool menuAbierto() {
   }
   ::closedir(d);
   return abierto;
+#endif
 }
 
 /* `key = value` of a settings file (the last one there is) */
