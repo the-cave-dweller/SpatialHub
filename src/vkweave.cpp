@@ -910,8 +910,7 @@ void VkWeave::destroyFrames() {
     slot.tried.reset();
   }
   for (auto &upload : memoryUploads_) {
-    dev_->destroyImg(upload.dmaSource);
-    upload.dmaLease.reset();
+    retireCaptureSource(upload);
     if (upload.fence) vkDestroyFence(dev_->device(), upload.fence, nullptr);
     if (upload.pixels) vkUnmapMemory(dev_->device(), upload.memory);
     if (upload.stage) vkDestroyBuffer(dev_->device(), upload.stage, nullptr);
@@ -1603,12 +1602,15 @@ void VkWeave::neuralRefresh() {
 void VkWeave::pollCaptureCopies() {
   if (!dev_) return;
   for (auto &slot : directHosts_) slot.poll(dev_->device(), vkWaitForFences);
-  for (auto &upload : memoryUploads_) {
-    if (upload.dmaSource.valid() && vkGetFenceStatus(dev_->device(), upload.fence) == VK_SUCCESS) {
-      dev_->destroyImg(upload.dmaSource);
-      upload.dmaLease.reset();
-    }
-  }
+  for (auto &upload : memoryUploads_)
+    if (upload.dmaSource.valid() && vkGetFenceStatus(dev_->device(), upload.fence) == VK_SUCCESS) retireCaptureSource(upload);
+}
+
+void VkWeave::retireCaptureSource(MemoryUploadSlot &slot) {
+  if (slot.dmaBorrowed) slot.dmaSource = {};
+  else dev_->destroyImg(slot.dmaSource);
+  slot.dmaBorrowed = false;
+  slot.dmaLease.reset();
 }
 
 // A reconnect may release the producer's entire pool. Finish only submissions that still read its images.
@@ -1647,22 +1649,25 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
                        err, validCopy, host, nullptr, {});
 }
 
-static void captureOwnership(VkCommandBuffer cb, VkImage image, uint32_t family, bool acquire) {
+/* `outside`: where the image's other owner is, VK_QUEUE_FAMILY_FOREIGN_EXT for a DMA-BUF (another driver, the compositor)
+   or VK_QUEUE_FAMILY_EXTERNAL for a texture of another API on this card (the DirectX hook's, WGC's) */
+static void captureOwnership(VkCommandBuffer cb, VkImage image, uint32_t family, bool acquire,
+                             uint32_t outside = VK_QUEUE_FAMILY_FOREIGN_EXT) {
   VkImageMemoryBarrier ownership{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   ownership.image = image;
   ownership.oldLayout = ownership.newLayout = VK_IMAGE_LAYOUT_GENERAL;
   ownership.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   ownership.srcAccessMask = acquire ? 0 : VK_ACCESS_TRANSFER_READ_BIT;
   ownership.dstAccessMask = acquire ? VK_ACCESS_TRANSFER_READ_BIT : 0;
-  ownership.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_FOREIGN_EXT : family;
-  ownership.dstQueueFamilyIndex = acquire ? family : VK_QUEUE_FAMILY_FOREIGN_EXT;
+  ownership.srcQueueFamilyIndex = acquire ? outside : family;
+  ownership.dstQueueFamilyIndex = acquire ? family : outside;
   vkCmdPipelineBarrier(cb, acquire ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
                        acquire ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                        0, 0, nullptr, 0, nullptr, 1, &ownership);
 }
 VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, int stride, VkFormat format, std::string *err,
                                             const std::function<bool()> &validCopy, const directupload::Region *host,
-                                            VkImg *dma, std::shared_ptr<const void> dmaLease) {
+                                            VkImg *dma, std::shared_ptr<const void> dmaLease, const CaptureExternal *external) {
   pollCaptureCopies();
   directupload::ReadSlot *lease = nullptr;
   if (host) for (auto &slot : directHosts_) if (slot.buffer.region.get() == host) lease = &slot;
@@ -1733,12 +1738,15 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
   reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
   if (dma) {
-    captureOwnership(cb, dma->img, dev_->queueFamily(), true);
+    /* a DMA-BUF always changes hands with the foreign family; a frame source's texture when it says so (sourceFromFrame) */
+    const bool handOver = !external || external->ownership;
+    const uint32_t outside = external ? external->family : VK_QUEUE_FAMILY_FOREIGN_EXT;
+    if (handOver) captureOwnership(cb, dma->img, dev_->queueFamily(), true, outside);
     VkImageCopy copy{};
     copy.srcSubresource = copy.dstSubresource = reg.imageSubresource;
     copy.extent = reg.imageExtent;
     vkCmdCopyImage(cb, dma->img, VK_IMAGE_LAYOUT_GENERAL, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    captureOwnership(cb, dma->img, dev_->queueFamily(), false);
+    if (handOver) captureOwnership(cb, dma->img, dev_->queueFamily(), false, outside);
   } else {
     if (lease) lease->buffer.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), true, VK_ACCESS_TRANSFER_READ_BIT);
     vkCmdCopyBufferToImage(cb, lease ? lease->buffer.handle : upload->stage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
@@ -1753,6 +1761,14 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   submit.commandBufferCount = 1;
   submit.pCommandBuffers = &cb;
+  /* a frame source's copy starts once the producer's card has written the texture: its shared fence, a timeline semaphore */
+  VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+  const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  if (external && external->wait) {
+    timeline.waitSemaphoreValueCount = 1, timeline.pWaitSemaphoreValues = &external->waitValue;
+    submit.pNext = &timeline;
+    submit.waitSemaphoreCount = 1, submit.pWaitSemaphores = &external->wait, submit.pWaitDstStageMask = &waitStage;
+  }
   // Rendering and frame generation use this same queue, so their reads follow the copy without a CPU wait.
   result = vkQueueSubmit(dev_->queue(), 1, &submit, upload->fence);
   if (result != VK_SUCCESS) {
@@ -1763,6 +1779,7 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
   if (lease) lease->fence = upload->fence;
   if (dma) {
     upload->dmaSource = *dma;
+    upload->dmaBorrowed = external != nullptr;
     *dma = {};
     upload->dmaLease = std::move(dmaLease);
   }
@@ -1824,6 +1841,21 @@ VkWeave::MemoryUpload VkWeave::sourceFromDma(const GpuFrame &f, std::shared_ptr<
   MemoryUpload uploaded = uploadCapture(nullptr, f.w, f.h, f.stride, format, err, {}, nullptr, &img, std::move(lease));
   dev_->destroyImg(img);
   return uploaded;
+}
+
+VkWeave::MemoryUpload VkWeave::sourceFromFrame(const framesrc::Frame &f, std::shared_ptr<const void> lease, std::string *err) {
+  if (!f.image || !f.width || !f.height || f.format == VK_FORMAT_UNDEFINED) {
+    if (err) *err = "a frame source gave a frame without an image";
+    return MemoryUpload::Failed;
+  }
+  pollCaptureCopies();
+  if (std::all_of(memoryUploads_.begin(), memoryUploads_.end(), [](const auto &slot) { return slot.dmaSource.valid(); }))
+    return MemoryUpload::Busy;
+  VkImg borrowed{};
+  borrowed.img = f.image, borrowed.view = f.view, borrowed.w = (int)f.width, borrowed.h = (int)f.height, borrowed.imported = true;
+  CaptureExternal external;
+  external.wait = f.wait, external.waitValue = f.waitValue, external.ownership = f.acquireFromExternal;
+  return uploadCapture(nullptr, (int)f.width, (int)f.height, (int)f.width * 4, f.format, err, {}, nullptr, &borrowed, std::move(lease), &external);
 }
 
 bool VkWeave::sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err) {
