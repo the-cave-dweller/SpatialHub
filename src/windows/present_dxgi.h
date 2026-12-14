@@ -96,8 +96,9 @@ public:
   /* Before drawing a frame: the swapchain is ready for one more (its frame-latency object). Mailbox and tearing do not block.
      False: it was not ready within `timeoutMs` */
   bool waitTurn(uint32_t timeoutMs, presentpacing::Mode mode);
-  /* Before drawing into `slot`: waits (on the processor, 100 ms at most) until D3D11's copy of the slot's previous frame is
-     done, and gives the value the frame's submit signals. 0: the copy did not finish (lost() is set) */
+  /* Before drawing into `slot`: waits (on the processor) until D3D11's copy of the slot's previous frame is done, and gives
+     the value the frame's submit signals. A late copy on a healthy device is waited for (2 s at most); 0: the device was
+     removed, or the copy never finished (lost() is set) */
   uint64_t beginFrame(uint32_t slot);
   /* After the submit that signals `value`: D3D11 waits for it on the card, copies `slot` into the back buffer and presents.
      `id`: the caller's number for this present (VkWeave's present id), for waitShown and done. `weaving`: never tears.

@@ -288,7 +288,7 @@ struct Presenter::Impl {
   presentpacing::RefreshClock clock;
   std::string adapterName;
   bool tearingSupport = false, swapchainTearing = false;
-  bool lostNow = false, styled = false, layeredNow = false, clickNow = false, timerPeriod = false;
+  bool lostNow = false, styled = false, layeredNow = false, clickNow = false, timerPeriod = false, saidStall = false;
   double modeHz = 0.0;
   uint32_t saidWidth = 0, saidHeight = 0;
 
@@ -640,9 +640,14 @@ struct Presenter::Impl {
     return true;
   }
 
-  void dropRing() {
+  bool removed() const { return device && device->GetDeviceRemovedReason() != S_OK; }
+
+  /* `wait`: false when the device was removed (its copies will never finish, and its fence means nothing) */
+  void dropRing(bool wait = true) {
     step("dropping the ring");
-    if (!waitCopies(ring.lastCopy(), 500)) say("D3D11 had not finished copying the ring after 500 ms: the textures go anyway");
+    if (wait && !waitCopies(ring.lastCopy(), 500)) say("D3D11 had not finished copying the ring after 500 ms: the textures go anyway");
+    /* waited for (or given up on) once: a second dropRing (closeDevice after a resize's) does not wait on the same values */
+    ring.reset(ring.count());
     for (uint32_t i = 0; i < presentpacing::Ring::kMost; i++) {
       if (haveVulkan) {
         if (views[i]) fn.destroyView(vk.device, views[i], nullptr);
@@ -666,7 +671,7 @@ struct Presenter::Impl {
   /* all of D3D11 (a lost device, or the end); Vulkan's images and semaphore with it */
   void closeDevice() {
     step("closing the device");
-    dropRing();
+    dropRing(!removed());
     dropVulkanSemaphore();
     releaseSwapchain();
     for (Timing &t : timing) t.disjoint.clear(), t.begin.clear(), t.end.clear(), t.pending = false;
@@ -906,15 +911,29 @@ uint64_t Presenter::beginFrame(uint32_t slot) {
   if (!s.copyFence || s.lostNow || slot >= s.ringCount) return 0;
   step("the copy fence's wait");
   const presentpacing::Ring::Turn t = s.ring.turn(slot);
-  if (!s.waitCopies(t.reuse, 100)) {
-    s.w.stalls++;
-    const HRESULT removed = s.device ? s.device->GetDeviceRemovedReason() : S_OK;
-    say("D3D11 did not finish copying ring texture %u (fence value %llu) in 100 ms%s: the presenter is made again", slot,
-        (unsigned long long)t.reuse, removed != S_OK ? " (the device was removed)" : "");
-    s.lostNow = true;
-    return 0;
+  if (s.waitCopies(t.reuse, 100)) return t.signal;
+  /* The copy waited for is a few frames old and Vulkan's part of it is long done: it is late only because the card starved
+     D3D11's context (the normal scheduling class under a game, GPU-PV) or DWM still holds the back buffer (a sleeping
+     display). Only a removed device is lost; otherwise the copy will finish, and the wait goes on, 2 s at most */
+  s.w.stalls++;
+  const int64_t t0 = qpcNow();
+  int waitedMs = 100;
+  bool copied = false;
+  while (!s.removed() && waitedMs < 2000 && !(copied = s.waitCopies(t.reuse, 100))) waitedMs += 100;
+  if (copied) {
+    if (!s.saidStall) {
+      s.saidStall = true;
+      say("D3D11 took %.0f ms to copy ring texture %u (fence value %llu); the device is fine, so the presenter waited for it "
+          "(stalls are counted in the report line from now on)",
+          100.0 + qpcSeconds(qpcNow() - t0) * 1000.0, slot, (unsigned long long)t.reuse);
+    }
+    return t.signal;
   }
-  return t.signal;
+  const bool gone = s.removed();
+  say("D3D11 did not finish copying ring texture %u (fence value %llu) %s: the presenter is made again", slot,
+      (unsigned long long)t.reuse, gone ? "and the device was removed" : "in 2 s");
+  s.lostNow = true;
+  return 0;
 }
 
 bool Presenter::present(uint32_t slot, uint64_t value, uint64_t id, Mode mode, bool weaving) {
