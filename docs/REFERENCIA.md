@@ -951,6 +951,15 @@ abierto sobre un juego: un clic fuera de él lo cierra y devuelve el control, sa
 pin a la izquierda de su nombre: fijado, se queda encima y un clic en el juego solo le devuelve el
 ratón y el teclado.
 
+## Pantallas lado a lado y solicitudes de soporte
+
+Si el menú de tu monitor, televisor, proyector o visor ofrece SBS, puedes probar las
+[cartas de pantalla y el estudio de Depth3D](research/sbs/README.md) sin abrir un juego.
+Algunas pantallas aceptan SBS aunque SpatialHub las clasifique como normales.
+Usa la [plantilla manual para solicitar soporte](research/sbs/MONITOR-REQUEST.md)
+si falta el botón, aparece otra pantalla o prefieres compartir solo los datos que escribas.
+Los pasos de lente y cámara que siguen son específicos de la prueba de SpatialLabs.
+
 ## Otros monitores 3D sin gafas
 
 El Odyssey 3D es con el que se hizo y se prueba esto. El Acer SpatialLabs 27 lleva la misma plataforma (Simulated Reality) y el programa lo
@@ -958,8 +967,10 @@ reconoce, pero **nadie lo ha probado todavía**: es candidato y se trata como un
 
 1. `spatialhub displays`. Debajo de tu monitor tiene que decir *Acer SpatialLabs 27 (ACR000n), its 3D can be tried*. Si no lo dice, o dice que el
    tamaño del píxel no cuadra, manda solo el informe del paso 2.
-2. El informe: abre el panel de ajustes (`spatialhub settings`), elige el monitor arriba y pulsa **Portar el 3D de este monitor**, el botón junto al del informe de
-   fallos. Se abre GitHub con el EDID de tu monitor y sus aparatos USB escritos, sin números de serie; lo lees y lo envías.
+2. En `spatialhub settings`, elige el monitor y pulsa **Portar el 3D de este monitor** junto al botón de informar de un error.
+   Comprueba el nombre y el conector. **Al abrir el borrador ya compartes datos con GitHub**, que pueden incluir
+   el número de serie de la pantalla y otros dispositivos USB. Usa la [plantilla manual](research/sbs/MONITOR-REQUEST.md)
+   para elegir qué compartes. Si prefieres el informe automático, confirma en los siguientes 12 segundos y revísalo antes de publicarlo.
 3. `spatialhub ctl lens info` pregunta a la placa de la lente quién es. No cambia nada en el monitor. Añade lo que diga al informe, sin los renglones
    `ChipID` y `SEChipID`, que son de tu unidad.
 4. Desde aquí es una prueba, por tu cuenta. Ajustes → Programa → **Probar el 3D de este monitor (sin confirmar)**, o `probar_3d = si` en

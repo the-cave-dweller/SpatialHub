@@ -1,0 +1,5 @@
+{"size": [320, 200], "mean_abs_difference": 0.0, "textured": 216, "matched": 216, "verdict": "near-identical"}
+{"size": [320, 200], "mean_abs_difference": 85.55, "textured": 216, "matched": 216, "verdict": "flat-or-uniform-shift", "aligned": 216, "horizontal_spread": 0.0, "shifted": 216, "shifted_regions": 16}
+{"size": [320, 200], "mean_abs_difference": 85.31, "textured": 216, "matched": 216, "verdict": "inconclusive", "aligned": 0}
+{"size": [320, 200], "mean_abs_difference": 85.45, "textured": 216, "matched": 0, "verdict": "inconclusive"}
+{"size": [320, 200], "mean_abs_difference": 64.16, "textured": 216, "matched": 216, "verdict": "stereo-like", "aligned": 216, "horizontal_spread": 14.0, "shifted": 162, "shifted_regions": 12}

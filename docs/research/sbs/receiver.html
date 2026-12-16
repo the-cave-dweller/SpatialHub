@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:">
+<title>Prueba de pantalla SBS · SpatialHub</title>
+<style>
+*{box-sizing:border-box}
+body{background:#10141b;color:#eaf0f9;font:16px/1.5 system-ui,sans-serif;margin:0}
+main{max-width:1100px;padding:clamp(15px,4vw,40px);margin:auto}
+header,nav,.row{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+header{font-size:13px;color:#9eaec2;letter-spacing:.02em}
+h1{font-size:clamp(23px,4vw,36px);letter-spacing:-.035em;font-weight:600;line-height:1.2;margin:22px 0 8px}
+p{margin:0;color:#c1cee1;max-width:78ch}
+nav{margin:22px 0 14px}
+fieldset{margin:0;padding:0;border:none;display:flex;gap:8px;flex-wrap:wrap;min-width:0}
+button,select,label{font:inherit;font-size:15px;min-height:44px;display:inline-flex;gap:6px;align-items:center}
+button,select{border-radius:10px;border:1px solid #445470;padding:9px 14px;background:#1b2533;color:#eaf0f9;cursor:pointer}
+button[aria-pressed=true],#show{background:#b5e7ff;border-color:#b5e7ff;color:#0d2632}
+button[aria-pressed=true]:before{content:"✓";font-weight:700}
+input{accent-color:#b5e7ff;width:18px;height:18px}
+output,small{font-size:14px;color:#bbc9dd;font-variant-numeric:tabular-nums}
+canvas{width:100%;display:block;background:#0c1015}
+canvas:fullscreen{width:100vw;height:100vh;object-fit:contain;cursor:none;background:black}
+.row{margin:13px 0}
+b{color:#f6f9ff}
+#alert{color:#ffce89;font-size:14px}
+.guide{border-top:1px solid #374255;padding-top:16px;margin-top:12px}
+</style>
+<main>
+<header><b>SpatialHub</b><span>Diagnóstico de pantalla · Solo local</span></header>
+<h1>Comprueba qué ve cada ojo</h1>
+<p>Selecciona el formato que acepta la pantalla y activa el mismo modo 3D en el receptor. La prueba mantiene tu resolución y frecuencia actuales.</p>
+<nav aria-label="Señal de prueba">
+<fieldset aria-label="Formato">
+<button id="half" aria-pressed="true">Half SBS</button><button id="full" aria-pressed="false">Full SBS</button>
+</fieldset>
+<label>Altura <select id="size"><option value="720">720p</option><option selected value="1080">1080p</option><option value="2160">2160p</option></select></label>
+<label><input type="checkbox" id="swap">Intercambiar ojos</label>
+</nav>
+<canvas id="card" role="img" aria-label="Patrón de alineación para los ojos izquierdo y derecho"></canvas>
+<div class="row"><output id="report" aria-live="polite"></output>
+<fieldset aria-label="Prueba"><button id="save">Guardar PNG</button><button id="show">Pantalla completa</button></fieldset></div>
+<p id="alert" role="status"></p>
+<div class="guide">
+<p><b>Comprueba un ojo a la vez.</b> Con el izquierdo debes ver L y con el derecho R. El aro central debe verse circular y la cruz debe coincidir en ambos ojos. Si el aro se ve ovalado, revisa el formato. Si se cortan las esquinas, revisa la escala.</p>
+<p style="margin-top:10px">Esta carta comprueba el orden y la proporción de las vistas. No mide la profundidad del juego. Pulsa Esc o toca la carta para salir de pantalla completa.</p>
+</div>
+</main>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const canvas = el("card");
+const pen = canvas.getContext("2d", {alpha:false});
+let full = false;
+
+// Draw both eyes in the same virtual 16:9 geometry. A half-width transport
+// compresses the x axis exactly once. The receiver should undo that scaling.
+function base(eyeWidth) {
+  pen.save();
+  pen.beginPath(); pen.rect(0,0,eyeWidth,canvas.height); pen.clip();
+  pen.scale(eyeWidth/1920,canvas.height/1080);
+  pen.fillStyle="#0b1018";
+  pen.fillRect(0,0,1920,1080);
+  pen.strokeStyle="#233341";
+  pen.lineWidth=2;
+  pen.beginPath();
+  for(let x=0;x<=1920;x+=120) {pen.moveTo(x,0);pen.lineTo(x,1080)}
+  for(let y=60;y<=1020;y+=120) {pen.moveTo(0,y);pen.lineTo(1920,y)}
+  pen.stroke();
+  pen.strokeStyle="#90a5b6";
+  pen.lineWidth=4;
+  pen.strokeRect(26,26,1868,1028);
+  for(const x of [30,1890]) for(const y of [30,1050]) {
+    pen.lineWidth=10;
+    pen.strokeStyle="#e5edf4";
+    pen.beginPath();
+    pen.moveTo(x+(x<960?90:-90),y);pen.lineTo(x,y);pen.lineTo(x,y+(y<540?90:-90));pen.stroke();
+  }
+  for(const r of [105,305]){
+    pen.beginPath();pen.arc(960,540,r,0,2*Math.PI);
+    pen.lineWidth=6;pen.strokeStyle="#eff5fb";pen.stroke();
+  }
+  pen.fillStyle="#edf3f9";
+  pen.fillRect(956,470,8,140);
+  pen.fillRect(890,536,140,8);
+  pen.textAlign="center";
+  pen.textBaseline="middle";
+  pen.font="600 56px sans-serif";
+  pen.fillText(full?"FULL SBS":"HALF SBS",960,135);
+  pen.font="42px sans-serif";
+  pen.fillText(canvas.width+" × "+canvas.height,960,947);
+  pen.restore();
+  // Match the raster exactly across eyes, including anti-aliased edges.
+  pen.drawImage(canvas,0,0,eyeWidth,canvas.height,eyeWidth,0,eyeWidth,canvas.height);
+}
+function marker(slot,left,eyeWidth){
+  pen.save();
+  pen.translate(slot*eyeWidth,0);
+  pen.scale(eyeWidth/1920,canvas.height/1080);
+  pen.textAlign="center";pen.textBaseline="middle";
+  pen.fillStyle=left ? "#6ce8e8" : "#ffc779";
+  pen.font="bold 152px sans-serif";
+  pen.fillText(left?"L":"R",left?360:1560,540);
+  pen.restore();
+}
+function update(){
+  const h=Number(el("size").value);
+  const eyeWidth=h/9*(full?16:8);
+  const swap=el("swap").checked;
+  canvas.width=eyeWidth*2;canvas.height=h;
+  base(eyeWidth);marker(0,!swap,eyeWidth);marker(1,swap,eyeWidth);
+  el("half").setAttribute("aria-pressed",String(!full));
+  el("full").setAttribute("aria-pressed",String(full));
+  el("report").textContent=canvas.width+" × "+h+" en total · "+eyeWidth+" × "+h+" por ojo · "+(swap?"R / L":"L / R");
+  const pixels=[screen.width,screen.height].map(x=>Math.round(x*window.devicePixelRatio));
+  el("alert").textContent=pixels[0]===canvas.width && pixels[1]===h ?
+   "El tamaño estimado coincide. Confirma la señal en el menú de la pantalla." :
+   "La pantalla y el patrón pueden tener tamaños distintos. Para comprobar la señal exacta, muestra el PNG a tamaño real en un receptor compatible.";
+}
+el("half").onclick=()=>{full=false;update()};
+el("full").onclick=()=>{full=true;update()};
+el("size").onchange=update;el("swap").onchange=update;
+el("show").onclick=async()=>{
+  try{await canvas.requestFullscreen()} catch(e){el("alert").textContent="Pantalla completa no disponible. Puedes guardar el patrón en PNG."}
+};
+canvas.onclick=()=>{if(document.fullscreenElement) document.exitFullscreen()};
+el("save").onclick=()=>{
+  const file="sbs-"+(full?"full":"half")+"-"+canvas.width+"x"+canvas.height+"-"+(el("swap").checked?"rl":"lr")+".png";
+  canvas.toBlob(blob=>{
+    if(!blob){el("alert").textContent="No se pudo guardar el patrón.";return}
+    const a=document.createElement("a");
+    a.href=URL.createObjectURL(blob);a.download=file;a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+  },"image/png");
+};
+update();
+</script>
+</html>

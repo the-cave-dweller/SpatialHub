@@ -1,0 +1,68 @@
+Depth3D.fx ae9cf20f09a99975df91045dd82e657f29a67a15195834fd008283e3690322d9
+ReShade.fxh 6dabfbbaf968c3871905d2ea17f96572ff7b1cec01310b5d0e5252b66b30174f
+ReShadeUI.fxh 78adf672df47460297eb9fe6dd238d2aafa24510b52b84feb1a745dff70eb901
+Profile 65a8a1bcc78dc4b1664d113fb642d0ab0287dc065b8e1bd2d0c045ed9f611d5a
+SpatialHub d15e793bd811e757c0dc7e7a13d3388ded36547e
+depth=1 compute=0 controls=26
+Divergence = 25
+ZPD = 0.025
+Auto_Balance_Ex = 0
+ZPD_Boundary = 0
+View_Mode = 0
+Custom_Sidebars = 1
+Performance_Mode = 0
+Depth_Map = 0
+Depth_Map_Adjust = 7.5
+Offset = 0
+Depth_Detection = 0
+Depth_Map_Flip = 0
+Depth_View = 0
+WP = 0
+Weapon_Adjust = 0 0 0
+FPSDFIO = 0
+Eye_Fade_Reduction_n_Power = 0 0
+Weapon_ZPD_Boundary = 0
+HUD_Adjust = 0 0.5
+Stereoscopic_Mode = 0
+Perspective = 0
+Theater_Mode = 0
+Eye_Swap = 0
+Cursor_Type = 0
+Cursor_SC = 1 2
+Cursor_Lock = 0
+width=1920 modules=5 warnings=
+texture BackBufferTex COLOR 1x1
+texture DepthBufferTex DEPTH 1x1
+texture texDM  1920x1080
+texture texzBuffer  1920x1080
+texture texLum  128x128
+pass Depth3D DepthBuffer E__PostProcessVS E__DepthMap
+pass Depth3D zbufferLM E__PostProcessVS E__zBuffer
+pass Depth3D AverageLuminance E__PostProcessVS E__Average_Luminance
+pass Depth3D StereoOut E__PostProcessVS E__Out
+1920-E__Average_Luminance.spv 135728 bytes
+1920-E__DepthMap.spv 135708 bytes
+1920-E__Out.spv 135696 bytes
+1920-E__PostProcessVS.spv 135880 bytes
+1920-E__zBuffer.spv 135704 bytes
+width=3840 modules=5 warnings=
+texture BackBufferTex COLOR 1x1
+texture DepthBufferTex DEPTH 1x1
+texture texDM  3840x2160
+texture texzBuffer  3840x2160
+texture texLum  128x128
+pass Depth3D DepthBuffer E__PostProcessVS E__DepthMap
+pass Depth3D zbufferLM E__PostProcessVS E__zBuffer
+pass Depth3D AverageLuminance E__PostProcessVS E__Average_Luminance
+pass Depth3D StereoOut E__PostProcessVS E__Out
+3840-E__Average_Luminance.spv 135728 bytes
+3840-E__DepthMap.spv 135708 bytes
+3840-E__Out.spv 135696 bytes
+3840-E__PostProcessVS.spv 135880 bytes
+3840-E__zBuffer.spv 135704 bytes
+All ten effect modules validated
+llvmpipe (LLVM 23.1.5, 256 bits) 1920x1080
+llvmpipe (LLVM 23.1.5, 256 bits) 3840x2160
+Checker 26897fbd43453dc4fb0763a312f01cc0b8dcc58212e4a816f023249249799451
+Compiler g++ 16.2.1
+Validator SPIRV-Tools v2026.4, Vulkan 1.3 target

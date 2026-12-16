@@ -912,6 +912,15 @@ the same while it is open over a game: a click outside it closes it and returns 
 pin it with the pin left of its name: pinned, it stays on top and a click on the game just gives the
 game the mouse and keyboard back.
 
+## Side-by-side displays and support requests
+
+For a TV, projector, headset or monitor with an SBS mode, start with the
+[receiver patterns and Depth3D study](research/sbs/README.md). These are offline tests.
+A screen may accept SBS through its own menu even when SpatialHub lists it as a normal display.
+Use the [manual monitor request](research/sbs/MONITOR-REQUEST.md) if the button is missing,
+the wrong display appears or you prefer to share only the results you enter yourself.
+The lens and camera steps below are specific to the SpatialLabs trial.
+
 ## Other glasses-free monitors
 
 The Odyssey 3D is the one this was made and tested with. The Acer SpatialLabs 27 carries the same platform (Simulated Reality) and the program
@@ -919,8 +928,10 @@ recognises it, but **nobody has tried it yet**: it is a candidate, treated as a 
 
 1. `spatialhub displays`. Under your monitor it has to say *Acer SpatialLabs 27 (ACR000n), its 3D can be tried*. If it does not, or it says that
    the pixel size does not match, send only the report of step 2.
-2. The report: open the settings panel (`spatialhub settings`), choose the monitor at the top and press **Port this monitor's 3D**, the button next to the bug
-   report's. GitHub opens with your monitor's EDID and its USB devices written, without serial numbers; you read it and send it.
+2. In `spatialhub settings`, select the monitor and press **Port this monitor's 3D** next to the bug report button.
+   Check the name and connector. **Opening the draft shares data with GitHub**, potentially including a display
+   serial number and unrelated USB devices. Use the [manual form](research/sbs/MONITOR-REQUEST.md) to choose
+   what to share. If you prefer the automatic report, confirm within 12 seconds and review it before posting.
 3. `spatialhub ctl lens info` asks the lens board who it is. It changes nothing in the monitor. Add its output to the report, without the
    `ChipID` and `SEChipID` lines, which are your unit's.
 4. From here on it is a trial, at your own risk. Settings → Program → **Try this monitor's 3D (unconfirmed)**, or `probar_3d = si` in

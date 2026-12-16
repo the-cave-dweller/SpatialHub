@@ -1,0 +1,245 @@
+{
+  "geometry": [
+    {
+      "layout": "half",
+      "swap": false,
+      "input_eye": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "eye": [
+        960,
+        1080
+      ]
+    },
+    {
+      "layout": "half",
+      "swap": true,
+      "input_eye": [
+        1920,
+        1080
+      ],
+      "output": [
+        1920,
+        1080
+      ],
+      "eye": [
+        960,
+        1080
+      ]
+    },
+    {
+      "layout": "full",
+      "swap": false,
+      "input_eye": [
+        1920,
+        1080
+      ],
+      "output": [
+        3840,
+        1080
+      ],
+      "eye": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "layout": "full",
+      "swap": true,
+      "input_eye": [
+        1920,
+        1080
+      ],
+      "output": [
+        3840,
+        1080
+      ],
+      "eye": [
+        1920,
+        1080
+      ]
+    },
+    {
+      "layout": "half",
+      "swap": false,
+      "input_eye": [
+        3840,
+        2160
+      ],
+      "output": [
+        3840,
+        2160
+      ],
+      "eye": [
+        1920,
+        2160
+      ]
+    },
+    {
+      "layout": "half",
+      "swap": true,
+      "input_eye": [
+        3840,
+        2160
+      ],
+      "output": [
+        3840,
+        2160
+      ],
+      "eye": [
+        1920,
+        2160
+      ]
+    },
+    {
+      "layout": "full",
+      "swap": false,
+      "input_eye": [
+        3840,
+        2160
+      ],
+      "output": [
+        7680,
+        2160
+      ],
+      "eye": [
+        3840,
+        2160
+      ]
+    },
+    {
+      "layout": "full",
+      "swap": true,
+      "input_eye": [
+        3840,
+        2160
+      ],
+      "output": [
+        7680,
+        2160
+      ],
+      "eye": [
+        3840,
+        2160
+      ]
+    }
+  ],
+  "depth_map": {
+    "0": {
+      "near_is_closer": false,
+      "sky": 0.016666666666666666,
+      "nearest": 0.02477726904576935
+    },
+    "1": {
+      "near_is_closer": true,
+      "sky": 0.9999999999999969,
+      "nearest": 0.04844861021331608
+    }
+  },
+  "transport": {
+    "sample_sha256": "88e7607a6f520c89aa60bc5dab830c366884260c536fa4fa344cf97618e99d05",
+    "frames": [
+      {
+        "index": 0,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 95.59,
+        "textured": 23,
+        "matched": 3,
+        "verdict": "inconclusive"
+      },
+      {
+        "index": 1,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 93.76,
+        "textured": 21,
+        "matched": 3,
+        "verdict": "inconclusive"
+      },
+      {
+        "index": 2,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 94.72,
+        "textured": 23,
+        "matched": 2,
+        "verdict": "inconclusive"
+      },
+      {
+        "index": 3,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 92.34,
+        "textured": 23,
+        "matched": 2,
+        "verdict": "inconclusive"
+      },
+      {
+        "index": 4,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 93.98,
+        "textured": 22,
+        "matched": 2,
+        "verdict": "inconclusive"
+      },
+      {
+        "index": 5,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 94.7,
+        "textured": 23,
+        "matched": 2,
+        "verdict": "inconclusive"
+      },
+      {
+        "index": 6,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 94.79,
+        "textured": 23,
+        "matched": 3,
+        "verdict": "inconclusive"
+      },
+      {
+        "index": 7,
+        "full_luma_roundtrip": true,
+        "size": [
+          480,
+          270
+        ],
+        "mean_abs_difference": 91.01,
+        "textured": 22,
+        "matched": 2,
+        "verdict": "inconclusive"
+      }
+    ]
+  }
+}

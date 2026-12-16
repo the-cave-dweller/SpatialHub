@@ -1,0 +1,10 @@
+# Research profile for SpatialHub 3.5.4 and Depth3D.fx 2.0.7.
+# Load in an isolated flat viewer with depth. Keep game injection off.
+# Requires a separate SBS receiver. Never apply a second stereo transform.
+puestos = 1
+effects = Depth3D
+effectRoute[Depth3D] = viewer
+Depth3D.Stereoscopic_Mode = 0
+Depth3D.Depth_Map = 1
+Depth3D.Eye_Swap = 0
+Depth3D.Theater_Mode = 0
