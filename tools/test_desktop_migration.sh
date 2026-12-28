@@ -16,9 +16,16 @@ helper="$prefix/lib/odysseyvk/desktop-migration.sh"
 mkdir -p "$apps" "$state" "${unit%/*}" "${pin%/*}" "$XDG_RUNTIME_DIR" "$prefix"/{bin,lib/odysseyvk,share/odysseyvk/launchers} "$work/old/bin"
 cp "$repo/tools/desktop-migration.sh" "$helper"
 cp "$repo"/{spatialhub,odysseyvk,odysseyvk-play}.desktop "$prefix/share/odysseyvk/launchers/"
-cp "$(command -v sleep)" "$prefix/bin/spatialhub"
-cp /usr/bin/true "$prefix/bin/spatialhub-panel"
-cp /usr/bin/false "$work/old/bin/spatialhub-panel"
+# The running-service check compares /proc/$pid/exe with this exact file.
+# A renamed sleep fails on systems that dispatch coreutils by executable name.
+cc -x c -o "$prefix/bin/spatialhub" - <<'EOF'
+#include <unistd.h>
+int main(void) { sleep(90); return 0; }
+EOF
+printf '#!/bin/sh\nexit 0\n' > "$work/panel"
+printf '#!/bin/sh\nexit 1\n' > "$work/old/bin/spatialhub-panel"
+chmod +x "$work/panel" "$work/old/bin/spatialhub-panel"
+cp "$work/panel" "$prefix/bin/spatialhub-panel"
 printf '#!/bin/sh\necho "%s"\n' '$TEST_PID' > "$work/old/bin/systemctl"
 chmod +x "$work/old/bin/systemctl"
 export PATH="$work/old/bin:$PATH"
@@ -68,7 +75,7 @@ expect_failure bash "$helper" --verify
 rm "$state/panel.pid"
 export TEST_PID=$$
 expect_failure bash "$helper" --running
-"$prefix/bin/spatialhub" 90 &
+"$prefix/bin/spatialhub" &
 child=$!
 export TEST_PID=$child
 bash "$helper" --running
@@ -77,7 +84,7 @@ expect_failure bash "$helper" --running
 rm "$state/hub"
 echo stale >> "$prefix/bin/spatialhub-panel"
 expect_failure bash "$helper" --verify
-cp /usr/bin/true "$prefix/bin/spatialhub-panel"
+cp "$work/panel" "$prefix/bin/spatialhub-panel"
 bash "$helper" --restore
 for name in spatialhub odysseyvk odysseyvk-play; do cmp "$work/$name.original" "$apps/$name.desktop"; done
 echo 3 > "$pin"
