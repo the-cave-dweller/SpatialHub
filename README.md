@@ -42,7 +42,7 @@ It uses the game's depth when available or estimates it with a compatible model.
 
 ## Update
 
-Close the old panel, then run `spatialhub update` in a terminal. Use `odysseyvk actualizar` on 2.5.
+Close the old panel, then run `spatialhub update` in a terminal. Use `odysseyvk actualizar` on 2.2 or 2.5.
 Reopen the panel and run `spatialhub --version` to confirm the installed version. Your calibration, game profiles and shortcuts stay in place.
 
 - **Native packages** use your distribution's package manager. Updaters through 2.6.29 may install only the core. Restore the optional Qt editor with `spatialhub plugin install-workshop`.
@@ -157,6 +157,8 @@ Settings opens with **First steps** that say what works on your monitor.
 ## Install
 
 SpatialHub runs on **x86-64 Linux** with **KDE Plasma on Wayland** and a Vulkan 1.3 graphics card.
+
+**Ubuntu 24.04 and derivatives.** The prebuilt runtime includes Desktop and Console, with Workshop available separately. It omits head tracking and the 2D-to-3D converter because this build lacks OpenCV 4.8 or later and ONNX Runtime.
 
 **One line, in a terminal:**
 

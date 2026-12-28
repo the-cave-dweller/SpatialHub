@@ -7103,9 +7103,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     ui.guestViewLease.clear();
     ui.guestSteam.clear();
     ui.guestKey.clear();
+#ifdef HAVE_OPENCV
     guestMotion = {};
     sceneMotion = {};
     guestMotionAt = -1;
+#endif
     ui.guestRenderPci.clear();
     ui.providerLease.clear();
     ui.appJuego.clear();

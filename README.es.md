@@ -42,7 +42,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 ## Actualizar
 
-Cierra el panel anterior y ejecuta `spatialhub update` en una terminal. En la 2.5 usa `odysseyvk actualizar`.
+Cierra el panel anterior y ejecuta `spatialhub update` en una terminal. En la 2.2 o la 2.5 usa `odysseyvk actualizar`.
 Vuelve a abrir el panel y comprueba la versión con `spatialhub --version`. Se conservan la calibración, los perfiles de juego y los accesos.
 
 - **Los paquetes nativos** usan el gestor de tu distribución. Hasta la 2.6.29, el actualizador puede instalar solo el programa principal. Recupera el editor Qt opcional con `spatialhub plugin install-workshop`.
@@ -157,6 +157,8 @@ Ajustes empieza con **Primeros pasos**, que dicen qué funciona en tu monitor.
 ## Instalar
 
 SpatialHub corre en **Linux x86-64** con **KDE Plasma en Wayland** y una tarjeta gráfica con Vulkan 1.3.
+
+**Ubuntu 24.04 y derivadas.** El paquete incluye Escritorio y Consola. El taller Qt se instala por separado. Esta compilación carece de OpenCV 4.8 o posterior y ONNX Runtime, por lo que no incluye seguimiento de cabeza ni conversión de 2D a 3D.
 
 **En una línea, en la terminal:**
 
