@@ -1,7 +1,10 @@
 /* prueba_desk3d.cpp — Full 3D mode (src/desk3d.h), without windows or card: where each window goes, how it travels and the map of depth.
    g++ -std=c++17 -O1 -Isrc tools/prueba_desk3d.cpp -o /tmp/desk3d && /tmp/desk3d   */
 #include "desk3d.h"
+#include "desk_static_front.h"
 #include "desk_reveal.h"
+#include "desk_see_through.h"
+#include "linux/see_through.h"
 #include "video_regions.h"
 
 #include <cstdio>
@@ -19,6 +22,296 @@ using namespace desk3d;
 
 int main() {
   {
+    const Display monitor{"DP",true,-100,0,2560,1440};
+    const Window dock{"bottom",0,1384,1000,56,false,true};
+    SeePicture picture{1499,83,std::vector<uint8_t>(1499*83*4,255)};
+    picture.px.back()=0;
+    CHECK(fitPanel(picture,dock,monitor,3840,2160) && picture.w==1500 &&
+          picture.h==84 && !picture.px.back(),"fractional scale preserves the last pixel of the lower dock");
+    CHECK(!fitPanel(picture,dock,monitor,3840,1920),"a panel on another scale cannot be reused");
+    constexpr int w=128,h=64;
+    SeePicture p{w,32,std::vector<uint8_t>(w*32*4,0)};
+    for (int i=0;i<w*31;++i) p.px[4*i+3]=(i/w==30 ? 8:255);
+    SeeWindow v{1,{0,32},&p,std::vector<uint8_t>(4,0),4,false,{},true};
+    std::vector<uint8_t> owners(w*h,1),moving(w*h);
+    std::fill(moving.end()-w,moving.end(),1);
+    owners.back()=255;
+    SeeThroughFrame out;
+    paintSeeThrough(owners,{v},w,h,nullptr,0,0,out,moving);
+    auto at=[&](int x,int y){return out.rg[2*(w*y+x)];};
+    CHECK(at(64,63)==kSeeBare && at(0,63)==kSeeBare && at(126,63)==kSeeBare &&
+          at(127,63)==kSeeBlocked,"lower dock gutter belongs to the desktop through the last row, except popup");
+    CHECK(at(65,62)==seeCoverage(247,false) && at(65,61)==kSeeSingle &&
+          out.rimCount==2*w-1,"very faint panel shadow follows detail, buttons keep their plane");
+    auto rows=slitBand({1,70,9,74},{0,50,30,80,10,65,40,95},160,-.5f,12,13);
+    CHECK(rows[0]==76 && rows[1]==98,"scissor contains a dragged title opening plus vertical parallax");
+    rows=slitBand({1,70,9,74},{},160,-.5f,0,13);
+    CHECK(rows[0]==0 && rows[1]==160,"uncapped head travel uses the entire reference pass");
+  }
+  {
+    constexpr int w=640,h=360;
+    const Display d{"DP",true,0,0,w,h};
+    const std::vector<Window> stack{{"rear",0,0,w,h},{"front",0,0,w,h}};
+    const std::vector<Window> blocked{{"menu",132,132,50,50}};
+    SeePicture p{w,h,std::vector<uint8_t>(w*h*4,25)},s{w,h,std::vector<uint8_t>(w*h*4,70)};
+    for(int i=0;i<w*h;++i) p.px[4*i+3]=157;
+    p.px[4*(190*w+330)+3]=255;
+    const std::vector<SeeWindow> windows{{2,{0,0},&p,{},20,false}};
+    std::vector<uint8_t> map(2*w*h,0);
+    UnderGlass u;
+    u.measure(s,d,stack,blocked,{{"rear",.5},{"front",.78}},windows);
+    CHECK(u.image && u.image->w==160 && u.image->h==90 && u.paint(windows,w,h,map)>0,
+          "unfocused front above an application can use a shared small backdrop");
+    auto code=[&](int x,int y){return map[2*(y*w+x)+1];};
+    CHECK(code(320,190)==107 && code(330,190)==0 && code(140,140)==0 && code(0,0)==0,
+          "opaque glyphs, menus and uncertain edges never acquire the other window's colour");
+    u.measure(s,d,stack,blocked,{{"rear",.78},{"front",.78}},windows);
+    CHECK(!u.image && !u.paint(windows,w,h,map),"equal planes do not receive new blur");
+    u.measure(s,d,stack,blocked,{{"rear",.8},{"front",.78}},windows);
+    CHECK(!u.image,"reversed depth does not leak a hidden application");
+  }
+  {
+    constexpr int w=64,h=64;
+    SeePicture window{w,h,std::vector<uint8_t>(w*h*4,30)},screen{w,h,std::vector<uint8_t>(w*h*4,70)};
+    SeePicture desktop{w,h,std::vector<uint8_t>(w*h*4,100)};
+    for(int i=0;i<w*h;++i) window.px[4*i+3]=153;
+    std::vector<uint8_t> owners(w*h,1),moving(w*h,1);
+    SeeVerdict verdict;
+    auto sample=[&]{judgeSeeThrough(screen,desktop,window,{},owners,1,verdict,moving);};
+    sample();
+    CHECK(verdict.usable(true)[0]==0,"one matching frame is not evidence of tinted video");
+    sample();
+    CHECK(verdict.usable(true)[0]==2,"two matching frames permit low-pass motion over a video wallpaper");
+    std::fill(screen.px.begin(),screen.px.end(),220);
+    sample();
+    CHECK(verdict.usable(true)[0]==0,"mismatched video cannot continue leaking behind a front");
+  }
+  {
+    constexpr int w=96, h=96;
+    SeePicture app{w,h,std::vector<uint8_t>(w*h*4,24)};
+    SeePicture paper{w,h,std::vector<uint8_t>(w*h*4,100)};
+    SeePicture screen{w,h,std::vector<uint8_t>(w*h*4,44)};
+    std::vector<uint8_t> owners(w*h,1), moving(w*h,0);
+    for(int i=0;i<w*h;++i) {
+      app.px[4*i+3]=204;
+      if(i%w<24) moving[i]=1;
+      if(i%w>=64) app.px[4*i+3]=255;
+    }
+    SeeVerdict v;
+    auto judge=[&]{ judgeSeeThrough(screen,paper,app,{},owners,1,v,moving,{},true); };
+    judge();
+    CHECK(v.usable(true,true)[0]==0 && v.usable(true,true)[1]==0,
+          "a single flat frame does not authorize Windows glass");
+    for(int i=0;i<w*h;++i) if(moving[i]) for(int c=0;c<3;++c)
+      paper.px[4*i+c]=180, screen.px[4*i+c]=60;
+    judge();
+    CHECK(v.usable(true,true)[0]==2 && v.usable(true,true)[1]==2,
+          "motion through a mixed video tile and a still flat tile stays low-pass at 20 percent");
+    SeeThroughFrame frame;
+    frame.video=std::make_shared<SeeVideo>();
+    paintSeeThrough(owners,{{1,{},&app,v.usable(true,true),v.cols,true,{},false,true}},w,h,nullptr,0,0,frame,moving);
+    CHECK(frame.guestSoft==64*h && frame.rg[2*63]==seeCoverage(51,true) && frame.rg[2*64]==kSeeSingle,
+          "the video correction stops at the opaque client edge");
+    std::fill(screen.px.begin(),screen.px.end(),180);
+    judge();
+    CHECK(v.usable(true,true)[0]==0 && v.usable(true,true)[1]==0,
+          "the first wrong desktop rejects low-detail Windows glass");
+    for(int y=0;y<h;++y) for(int x=0;x<w;++x)
+      app.px[4*(y*w+x)+3]=(y>=48 && y<51) ? 0 : 115;
+    auto gap=titleGap(app,true);
+    CHECK(gap.start==48 && gap.end==51 && titleGap(app).end==0,
+          "a translucent floating Windows bar at 150 percent scale keeps a sharp three-pixel gap");
+    for(int y=48;y<51;++y) for(int x=0;x<w;++x) app.px[4*(y*w+x)+3]=77;
+    CHECK(!titleGap(app,true).end,"a lighter band of glass does not count as an open slit");
+  }
+  {
+    constexpr int W=160, H=96;
+    SeePicture p{W,H,std::vector<uint8_t>(4*W*H,32)};
+    for(int j=3; j<int(p.px.size()); j+=4) p.px[j]=159;
+    SeeWindow a{1,{0,0},&p,std::vector<uint8_t>(15,2),5,true,{},false,true};
+    a.usable[7]=0;
+    std::vector<uint8_t> own(W*H,1);
+    SeeThroughFrame frame;
+    auto draw=[&]{paintSeeThrough(own,{a},W,H,nullptr,0,0,frame);};
+    draw();
+    auto value=[&](int x,int y){return frame.rg[2*(y*W+x)];};
+    auto local=[&](int x,int y){return frame.rg[2*W*H+y*W+x];};
+    bool continuous=true;
+    for(int y=0;y<H;y++) for(int x=0;x<W;x++)
+      continuous &= value(x,y)==seeCoverage(96,true) && local(x,y)==value(x,y);
+    CHECK(continuous && frame.glassBridges==1,"no fixed 32px square between matching glass cells on either axis or in a drag");
+    p.px[4*(49*W+80)+3]=255;
+    own[50*W+80]=255;
+    draw();
+    CHECK(value(80,49)==2 && !local(80,49) && !value(80,50) && value(81,50)==seeCoverage(96,true),
+          "controls and occlusion retain exact boundaries inside a repaired tile");
+    for(int y=32;y<64;++y) for(int x=64;x<96;++x) p.px[4*(y*W+x)]=88;
+    draw();
+    CHECK(!frame.glassBridges && value(80,48)==2, "a different tint cannot be bridged");
+    for(int y=32;y<64;++y) for(int x=64;x<96;++x) {
+      p.px[4*(y*W+x)]=32;
+      p.px[4*(y*W+x)+3]=190;
+    }
+    draw();
+    CHECK(!frame.glassBridges && value(80,48)==2, "a different opacity cannot be bridged");
+    a.usable[7]=1;
+    draw();
+    CHECK(!frame.glassBridges && value(80,48)==seeCoverage(65,false), "a verified clear surface keeps its native share");
+    std::fill(a.usable.begin(),a.usable.end(),0);
+    for(int row=0;row<3;++row) for(int col:{0,1,4}) a.usable[row*5+col]=2;
+    draw();
+    auto strength=[](int code){return (code&15)==4 ? 8*(1+(code>>4)) : 0;};
+    int step=0,last=strength(value(48,48));
+    for(int x=49; x<=96; ++x) {
+      const int now=strength(value(x,48));
+      step=std::max(step,std::abs(now-last)); last=now;
+    }
+    CHECK(!frame.glassBridges && value(80,48)==2 && value(105,48)==2 && step<=8,
+          "two unsupported cells stay inactive and glass fades by at most one coverage code per pixel");
+    a.usable.assign(15,0);
+    a.usable[2]=a.usable[12]=2;
+    for(int y=32;y<64;++y) for(int x=64;x<96;++x) p.px[4*(y*W+x)+3]=159;
+    draw();
+    CHECK(frame.glassBridges==1 && value(80,48)==seeCoverage(96,true),"a completely unverified row can be bridged vertically without spreading sideways");
+    a.focused=false;
+    draw();
+    CHECK(!frame.localCount && frame.glassBridges==1 && frame.uploadRows()==H, "unfocused material never creates a drag buffer");
+  }
+  {
+    const Display display{"DP", true, -200, 15, 500, 300};
+    const Window left{"panel top",-200,15,56,36,false,true,true}, right{"panel top",160,15,140,36,false,true,true};
+    Window bar{"panel bottom",-100,259,300,56,false,true,true};
+    std::map<std::string, DockState> docks{
+      {"a",{{"a",164,15,136,32,false,true},false}},
+      {"b",{{"b",-200,15,54,36,false,true},false}},
+      {"c",{{"c",-96,263,292,52,false,true},true}},
+      {"d",{{"d",480,30,292,52,false,true},false}}};
+    auto layout = PanelLayout::match({left,right,bar},docks,display);
+    CHECK(layout.visible.size()==2 && layout.visible.count("a") && layout.visible.count("b") &&
+          layout.hidden==1 && layout.fallback.empty(),"two upper panels matched independently, hidden bottom panel and other output skipped");
+    auto missing = PanelLayout::match({left,right,bar},{},display);
+    CHECK(missing.fallback.size()==3 && missing.visible.empty(),"unidentified panel footprints stay protected");
+    std::vector<uint8_t> z(500*300,50), owners(z.size(),0);
+    paintOverlays(layout.visible,display,500,300,z,owners);
+    CHECK(z[280*500+125]==50 && z[281*500+400]==50 && z[2]==199 && z[56]==50,"hidden dock releases near and far sides without a residual ramp");
+    docks.at("c").hidden=false;
+    layout=PanelLayout::match({left,right,bar},docks,display);
+    paintOverlays(layout.visible,display,500,300,z,owners);
+    CHECK(z[280*500+125]==199 && z[247*500+125]==50 && z[280*500+103]==50,"a visible bottom dock pins only its true extent");
+    Window focus{"focus",-175,40,142,239,true}, pinned{"pinned",38,110,105,40,false,true};
+    StaticFronts stable;
+    auto scene = [&](double t,bool drag=false) {
+      SeeScene s{{focus,pinned,bar},layout.fallback,display,500,300,{}};
+      s.firstDock=stable.prepare(s.stack,layout,t,drag);
+      return s;
+    };
+    auto a=scene(0);
+    CHECK(a.firstDock==2 && a.stack.size()==5 && !a.stack.back().flat && a.stack[1].flat &&
+          !stable.due(0.349) && stable.due(0.351),"real panels sample immediately, estimates excluded and pinned apps wait 350 ms");
+    auto b=scene(0.360,true);
+    CHECK(!b.stack.back().flat && !b.stack.front().flat && b.stack[1].flat,"docks request fresh pixels during a drag, pinned apps wait");
+    b=scene(0.40);
+    CHECK(!b.stack[1].flat && !b.stack.back().flat && !stable.due(1),"fixed windows and docks can sample after settling");
+    auto own=seeOwners(b.stack,{{"menu",30,281,25,25}},display,500,300,true);
+    CHECK(own[280*500+180]==5 && own[280*500+235]==255 && own[250*500+119]==255 &&
+          own[280*500+102]==0,"dock over the desktop, menu, overlap and exposed margin have distinct owners");
+    SeePicture alpha{292,52,std::vector<uint8_t>(292*52*4,255)};
+    for (int y=45;y<52;++y) for (int x=0;x<292;++x) alpha.px[4*(292*y+x)+3]=0;
+    for (int y=10;y<40;++y) for (int x=60;x<200;++x) alpha.px[4*(292*y+x)+3]=167;
+    SeeThroughFrame result;
+    paintSeeThrough(own,{{5,{104,248},&alpha,std::vector<uint8_t>(20,2),10,false,{},true}},500,300,nullptr,0,0,result);
+    const auto at=[&](int x,int y){return result.rg[2*(500*y+x)];};
+    CHECK(at(120,295)==kSeeBare && at(120,280)==kSeeSingle && at(235,280)==kSeeBlocked &&
+          result.softCount && result.dockCount && !result.localCount,"floating margins, glass, solid controls and menus never create local drag coverage");
+    focus.x+=10;
+    auto c=scene(0.5,true);
+    std::array<float,8> rects{};
+    CHECK(b.translationTo(c,rects),"only the focused window translates alongside fixed panels");
+    pinned.x+=12;
+    auto d=scene(.6);
+    CHECK(d.stack[1].flat && !d.stack.back().flat && !c.translationTo(d,rects),"moving a pinned window pauses only its sample and cannot use focused movement");
+    CHECK(!scene(1).stack[1].flat,"pinned sample returns after movement");
+    layout.visible.at("a").w--;
+    CHECK(!scene(1.2).stack[2].flat,"a resized dock can request new alpha immediately");
+    layout.visible.erase("c");
+    CHECK(scene(1.3).stack.size()==4 && !stable.previous.count("c"),"a hidden panel has no remaining sample");
+    layout.visible.emplace("c",docks.at("c").box);
+    CHECK(!scene(1.6).stack.back().flat,"a reappearing dock requests a fresh sample without a timer");
+  }
+  {
+    SeeScene a{{{"rear", 1450, 250, 200, 201}, {"focused", -49, 133, 501, 301, true}},
+               {{"panel", -100, 20, 2560, 34, false, true}}, {"DP", true, -100, 20, 2560, 1440}, 3840, 2160, {}};
+    auto b = a;
+    auto &v = b.stack.back();
+    std::array<float, 8> rects{};
+    Moves moves;
+    moves.step(a.stack, 0.0);
+    v.x += 23;
+    moves.step(b.stack, 0.01);
+    CHECK(moves.draggingFocus(b.stack, 0.01, false) && !moves.draggingFocus(b.stack, 0.01, true),
+          "only undeformed drags can reuse coverage");
+    v.y -= 39;
+    CHECK(a.translationTo(b, rects) && rects[0] == 77 && rects[1] == 170 && rects[4] == 111 && rects[5] == 111 &&
+          rects[6] == 863 && rects[7] == 563, "1.5x scale and negative desktop origins round both ends independently");
+    b.desktopId = "new-desktop";
+    CHECK(!a.translationTo(b, rects), "a replacement Plasma desktop invalidates the previous drag mask");
+    b.desktopId.clear();
+    v.x = -107;
+    CHECK(a.translationTo(b, rects) && rects[4] == -11, "retain signed bounds when dragging off the output");
+    v.w += 1;
+    moves.step(b.stack, 0.02);
+    CHECK(moves.draggingFocus(b.stack, 0.02, false) && a.translationTo(b, rects), "tolerate fractional size jitter");
+    v.w += 1;
+    moves.step(b.stack, 0.03);
+    CHECK(!moves.draggingFocus(b.stack, 0.03, false) && !a.translationTo(b, rects), "a resize in small steps invalidates reuse");
+    v.w -= 2;
+    v.active = false;
+    CHECK(!a.translationTo(b, rects), "focus change rejects translation");
+    v.active = true;
+    v.flat = true;
+    CHECK(!a.translationTo(b, rects), "flat guests never use the previous transparency");
+    v.flat = false;
+    ++b.stack.front().y;
+    CHECK(!a.translationTo(b, rects), "only a single moving window");
+    --b.stack.front().y;
+    ++b.blocked.front().y;
+    CHECK(!a.translationTo(b, rects), "panel and popup changes invalidate the anchor");
+    --b.blocked.front().y;
+    ++b.pixelsW;
+    CHECK(!a.translationTo(b, rects), "never reuse across outputs or scale changes");
+    moves.step(b.stack, 2.00);
+    CHECK(!moves.draggingFocus(b.stack, 2.00, false), "after release the worker can rebase");
+  }
+  {
+    const Display display{"DP", true, 100, 20, 1600, 900};
+    Window rear{"behind", 200, 140, 300, 300}, front{"active", 500, 110, 800, 450, true};
+    Window panel{"panel", 100, 20, 1600, 100, false, true}, flat{"flat", 400, 250, 150, 300};
+    flat.flat = true;
+    std::vector<uint8_t> z(800 * 450, 25), owners(z.size(), 1);
+    const Window popup{"popup", 410, 180, 310, 400}, sub{"sub", 720, 190, 220, 105};
+    const Window clipped{"notice", 1650, 10, 100, 90}, other{"other", 1720, 600, 500, 220};
+    paintOverlays({{"popup", popup}, {"sub", sub}, {"notice", clipped}, {"other", other}}, display, 800, 450, z, owners);
+    const auto pinned = [&](int x, int y) { return owners[y * 800 + x] == 255 && z[y * 800 + x] == std::lround(255 * kPlane); };
+    CHECK(pinned(155, 80) && pinned(309, 279) && pinned(330, 90) && !pinned(330, 200) && pinned(799, 0) &&
+          !pinned(780, 90) && !pinned(154, 80), "menus, nested popups and clipped notifications own only their bounds");
+    const auto tilt = windowTilt({rear, front, panel, flat}, display);
+    CHECK(tilt.pivot[1] == 1 + 2 + 16 * 4 && tilt.pivot[2] == 255 && tilt.front[0] == 0.25f &&
+          tilt.front[2] == 0.5f, "rear windows pivot individually and the focus keeps its exact centre");
+    CHECK(!tilt.pivot[0] && !tilt.pivot[3] && !tilt.pivot[4] && !tilt.pivot[255] &&
+          !windowTilt({panel, flat}, display).front[2], "desktop, panels, 2D and protected pixels have no tilt");
+    const auto moved = windowMotion(0.8, 0.6, 1.5, 1.23, 0, 0);
+    CHECK(moved.x == 0.8 && moved.y == 0.6 && moved.tiltX > 0 && moved.tiltY > 0,
+          "without head angles translation and window tilt still follow the measured position");
+    for (int x : {-1, 1}) for (int y : {-1, 1}) {
+      const auto corner = windowMotion(x, y, 1.5, 1.23, x, y);
+      CHECK(corner.tiltX * x > 0 && corner.tiltY * y > 0 && std::abs(corner.x) <= 1.5 &&
+            std::abs(corner.y) <= 1.23 && std::abs(corner.tiltX) + std::abs(corner.tiltY) <= 1.000001,
+            "diagonal movement brings the matching corner forward within the same budget as a side");
+    }
+    const auto still = windowMotion(0, 0, 1.5, 1.23, 0, 0);
+    CHECK(!still.x && !still.y && !still.tiltX && !still.tiltY, "no drift at rest");
+  }
+  {
     const Display screen{"DP-4", true, 90, 50, 400, 300};
     const Window rear{"rear", 105, 90, 200, 210}, front{"front", 60, 100, 170, 190, true};
     const Window third{"third", 180, 0, 150, 200}, panel{"panel", 90, 300, 400, 30, false, true};
@@ -30,24 +323,24 @@ int main() {
     CHECK(target && revealTargetForBackdrop({third, rear, front, panel}, screen, depths, 1.5, kMoving) == target,
           "ordinary video keeps a usable top pair");
     if (target) {
-      CHECK(target->strips[0] == (std::array<int, 4>{}) && target->strips[1] == (std::array<int, 4>{182, 96, 242, 294}),
-            "the right edge includes a small visible reference and the left edge does not cross");
-      CHECK(target->strips[2] == (std::array<int, 4>{105, 90, 234, 148}) && target->strips[3] == (std::array<int, 4>{105, 242, 234, 300}),
+      CHECK(target->strips[0] == (std::array<int, 4>{}) && target->strips[1] == (std::array<int, 4>{182, 90, 262, 300}),
+            "the right edge includes the visible shadow and both corners, the left edge does not cross");
+      CHECK(target->strips[2] == (std::array<int, 4>{105, 90, 262, 148}) && target->strips[3] == (std::array<int, 4>{105, 242, 262, 300}),
             "the same capture covers both the top and bottom edges for vertical parallax");
       RevealTarget large = *target;
       large.rear.w = 2560, large.rear.h = 1440;
       CHECK(target->captureHz() == kRevealHz && large.captureHz() == 2, "a 4K window has a lower capture rate than a small window");
       std::vector<uint8_t> bgra(300u * 315 * 4, 0);
       const auto at = [&](int x, int y) { return bgra.data() + ((size_t)y * 300 + x) * 4; };
-      at(115, 9)[0] = 9, at(115, 9)[2] = 76, at(115, 9)[3] = 255;
+      at(115, 0)[0] = 9, at(115, 0)[2] = 76, at(115, 0)[3] = 255;
       at(0, 0)[2] = 32, at(0, 0)[3] = 255;
       at(0, 228)[2] = 191, at(0, 228)[3] = 255;
       RevealFrame frame;
       const bool copied = copyReveal(*target, bgra.data(), 300, 315, 1200, 0x34325241u, frame);
-      CHECK(copied && frame.strips[1].width == 297 && frame.strips[1].height == 91 &&
+      CHECK(copied && frame.strips[1].width == 315 && frame.strips[1].height == 121 &&
                 frame.rgba[0] == 76 && frame.rgba[2] == 9 && frame.rgba[3] == 255,
             "the side strip is aligned at fractional scale, transposed and converted from BGRA");
-      CHECK(copied && frame.strips[2].width == 194 && frame.strips[2].height == 87 &&
+      CHECK(copied && frame.strips[2].width == 236 && frame.strips[2].height == 87 &&
                 frame.rgba[frame.strips[2].offset] == 32 && frame.rgba[frame.strips[3].offset] == 191,
             "upper and lower strips preserve distinct original pixels and do not share storage");
       CHECK(copied && frame.rgba[7] == 0 && !copyReveal(*target, bgra.data(), 300, 330, 1200, 0x34325241u, frame),
@@ -619,6 +912,259 @@ int main() {
     std::vector<uint8_t> blank((size_t)W * H, 200);
     moved.look(blank.data(), W, H, seenIn(W / kCell, H / kCell, elsewhere), names, elsewhere, {}, now);
     CHECK(moved.regions.empty() || !moved.regions[0].sure, "its window moved: it is looked for again");
+  }
+  {   /* (3.6.32) the desktop seen through the windows: desk_see_through.h */
+    const Display display{"DP", true, 0, 0, 640, 320};
+    const int W = 640, H = 320;
+    const auto desktopAt = [](int x, int y) { return ((x / 6 + y / 6) % 2) ? 220 : 40; };   /* icons */
+    SeePicture desktop{W, H, std::vector<uint8_t>((size_t)W * H * 4, 255)}, screen = desktop;
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++)
+        for (int c = 0; c < 3; c++) desktop.px[((size_t)y * W + x) * 4 + c] = screen.px[((size_t)y * W + x) * 4 + c] = (uint8_t)desktopAt(x, y);
+    const Window clear{"clear", 64, 64, 256, 128}, over{"over", 256, 32, 128, 96, true}, below{"below", 0, 160, 100, 160};
+    const Window menu{"menu", 100, 80, 40, 30};
+    SeePicture glass{clear.w, clear.h, std::vector<uint8_t>((size_t)clear.w * clear.h * 4)};
+    for (int y = 0; y < clear.h; y++)
+      for (int x = 0; x < clear.w; x++) {
+        uint8_t *p = &glass.px[((size_t)y * clear.w + x) * 4];
+        const int alpha = x < 192 ? 233 : 255;                       /* a column that lets see, and the body that does not */
+        p[0] = p[1] = p[2] = (uint8_t)(38 * alpha / 255), p[3] = (uint8_t)alpha;
+      }
+    const auto compose = [&](bool blurred) {
+      for (int y = 0; y < clear.h; y++)
+        for (int x = 0; x < clear.w; x++) {
+          const uint8_t *b = &glass.px[((size_t)y * clear.w + x) * 4];
+          uint8_t *a = &screen.px[((size_t)(y + clear.y) * W + x + clear.x) * 4];
+          const double c = blurred ? 130.0 : desktopAt(x + clear.x, y + clear.y);
+          for (int k = 0; k < 3; k++) a[k] = (uint8_t)std::lround(b[k] + (255 - b[3]) / 255.0 * c);
+        }
+    };
+    const std::vector<uint8_t> alone = seeOwners({clear}, {}, display, W, H);
+    CHECK(alone[64 * W + 64] == 1 && alone[191 * W + 319] == 1 && alone[63 * W + 64] == 0 && alone[192 * W + 64] == 0, "a window alone over the desktop owns its place, and nothing around it");
+    const std::vector<uint8_t> several = seeOwners({below, clear, over}, {menu}, display, W, H);
+    CHECK(several[100 * W + 300] == 255 && several[170 * W + 80] == 255 && several[90 * W + 110] == 255 && several[100 * W + 200] == 2 && several[40 * W + 300] == 3,
+          "under another window, over another one or under a menu it is not the desktop alone");
+    CHECK(seeThroughShare(glass) > 0.7 && !sameAlpha(glass, desktop), "how much of a window lets see is told by its alpha");
+    SeePicture corners = glass;
+    for (size_t k = 3; k < corners.px.size(); k += 4) corners.px[k] = 255;
+    for (int k = 0; k < 40; k++) corners.px[(size_t)k * 4 + 3] = 0;
+    CHECK(seeThroughShare(corners) < kSeeShare && !titleGap(corners).end, "rounded corners do not make a window translucent");
+    {
+      SeePicture decoration{512, 900, std::vector<uint8_t>(512*900*4, 255)};
+      for (int y : {31, 32}) for (int x = 5; x < 507; ++x) decoration.px[(y*512+x)*4+3] = 0;
+      const auto gap = titleGap(decoration);
+      CHECK(seeThroughShare(decoration) < kSeeShare && gap.start == 31 && gap.end == 33,
+            "tiny title opening below the opaque threshold spans two otherwise unverified tiles");
+      auto masked = std::vector<uint8_t>(512*900, 255);
+      SeeThroughFrame active;
+      paintSeeThrough(masked, {{1, {0,0}, &decoration, {}, 16, true, gap}}, 512,900,nullptr,0,0,active);
+      CHECK(active.seen == 0 && active.localCount == 1004 && active.gapRows == 2 && active.uploadRows() == 918 &&
+            active.rg[2*512*900+31*512+5] == 255 && active.rg[(31*512+5)*2] == kSeeBlocked,
+            "keep window-local alpha even when completely over another application, never cut the covering mask");
+      for (int x=5; x<507; ++x) {
+        decoration.px[(30*512+x)*4+3]=155;
+        decoration.px[(33*512+x)*4+3]=145;
+        decoration.px[(34*512+x)*4+3]=189;
+      }
+      auto softGap=titleGap(decoration);
+      CHECK(softGap.start==30 && softGap.end==35,"one upper and two lower transition rows at a detached title");
+      paintSeeThrough(std::vector<uint8_t>(512*900,1),{{1,{0,0},&decoration,std::vector<uint8_t>(16*29,2),16,true,softGap,false,true}},
+                      512,900,nullptr,0,0,active);
+      CHECK(active.guestGap==5*502 && !active.softCount && active.rg[2*(31*512+5)]==255 &&
+            active.rg[2*(34*512+5)]==66 && active.rg[2*(35*512+5)]==2,"Windows floating gap stays sharp all the way to the lower boundary");
+      for (int y = 31; y < 100; ++y) for (int x = 0; x < 512; ++x) decoration.px[(y*512+x)*4+3] = 0;
+      CHECK(!titleGap(decoration).end, "do not count a broad translucent area as a title gap");
+    }
+
+    const auto at = seeOrigin(clear, display, W, H);
+    SeeVerdict plain;
+    compose(false);
+    judgeSeeThrough(screen, desktop, glass, at, alone, 1, plain);
+    CHECK(plain.count(true) == 6 * 4 && plain.count(false) == 0, "icons blended as they are: every tile that lets see is good");
+    SeeVerdict blurred;
+    compose(true);
+    judgeSeeThrough(screen, desktop, glass, at, alone, 1, blurred);
+    CHECK(blurred.count(true) == 0 && blurred.count(false) == 6 * 4, "blurred behind the window: none is");
+    judgeSeeThrough(screen, desktop, glass, at, alone, 1, plain);
+    CHECK(plain.count(true) == 6 * 4, "one bad check does not take a good tile back");
+    judgeSeeThrough(screen, desktop, glass, at, alone, 1, plain);
+    CHECK(plain.count(true) == 0, "two in a row do");
+    {
+      /* a dim wallpaper with a slope and a little texture, behind a window whose transparency changes inside the tiles: the
+         slope and the change survive the blur, the texture does not */
+      const auto slope = [](int x) { return 60.0 + 0.4 * x; };
+      const auto texture = [](int x, int y) { return ((x * 7 + y * 13) % 11) - 5.0; };
+      SeePicture water = desktop, veil = glass, seen = desktop;
+      const auto fill = [&](bool soft) {
+        for (int y = 0; y < H; y++)
+          for (int x = 0; x < W; x++)
+            for (int c = 0; c < 3; c++) {
+              const size_t k = ((size_t)y * W + x) * 4 + c;
+              water.px[k] = (uint8_t)std::lround(slope(x) + texture(x, y));
+              seen.px[k] = water.px[k];
+              const int vx = x - clear.x, vy = y - clear.y;
+              if (vx < 0 || vy < 0 || vx >= clear.w || vy >= clear.h) continue;
+              const int alpha = vx % 32 < 16 ? 215 : 60;
+              uint8_t *g = &veil.px[((size_t)vy * clear.w + vx) * 4];
+              g[c] = (uint8_t)(38 * alpha / 255), g[3] = (uint8_t)alpha;
+              seen.px[k] = (uint8_t)std::lround(g[c] + (255 - alpha) / 255.0 * (soft ? slope(x) : (double)water.px[k]));
+            }
+      };
+      SeeVerdict sharp, soft;
+      fill(false);
+      judgeSeeThrough(seen, water, veil, at, alone, 1, sharp);
+      CHECK(sharp.count(true) == 8 * 4 && sharp.count(false) == 0, "texture behind a transparency that changes: every tile is good");
+      fill(true);
+      judgeSeeThrough(seen, water, veil, at, alone, 1, soft);
+      CHECK(soft.count(true) == 0 && soft.count(false) == 8 * 4, "the same one blurred: none is, for all that its slope and the window's edges are there");
+      const auto once=soft.usable(true);
+      CHECK(std::count(once.begin(),once.end(),2)==0,"a single failed sharp comparison is insufficient for glass");
+      judgeSeeThrough(seen, water, veil, at, alone, 1, soft);
+      auto twice=soft.usable(true);
+      CHECK(std::count(twice.begin(),twice.end(),2)==32,"consistent low-frequency light and loss of detail select the cheap glass path");
+      SeeThroughFrame integrated;
+      paintSeeThrough(alone,{{1,at,&veil,twice,soft.cols,true,{},false,true}},W,H,nullptr,0,0,integrated);
+      CHECK(integrated.guestCount>0 && integrated.localCount==integrated.softCount && integrated.softCount>0,
+            "a focused Windows window keeps the soft channel in its local moving mask");
+      bool codes=true;
+      for(int p=3;p<=255;++p) codes &= (seeCoverage(p,true)&15)==4 && (seeCoverage(p,false)&15)!=4 &&
+        std::abs(seeCoverage(p,false)-p)<=1;
+      CHECK(codes,"glass and sharp codes are disjoint with at most one sharp alpha step of rounding");
+      std::fill(seen.px.begin(),seen.px.end(),250);
+      judgeSeeThrough(seen, water, veil, at, alone, 1, soft);
+      twice=soft.usable(true);
+      CHECK(std::count(twice.begin(),twice.end(),2)==0,"unrelated content or a large brightness mismatch terminates glass correction");
+    }
+    {
+      SeePicture source{3840, 2160, std::vector<uint8_t>(3840 * 2160 * 4, 15)};
+      auto tiny=glassSample(source);
+      CHECK(tiny && tiny->w==160 && tiny->h==90 && tiny->px.size()==57600 && tiny->px[0]==15 && tiny->px.back()==0 &&
+            !glassSample({}) && glassSample({1,1,{1,2,3,4}})->px[2]==3,"glass texture fits 160x90 at 4K and handles tiny images");
+      SeePicture tones{160,90,std::vector<uint8_t>(160*90*4,40)};
+      for (int y=0; y<90; ++y) for (int x=0; x<160; ++x)
+        tones.px[4*(160*y+x)] = x<40 ? 33 : x<80 ? 40 : 190;
+      auto coloured=glassSample(tones);
+      CHECK(coloured->px[4*39+3]==0 && coloured->px[4*79+3]==255 && coloured->px[4*80+3]==255 &&
+            coloured->px[4*82+3]==0 && coloured->px[4*79]>40 && coloured->px[4*80]<190,
+            "blur smooths marked colour transitions and rejects uniform regions and low contrast");
+      SeeVerdict one;
+      one.fit(32*12,32);
+      one.tell(3,false,true); one.tell(3,false,true);
+      const auto zone=one.usable(true);
+      CHECK(zone[2]==2 && zone[4]==2 && std::count(zone.begin(),zone.end(),2)==3,
+            "one blur measurement never spreads to an entire application");
+      one.tell(3,true);
+      const auto limited=one.usable(true,true);
+      CHECK(std::count(limited.begin(),limited.end(),1)==3,
+            "guest glass does not inherit sharp detail from distant clear tiles");
+      source.px[(3840+1)*4] = 55;
+      const auto low = videoSample(source);
+      CHECK(low.w == 960 && low.h == 540 && low.px[0] == 25 && low.px.back() == 15,
+            "a moving 4K background fits in a single 960x540 upload with a centred filter");
+      CHECK(!videoSample({}).valid() && videoSample({1,1,{8,9,10,11}}).px[0] == 8, "invalid input and a one-pixel video");
+      const auto compact = videoSample(source.px.data(), source.w, source.h, source.w * 4, 0x34325241u);
+      CHECK(compact.px == low.px, "direct 4K sampling matches the native reference");
+      const uint8_t rgba[] = {9,3,1,255, 6,2,10,250, 44,44,44,44, 8,1,5,247, 7,10,2,230, 66,66,66,66};
+      const auto packed = videoSample(rgba, 2, 2, 12, 0x34324241u);
+      const std::vector<uint8_t> converted = {1,3,9,255, 10,2,6,250, 5,1,8,247, 2,10,7,230};
+      CHECK(packed.px == converted && !videoSample(rgba,2,2,7,0x34324241u).valid() &&
+            !videoSample(rgba,2,2,12,0).valid(), "padded RGBA rows convert correctly and short rows are refused");
+      DesktopStartup retry;
+      CHECK(!retry.expired(2.99,0,false) && retry.expired(3,0,false) && !retry.expired(600,0,true),
+            "retry a missing first desktop picture but never recycle a valid still frame");
+      for (int i=0;i<100;++i) retry.defer(30.0);
+      CHECK(retry.due==60.0, "desktop retries back off and remain bounded");
+      retry={};
+      retry.defer(30.0);
+      CHECK(retry.due==31.0, "a recovered stream clears the previous retry delay");
+      SeeSampleClock cadence;
+      int natives = 0;
+      for (int i = 0; i < 120; ++i) {
+        const double t = i/12.0;
+        const bool full = cadence.native(t, true);
+        cadence.note(t, full);
+        natives += full;
+      }
+      CHECK(natives == 20 && !cadence.needsFinal(10.1), "12 Hz animation takes only two native copies a second");
+      CHECK(cadence.needsFinal(11.0) && cadence.native(11.0, true), "a final reduced frame requests one native refresh");
+      cadence.note(11.0, true);
+      CHECK(!cadence.needsFinal(15.0) && cadence.native(11.1, false), "no repeated wakeups at rest, new static icons arrive immediately");
+      SeeMotion motion;
+      SeePicture a{64, 64, std::vector<uint8_t>(64 * 64 * 4, 32)}, b = a;
+      motion.start(0, 4096);
+      bool continuous = true;
+      for (int t = 1; t <= 240; ++t) {
+        // A full-height video to the right. The icon on the left does not move.
+        for (int i = 0; i < 4096; ++i) {
+          if (i % 64 >= 32) b.px[4 * i + 2] ^= 128;
+          b.px[4 * i + 3] ^= 255;
+        }
+        motion.update(t * 0.5, a, b);
+        continuous &= motion.shown(t * 0.5) == (t >= 4) && motion.count == 2048 && !motion.moving[31] && motion.moving[32];
+        std::swap(a, b);
+      }
+      CHECK(continuous, "120 seconds of animation never stop the stationary icon, including changes to padding");
+      CHECK(!motion.settle(121.9) && motion.settle(122) && motion.count == 0, "a paused stream recovers without needing another frame");
+      b = a;
+      b.px[4 * 31] += 50;
+      motion.update(123.0, a, b);
+      CHECK(motion.count == 1 && motion.moving[31] && motion.shown(123), "an icon update invalidates only its own pixels");
+      motion.update(125.0, b, b);
+      CHECK(!motion.count && !motion.moving[31], "stationary pixels rejoin while the stream is open");
+    }
+    {
+      const Display scaled{"DP", true, -112, 42, 2560, 1440};
+      const Window odd{"odd", -111, 45, 205, 111};
+      auto own = seeOwners({odd}, {}, scaled, 3840, 2160);
+      const auto occupied = [&](int x, int y) { return own[(size_t)y * 3840 + x] == 1; };
+      CHECK(occupied(2, 5) && occupied(308, 170) && !occupied(1, 5) && !occupied(2, 4) && !occupied(309, 170) && !occupied(2, 171),
+            "4K at 150 percent: no extra row or column on any side of the frame, with an offset output");
+      CHECK(hasDesktopEdge(own, 3840, 2160) && !hasDesktopEdge({0, 255, 1}, 3, 1) &&
+            !hasDesktopEdge({1, 1, 1}, 3, 1) && hasDesktopEdge({0, 1}, 1, 2), "only an uncovered desktop next to one window needs recovery");
+      const Window rect{"focus", 7, 11, 18, 20, true};
+      Depths d;
+      d.now[rect.uuid] = kPlane;
+      std::vector<uint8_t> z;
+      paint({rect}, d, 0, 0, 50, 50, 50, 50, z);
+      CHECK(std::count_if(z.begin(), z.end(), [](uint8_t v) { return v != 0; }) == 360 &&
+            !z[11*50+6] && !z[11*50+25] && !z[10*50+7] && !z[31*50+7], "ordinary windows add no outline to depth");
+    }
+    SeeVerdict elsewhere;
+    compose(false);
+    SeePicture earlier = desktop;   /* the icons were elsewhere */
+    for (int y = 0; y < H; y++)
+      for (int x = 0; x < W; x++)
+        for (int c = 0; c < 3; c++) earlier.px[((size_t)y * W + x) * 4 + c] = (uint8_t)desktopAt(x + 5, y);
+    judgeSeeThrough(screen, earlier, glass, at, alone, 1, elsewhere);
+    CHECK(elsewhere.count(true) == 0 && elsewhere.count(false) == 6 * 4, "a picture of the desktop from another moment is not taken for good");
+
+    compose(false);
+    SeeVerdict half;
+    judgeSeeThrough(screen, desktop, glass, at, alone, 1, half);
+    for (int r = 0; r < half.rows; r++) half.score[(size_t)r * half.cols + 5] = 0;   /* a column with blur */
+    const std::vector<uint8_t> usable = half.usable();
+    CHECK(usable[0] && usable[4] && !usable[5] && !usable[7], "a tile with nothing to judge by takes the nearest answer");
+    SeeThroughFrame frame;
+    std::vector<uint8_t> ground(320 * 160, 90);
+    paintSeeThrough(alone, {{1, at, &glass, usable, half.cols}}, W, H, &ground, 320, 160, frame);
+    const auto r = [&](int x, int y) { return frame.rg[((size_t)y * W + x) * 2]; };
+    CHECK(r(64, 64) == 22 && r(64 + 159, 191) == 22 && r(64 + 160, 100) == kSeeSingle && r(64 + 200, 100) == kSeeSingle && r(63, 64) == kSeeBare && r(64, 192) == kSeeBare &&
+          frame.rg[1] == 90 && std::fabs(frame.seen - 160.0 * 128 / (W * H)) < 1e-9, "the map says 1 - alpha where the check holds, and the wallpaper's depth everywhere");
+    std::vector<uint8_t> motionMask(W * H);
+    motionMask[64 * W + 64] = 1;
+    paintSeeThrough(alone, {{1, at, &glass, usable, half.cols}}, W, H, &ground, 320, 160, frame, motionMask);
+    CHECK(r(64, 64) == kSeeSingle && r(65, 64) == 22 && frame.rg[(64 * W + 64) * 2 + 1] == (90 | SeeMotion::kMovingBit),
+          "a changing pixel keeps its depth and cannot put stale colour behind a window");
+    paintSeeThrough(several, {}, W, H, nullptr, 0, 0, frame);
+    CHECK(r(100, 90) == kSeeBlocked && r(300, 100) == kSeeBlocked && r(200, 100) == kSeeSingle && r(1, 1) == kSeeBare,
+          "opaque edge recovery excludes menus and overlapping windows");
+    paintSeeThrough(alone, {}, W, H, nullptr, 0, 0, frame);
+    CHECK(frame.seen == 0.0 && frame.rg[1] == (uint8_t)std::lround(255 * kWallpaper), "without translucent windows it is empty");
+    std::vector<uint8_t> raw(8 * 4 * 4);
+    for (size_t k = 0; k < raw.size(); k += 4) raw[k] = 10, raw[k + 1] = 20, raw[k + 2] = 30, raw[k + 3] = 200;
+    SeePicture small;
+    CHECK(seePicture(raw.data(), 8, 4, 32, 0x34324258u, 2, small) && small.w == 4 && small.h == 2 && small.px[0] == 30 && small.px[2] == 10 && small.px[3] == 200 &&
+          !seePicture(raw.data(), 8, 4, 32, 0x3231564eu, 2, small), "R G B comes out as B G R with its alpha, and other formats are refused");
   }
   std::printf("%s\n", failures ? "THERE ARE FAILURES" : "all ok");
   return failures ? 1 : 0;

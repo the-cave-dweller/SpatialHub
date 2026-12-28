@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include "accounts.h"   /* (1.98) Epic, GOG and Amazon */
+#include "guest_catalog.h"
 #include "json_mini.h"
 #include "sha256.h"
 #include "util.h"
@@ -32,7 +33,7 @@ namespace stores {
 namespace {
 
 const Info kInfo[kCount] = {{"steam", "Steam"}, {"heroic", "Heroic"}, {"lutris", "Lutris"}, {"faugus", "Faugus"},
-                            {"epic", "Epic Games"}, {"gog", "GOG"},       {"amazon", "Amazon Games"}};
+                            {"epic", "Epic Games"}, {"gog", "GOG"},       {"amazon", "Amazon Games"}, {"guesthouse", "Guesthouse"}};
 
 std::string home() {
   const char *h = std::getenv("HOME");
@@ -234,7 +235,7 @@ std::string heroicCover(const std::string &dir, const json::Value &g) {
   }
   return "";
 }
-void heroicGames(std::vector<Game> &out) {
+void heroicGames(std::vector<Game> &out, bool available = false) {
   const std::string dir = profileFor(kHeroic).dir;
   if (dir.empty()) return;
   /* when each one was last played: store/timestamp.json, by appName */
@@ -254,7 +255,7 @@ void heroicGames(std::vector<Game> &out) {
     std::map<std::string, std::string> installed;
     if (s != 3) {
       json::Value manifest;
-      if (!readJson(dir + heroicManifests[s], manifest)) continue;
+      if (!readJson(dir + heroicManifests[s], manifest) && (!available || exists(dir + heroicManifests[s]))) continue;
       auto remember = [&](const std::string &app, const json::Value &entry) {
         if (entry.isObject() && fileId(app) && !entry.flag("is_dlc")) installed.emplace(app, entry.text("title"));
       };
@@ -265,11 +266,12 @@ void heroicGames(std::vector<Game> &out) {
         if (list && list->isArray())
           for (const auto &entry : list->items) remember(entry.text(s == 1 ? "appName" : "id"), entry);
       }
-      if (installed.empty()) continue;
+      if (installed.empty() && !available) continue;
     }
     auto add = [&](const std::string &app, const std::string &title, const std::string &cover) {
       Game j;
       j.store = kHeroic;
+      j.installed = !available;
       j.id = std::string("heroic:") + sources[s].runner + ":" + app;
       j.name = title.empty() ? app : title;
       if (const auto it = playedAt.find(app); it != playedAt.end()) j.lastPlayed = it->second;
@@ -285,7 +287,8 @@ void heroicGames(std::vector<Game> &out) {
           const std::string app = g.text("app_name");
           const auto record = installed.find(app);
           const bool isInstalled = s == 3 ? g.flag("is_installed") : record != installed.end();
-          if (!isInstalled || !fileId(app) || seen.count(app)) continue;
+          if (isInstalled == available || !fileId(app) || seen.count(app) || g.flag("is_dlc") ||
+              (available && (s == 3 || g.text("title").empty()))) continue;
           seen.insert(app);
           const json::Value *dlc = g.get("install");
           if (dlc && dlc->flag("is_dlc")) continue;
@@ -295,8 +298,9 @@ void heroicGames(std::vector<Game> &out) {
         }
     // The metadata cache can be missing, stale or mid-refresh. The install
     // manifest still identifies the same game and its per-game settings.
-    for (const auto &[app, title] : installed)
-      if (!seen.count(app)) add(app, title, {});
+    if (!available)
+      for (const auto &[app, title] : installed)
+        if (!seen.count(app)) add(app, title, {});
   }
 }
 
@@ -336,7 +340,7 @@ struct LutrisRow {
   std::string id, name, slug, runner, configpath;
   long long ultima = 0;
 };
-std::vector<LutrisRow> lutrisRows(const std::string &data, const std::string &id = {}) {
+std::vector<LutrisRow> lutrisRows(const std::string &data, const std::string &id = {}, bool available = false) {
   std::vector<LutrisRow> out;
   if (data.empty()) return out;
   const std::string db = data + "/pga.db";
@@ -349,7 +353,8 @@ std::vector<LutrisRow> lutrisRows(const std::string &data, const std::string &id
   }
   if (q.busy_timeout) q.busy_timeout(h, 300);
   void *st = nullptr;
-  std::string sql = "SELECT id, name, slug, runner, configpath, lastplayed FROM games WHERE installed = 1";
+  std::string sql = "SELECT id, name, slug, runner, configpath, lastplayed FROM games WHERE installed = ";
+  sql += available ? "0" : "1";
   if (!id.empty()) sql += " AND id = ?";
   if (q.prepare_v2(h, sql.c_str(), -1, &st, nullptr) == 0 && st) {
     if (!id.empty()) q.bind_int64(st, 1, std::strtoll(id.c_str(), nullptr, 10));
@@ -367,17 +372,18 @@ std::vector<LutrisRow> lutrisRows(const std::string &data, const std::string &id
   q.close(h);
   return out;
 }
-void lutrisGames(std::vector<Game> &out) {
+void lutrisGames(std::vector<Game> &out, bool available = false) {
   const std::string data = profileFor(kLutris).dir;
   if (data.empty()) return;
-  for (const LutrisRow &f : lutrisRows(data)) {
+  for (const LutrisRow &f : lutrisRows(data, {}, available)) {
     /* Steam's games in Lutris are already in Steam's list */
     if (f.runner == "steam" || f.id.empty() || !validId(f.id)) continue;
     Game j;
     j.store = kLutris, j.id = "lutris:" + f.id;
+    j.installed = !available;
     j.name = f.name.empty() ? f.slug : f.name;
     j.lastPlayed = f.ultima;
-    for (const char *ext : {".jpg", ".png", ".jpeg"})
+    if (fileName(f.slug)) for (const char *ext : {".jpg", ".png", ".jpeg"})
       if (exists(data + "/coverart/" + f.slug + ext)) {
         j.cover = data + "/coverart/" + f.slug + ext;
         break;
@@ -401,7 +407,7 @@ std::string faugusJson() {
   const std::string d = profileFor(kFaugus).dir;
   return d.empty() ? "" : d + "/games.json";
 }
-void faugusGames(std::vector<Game> &out) {
+void faugusGames(std::vector<Game> &out, bool available = false) {
   json::Value v;
   const std::string d = profileFor(kFaugus).dir;
   if (d.empty() || !readJson(d + "/games.json", v) || !v.isArray()) return;
@@ -410,6 +416,9 @@ void faugusGames(std::vector<Game> &out) {
     /* the Steam ones it launches are already in Steam's list; the hidden ones, hidden there too */
     if (!validId(gid) || g.text("runner") == "Steam" || g.flag("hidden")) continue;
     Game j;
+    if (g.get("installed")) j.installed = g.flag("installed");
+    else if (g.get("is_installed")) j.installed = g.flag("is_installed");
+    if (j.installed == available || !fileId(gid)) continue;
     j.store = kFaugus, j.id = "faugus:" + gid;
     j.name = g.text("title").empty() ? gid : g.text("title");
     j.lastPlayed = isoTime(g.text("last_played"));
@@ -1088,7 +1097,10 @@ std::string gameIdOfProcess(long pid) {
   return {};
 }
 
+bool steamFlatpakInstalled() { return hasFlatpak(kFlatpakId[kSteam]); }
+
 bool installed(int t) {
+  if (t == kGuesthouse) return guestcatalog::installed();
   if (t >= kEpic && t <= kAmazon) return accounts::available(t - kEpic);   /* (1.98) its tool is there */
   if (t <= kSteam || t >= kCount) return t == kSteam;
   if (!findInPath(kProgram[t]).empty() || hasFlatpak(kFlatpakId[t])) return true;
@@ -1096,6 +1108,7 @@ bool installed(int t) {
 }
 
 bool isOpen(int t) {
+  if (t == kGuesthouse) return false;
   /* one look at /proc for the three, kept for a second and a half (the panel asks every two seconds) */
   static bool openNow[kCount] = {};
   static double playedAt = -10.0;
@@ -1132,7 +1145,8 @@ std::string iconFile(int t) {
   static const char *kNames[kCount][2] = {{"steam", nullptr},
                                             {"com.heroicgameslauncher.hgl", "heroic"},
                                             {"net.lutris.Lutris", "lutris"},
-                                            {"io.github.Faugus.faugus-launcher", "faugus-launcher"}};
+                                            {"io.github.Faugus.faugus-launcher", "faugus-launcher"},
+                                            {}, {}, {}, {"io.github.xnixy.Guesthouse", "guesthouse"}};
   if (t < 0 || t >= kCount) return "";
   const std::string h = home();
   const std::string themes[] = {h + "/.local/share/icons/hicolor", h + "/.local/share/flatpak/exports/share/icons/hicolor",
@@ -1151,11 +1165,52 @@ std::string iconFile(int t) {
   return "";
 }
 
-std::vector<Game> games() {
+std::vector<Game> availableGames() {
+  std::vector<Game> games;
+  heroicGames(games, true);
+  lutrisGames(games, true);
+  faugusGames(games, true);
+  return games;
+}
+
+// Monitor only catalogue files, never the contents of game directories.
+std::string libraryRevision() {
+  std::string result;
+  auto add = [&](const std::string &path) {
+    struct stat st{};
+    if (!::stat(path.c_str(), &st))
+      result += path + ":" + std::to_string(st.st_ino) + ":" + std::to_string(st.st_size) + ":" +
+                std::to_string(st.st_mtim.tv_sec) + "." + std::to_string(st.st_mtim.tv_nsec);
+    result += "|";
+  };
+  if (const auto p=profileFor(kHeroic); !p.dir.empty()) {
+    for (const auto &suffix: heroicManifests) add(p.dir+suffix);
+    for (const auto &name: {"legendary","gog","nile"}) add(p.dir+"/store_cache/"+name+"_library.json");
+  }
+  if (const auto p=profileFor(kLutris); !p.dir.empty()) {
+    add(p.dir+"/pga.db");
+    add(p.dir+"/pga.db-wal");
+  }
+  if (const auto p=profileFor(kFaugus); !p.dir.empty()) add(p.dir+"/games.json");
+  return result;
+}
+
+std::vector<Game> games(bool includeGuesthouse) {
   std::vector<Game> v;
   heroicGames(v);
   lutrisGames(v);
   faugusGames(v);
+  if (includeGuesthouse) {
+    for (const auto &entry : guestcatalog::games()) {
+      Game game;
+      game.store = kGuesthouse;
+      game.id = entry.id;
+      game.name = entry.name;
+      game.detail = "Guesthouse · " + entry.machine;
+      game.cover = entry.icon;
+      v.push_back(std::move(game));
+    }
+  }
   /* (1.98) the libraries of Epic, GOG and Amazon as the last refresh left them */
   for (int a = 0; a < accounts::kCount; a++)
     for (const accounts::Owned &o : accounts::library(a)) {
@@ -1218,6 +1273,11 @@ std::vector<std::string> commandFor(const std::string &id) {
     const integ::Recipe r = integ::recipeOf(integ::cargar(), id);
     return accounts::launchCommand(id, accountWrapper(id, r), piecesFor(id, r, kFaugus).args);
   }
+  if (t == kGuesthouse) {
+    guestcatalog::Entry entry;
+    if (guestcatalog::resolve(id, entry)) return entry.argv;
+    return {};
+  }
   return writable(t) ? launcherCommand(id, t, profileFor(t)) : std::vector<std::string>{};
 }
 
@@ -1264,6 +1324,39 @@ bool prepareLaunch(const std::string &id, std::vector<std::string> &argv, std::s
   return saveStoreFile(a, a.yaml.text(), &failure) || withoutRouting(failure);
 }
 
+std::vector<std::string> clientCommand(int store) {
+  if (!writable(store)) return {};
+  const auto profile = profileFor(store);
+  if (profile.flatpak || (profile.dir.empty() && hasFlatpak(kFlatpakId[store]))) {
+    if (findInPath("flatpak").empty()) return {};
+    return {"flatpak","run",kFlatpakId[store]};
+  }
+  if (findInPath(kProgram[store]).empty()) return {};
+  return {kProgram[store]};
+}
+
+bool openClient(int store) {
+  auto argv = clientCommand(store);
+  if (argv.empty()) return false;
+  if (std::getenv("ODYSSEYVK_PRUEBA_SIN_NAVEGADOR")) return true;
+  std::vector<char *> args;
+  for (auto &word:argv) args.push_back(word.data());
+  args.push_back(nullptr);
+  const pid_t pid = ::fork();
+  if (pid < 0) return false;
+  if (!pid) {
+    if (::setsid() < 0) ::_exit(1);
+    const pid_t child = ::fork();
+    if (child != 0) ::_exit(child < 0 ? 1 : 0);
+    ::execvp(args[0],args.data());
+    ::_exit(127);
+  }
+  int status = 0;
+  pid_t done;
+  do done = ::waitpid(pid,&status,0); while (done < 0 && errno==EINTR);
+  return done == pid && WIFEXITED(status) && WEXITSTATUS(status)==0;
+}
+
 bool launch(const std::string &id, std::string *err) {
   std::vector<std::string> argv;
   std::string message;
@@ -1273,6 +1366,45 @@ bool launch(const std::string &id, std::string *err) {
   }
   if (err) *err = message;
   if (!message.empty()) std::fprintf(stderr, "[stores] %s\n", message.c_str());
+  // Report an exec failure before closing Console. Guesthouse's window
+  // viewer outlives its command, so its PID is never used as a game handle.
+  if (storeOf(id) == kGuesthouse) {
+    std::vector<char *> args;
+    for (auto &word : argv) args.push_back(word.data());
+    args.push_back(nullptr);
+    int pipefd[2];
+    if (::pipe2(pipefd, O_CLOEXEC)) {
+      if (err) *err = std::strerror(errno);
+      return false;
+    }
+    const pid_t first = ::fork();
+    if (first == 0) {
+      ::close(pipefd[0]);
+      if (::setsid() == -1) ::_exit(1);
+      const pid_t child = ::fork();
+      if (child < 0) ::_exit(1);
+      if (child > 0) ::_exit(0);
+      const int nullfd = ::open("/dev/null", O_RDWR);
+      if (nullfd >= 0) {
+        for (int fd = 0; fd < 3; ++fd) ::dup2(nullfd, fd);
+        if (nullfd > 2) ::close(nullfd);
+      }
+      ::execv(args[0], args.data());
+      const int error = errno;
+      (void)!::write(pipefd[1], &error, sizeof(error));
+      ::_exit(127);
+    }
+    ::close(pipefd[1]);
+    int error = 0, status = 0;
+    ssize_t n;
+    do n = ::read(pipefd[0], &error, sizeof(error)); while (n < 0 && errno == EINTR);
+    ::close(pipefd[0]);
+    pid_t done = -1;
+    if (first > 0) do done = ::waitpid(first, &status, 0); while (done == -1 && errno == EINTR);
+    if (n == 0 && done > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) return true;
+    if (err) *err = error ? std::strerror(error) : "Guesthouse";
+    return false;
+  }
   const pid_t pid = ::fork();
   if (pid < 0) {
     if (err) *err = std::strerror(errno);

@@ -1,8 +1,435 @@
-# Cambios de SpatialHub · ShaderHub
+# SpatialHub · Release notes
 
-Las copias de cada versión están en `../Versiones/` (guardadas con `tools/versionar.sh ETIQUETA`).
-Los textos viejos se dejan con el nombre que tenía el proyecto entonces: son historia.
+## 4.0 · Desktop and Console on Plasma
 
+[Release notes and screenshots](docs/releases/v4.0.md) · [Guía de actualización](README.es.md#actualizar)
+
+- The desktop panel reads the local library and artwork in the background, reuses unchanged thumbnails and checks linked accounts every six hours. Sync libraries can refresh just one selected store.
+- A missing portrait or tiny icon now gets a local title poster. Custom and original artwork take priority. Square artwork keeps its proportions, and the image reader recognizes PNG content in files named as JPEG.
+- Right-click a moving favourite to pause the row and open its menu. Only the explicit action removes the favourite. The shelf draws nearby covers and follows the selected game by store and ID across refreshes.
+- Pick the startup tab with its corner pin. The migration helper recognizes stock launchers as far back as 2.5, saves the previous entries and leaves custom commands for review.
+
+- Switch from the desktop panel to Console on the same display without signing out. Both views share type, lighting, focus and controller behavior. The five-cover shelf retains its motion and highlight from 3.7.2.
+- Settings opens as categories, each on its own page. Drag a category, or the Controller page, to the tab row to pin it there. A pinned page leaves Settings until it is dragged back. Effects, Backgrounds and Neural pages pinned in 3.x move to the quick rail.
+- Games is a single library. Starred games take the first row as a carousel. Move the pointer towards either end of the row to turn it, faster the closer to the end. It stays still over the front jacket. The wheel and the two arrows beside the heading turn it one jacket at a time.
+- A direction on the controller opens Console from the Games page. Moving the mouse afterwards reopens the desktop library on the same display with the same game selected.
+- Use a controller, keyboard or mouse. Games & stores opens the existing library with store shortcuts and account controls. Steam handles Big Picture, friends, the store and checkout. The panel returns to the selected game after it closes when focus allows.
+- Neural rendering defaults to SpatialHub's controls. A locally installed Neural Forge unlocks its integration without any download offer. Removing it keeps saved settings.
+- Head calibration and recentring from the controller work with Gaze and head tilt off. The viewer measures where the head points whenever the panel asks. Before, the calibration reported that it could not see the face.
+- The tilt of the 3D desktop levels itself. The resting posture follows how you sit within a few seconds. A look at another screen leaves it in place, and coming back takes it up at once. Recenter head position still takes a new reading on request.
+- After three seconds with nobody in front of the camera, the lens returns to the middle of the screen. It is back on your eyes within a second of seeing you. With several faces in view, tracking stays with the one it follows.
+- Full 3D runs for hours on the desktop. Every closed capture now returns what it opened. Before, long sessions could run out of file descriptors, which showed as a missing video memory warning and a restart of the view.
+- A game drawn on another card than the desktop's sends its frames straight to the viewer even with SpatialHub's layer switched off for that game. The layer then goes in for those frames alone, with no depth, neural rendering or frame limit. Before, such a game crossed cards through its window on the CPU, slow and cut in bands, while the launcher's log said otherwise. With an anticheat the layer stays out, and the log says the game goes through its window.
+- Updates continue from 3.x on the same channel. Commands, calibration, game profiles, Weft and the plugin catalogue remain compatible. Plugins state the oldest SpatialHub they run on with `min_spatialhub`.
+- The SpatialHub Personal Use License applies to the author's work from this release. It is free of charge for personal, non-commercial use and welcomes contributions. Prior contributions and third-party components retain their existing terms.
+
+Earlier release notes retain their original language and project names.
+
+## Versión 3.7.2 · Portadas en movimiento
+
+- En Juegos del tablero con mando se mantienen cinco portadas por página y el acceso a Biblioteca. Al entrar o pasar de página, una franja de luz cruza las portadas en orden. Al navegar, la portada elegida se eleva y gira. Los nombres conservan su posición.
+- Tras diez segundos sin cambiar la selección, las portadas repiten el recorrido con menos intensidad. El panel descansa entre recorridos. Al confirmar un juego, el reflejo se desvanece. Desactivar las animaciones también desactiva el movimiento y el reflejo.
+
+## Versión 3.7.0 · Inicio con mando
+
+- El mando abre un tablero de SpatialHub adaptado a la pantalla y al contenido. En los juegos se conserva el círculo de accesos rápidos. Elige Hub, arriba, para entrar al tablero. B vuelve al círculo y otra pulsación cierra el menú.
+- En el escritorio, también en Full 3D, aparecen la última partida, las portadas de la biblioteca y las utilidades. Cada juego pide una confirmación antes de arrancar. En los vídeos y juegos se da prioridad a la reproducción o a la partida actual.
+- LB y RB cambian de sección. Usa la cruceta o la palanca izquierda para elegir, A para abrir, X para fijar hasta tres accesos e Y para los ajustes. Los accesos se guardan por separado para escritorio, juego y vídeo. En la biblioteca, LT y RT recorren grupos de cinco portadas.
+- Las tarjetas, portadas, pestañas, la confirmación y la entrada y salida del panel usan la preferencia de animaciones del programa. Se conservan los colores del monitor y las asignaciones del mando.
+
+## Versión 3.6.34 · Vídeos de YouTube sin tirones
+
+- Los vídeos de YouTube a pantalla completa se dibujaban con la trama del escritorio Full 3D, mucho más pesada, por si el visor volvía al escritorio sin cerrarse. En una RTX 5080 a 4K un cuadro no cabía en un refresco de 165 Hz y Weft se quedaba esperando a la tarjeta. Ahora usan la trama de vídeo, y la del escritorio solo entra al volver a Full 3D.
+- Medido sobre el mismo vídeo con Weft x3 y el pase neuronal encendidos: la trama baja de 17,5 a 2,3 ms por cuadro, y se ven 101 imágenes distintas por segundo donde antes se veían 23.
+- La primera vez que se abre un vídeo de YouTube tras instalar esta versión tarda unos 2,5 segundos más, mientras se preparan las tramas nuevas.
+- Interruptor de prueba: `ODYSSEYVK_PRUEBA_ESCENAS=media` prepara las dos tramas y dibuja con la de vídeo.
+
+## Versión 3.6.32 · El escritorio detrás de las ventanas translúcidas
+
+- En Full 3D, los iconos y el fondo que se ven a través de una ventana translúcida conservan la profundidad y el paralaje que tienen fuera de ella. Un icono que cruza el borde de la ventana ya no se parte en dos al mover la cabeza.
+- La corrección se aplica solo donde el visor comprueba que lo que se ve detrás es el escritorio sin alterar. Donde KWin desenfoca el fondo, o si detrás hay otra ventana, la imagen queda como antes.
+- Funciona con el fondo del sistema, con su relieve y con los efectos del escritorio (tabla de color, nitidez). El detalle del escritorio se quita de la imagen antes de los efectos y se devuelve después a su profundidad; así la nitidez no deja una segunda copia de las letras.
+- El realce del sujeto se aplica a la ventana y no a lo que se ve detrás, igual que fuera de ella.
+- Se apaga con fondos de vídeo, salvapantallas, ventanas a pantalla completa, efectos que usan el tiempo o la profundidad, y mientras arrastras una ventana. `SPATIALHUB_SEE_THROUGH=0` la desactiva.
+- Medido en una RTX 4090 a 4K, con el 48 % de la pantalla corregido: de 0,06 a 0,09 ms más por cuadro.
+
+## Versión 3.6.30 · Weft: giros rápidos con dos tarjetas
+
+- Con el análisis de Weft, o Weft entero, en la otra tarjeta, «menos cuadros generados en los giros rápidos» usa la velocidad medida en el flujo que devuelve esa tarjeta. Antes solo se medía con el análisis en la tarjeta del visor: con dos tarjetas el giro rápido conservaba todos sus cuadros generados y, si el análisis pasaba a la otra tarjeta en pleno giro, la reducción seguía puesta con la imagen ya en calma.
+- Si pasan cuatro cuadros reales sin una medida de velocidad, la reducción termina y vuelve el multiplicador elegido, con una línea `[weft]` en el registro.
+- «Justo a tiempo» no cambia. `weft_test pacing` comprueba ahora el retraso propio de la pantalla que aprende cuando el compositor mezcla retrasos de uno y dos refrescos.
+- Interruptor de prueba, apagado: `ODYSSEYVK_WEFT_JIT_DOWN_WAIT=1` (hasta 4). Con «Justo a tiempo» retirado porque el trabajo no cabe en un refresco, cada turno espera a que esté en pantalla la imagen de ese número de presentaciones más atrás, para dejar esa cantidad en cola y no las que admita la tarjeta. Se mide con `ODYSSEYVK_WEFT_STEPS=1`; `tools/present_queue_probe.cpp` mide la cola con una ventana propia, sin juego.
+
+## Versión 3.6.28 · Arranque independiente de la versión de las bibliotecas
+
+- SpatialHub abre ONNX Runtime cuando usa el conversor de 2D a 3D y ya no queda enlazado a la versión con la que se compiló. Una actualización de `onnxruntime` en el sistema no impide que el programa arranque. Si la biblioteca falta o es más antigua que la del programa, el vídeo normal se ve en 2D con un aviso que lo indica y el resto funciona.
+- El seguimiento de la cabeza está en un módulo aparte, `spatialhub-track.so`, que es lo único enlazado con OpenCV. Si una actualización de OpenCV impide cargarlo, el programa arranca, la imagen deja de seguir la cabeza y el visor y el panel indican que hay que actualizar o reinstalar SpatialHub.
+- El servicio se detiene tras 20 arranques fallidos en 5 minutos y vuelve a intentarlo en el siguiente inicio de sesión o con `spatialhub service start`. Antes reintentaba cada 4 segundos sin límite. Al detenerse aparece una notificación en el escritorio con el motivo, también cuando el programa no puede cargarse. Las instalaciones anteriores reciben el tope y el aviso al arrancar el servicio de esta versión, sin reinstalar.
+- `spatialhub doctor` muestra el estado del conversor y del seguimiento en «run-time libraries». Los paquetes de cada distribución siguen instalando ONNX Runtime y OpenCV como dependencias.
+
+## Versión 3.6.26 · Salida de VirtualHub
+
+- Al cerrar el juego, el visor comprueba si la ventana que amplió vuelve a su tamaño anterior. Reintenta la salida si el compositor tarda en responder y respeta la pantalla completa que activaste manualmente.
+- Al volver a 2D se comprueba la respuesta de la lente y del controlador de pantalla. Si el monitor no confirma el cambio, queda un aviso en el registro. El traspaso de la pantalla activa a Full 3D se conserva.
+
+## Versión 3.6.24 · Pastilla de Linux en VirtualHub
+
+- En juegos de la máquina virtual, la pastilla usa el contador, los avisos, el foco y los controles de mando de Juegos. Esc cierra los menús y devuelve el control al juego. En vídeo se conservan los controles de Vídeos.
+- El borde derecho y los atajos controlan Weft en el visor. La pastilla y el renderizador comparten el perfil. Si dos nombres coinciden o el juego local usa otro generador, VirtualHub guarda su ajuste aparte.
+- El botón de efectos abre el perfil de Steam identificado en Windows o el de Juegos si falta el identificador. El visor no ofrece instalar ni cargar componentes en el juego.
+
+## Versión 3.6.22 · Perfiles de Linux para VirtualHub
+
+- El complemento de SpatialHub permite seguir la pantalla completa de Windows. Linux aplica Juegos a los títulos de Steam y Vídeos al resto, con excepciones opcionales. Si el visor puso la ventana en pantalla completa, la restaura al salir.
+- Las ventanas identificadas usan el paralaje horizontal y vertical de la cámara de Linux y el ajuste de su categoría. El visor reconoce los valores de relieve y efectos guardados para el identificador de Steam.
+
+## Versión 3.6.20 · VirtualHub
+
+- El visor de Linux comunica a VirtualHub el modo y los tres colores de cada ventana virtual autorizada. Solo escribe en la carpeta privada del proveedor cuando el usuario lo activa. No envía títulos, rutas ni imágenes.
+
+## Versión 3.6.18 · Proveedor de profundidad y pestañas en horizontal
+
+- La columna de la derecha conserva los nombres mientras quepan. Al poner las pestañas a la izquierda se muestran los iconos, también en ambas columnas si se reparten. Pasar el puntero por un icono muestra su nombre. Las pestañas de arriba y abajo ya no consumen espacio de las columnas laterales.
+- La selección inicial destaca Weft y los complementos propios compatibles. MAKO y Neural Forge quedan fuera de esa selección. En Linux el aviso de MAKO FG solo aparece al pulsar su botón.
+- El visor acepta mapas de profundidad de Windows en los juegos elegidos con SpatialHub game depth 0.1.5. La opción viene apagada. Si deja de recibir mapas válidos, recupera la estimación local.
+
+## Versión 3.6.16 · Efectos de LumeniteFX y escudo del visor
+
+- Los efectos de LumeniteFX usan las texturas de Kernel o PocketMV en el visor. Basta con activar el efecto que quieras. Los que comparten el mismo cálculo lo hacen una vez por imagen.
+- Cuando se detecta protección o activas el escudo del juego, el visor oculta OEM y los controles que necesitan entrar en el juego. Siguen disponibles los efectos externos y Weft de ×2 a ×6. Los ajustes anteriores se conservan.
+- Para juegos de Guesthouse, el modo automático mantiene la salida en la tarjeta del monitor. Puede repartir el trabajo de Weft y vuelve a procesar localmente si los cuadros llegan tarde.
+- Al procesar efectos sin ventana o en otra tarjeta, Vulkan solo activa las funciones de presentación en los dispositivos que las usan.
+
+## Versión 3.6.14 · Efectos de juegos de Windows y segunda GPU
+
+- El visor usa el perfil general de Juegos para los efectos, ShaderBeam y Weft de las ventanas que selecciones con el complemento de Guesthouse. El panel izquierdo permite repartir el procesamiento entre las tarjetas del equipo. El renderizado del juego sigue en la GPU configurada para Windows.
+- Puedes incluir la pantalla completa de la máquina por separado. Esta opción afecta a toda la imagen de Windows y viene desactivada. Vuelve a entrar en pantalla completa para cambiar la selección o mover el visor. Los cambios de Weft que admite el visor actual se aplican en vivo.
+
+## Versión 3.6.12 · Paralaje de juegos de Windows en Linux
+
+- Con el complemento opcional de Guesthouse, los ejecutables de Windows seleccionados pueden entrar en 3D a pantalla completa en el monitor compatible. SpatialHub calcula la profundidad de la imagen en Linux y usa los ajustes de Juegos para el relieve, el margen y el paralaje al mover la cabeza.
+- Se conservan las elecciones de 2D y las reglas por aplicación. La selección se lee al iniciar la vista. El escritorio de Windows y las demás aplicaciones conservan su tratamiento habitual. El complemento no necesita transferir la cámara ni la lente.
+
+## Versión 3.6.10 · Ventanas, profundidad y contornos al girar
+
+- En el escritorio 3D, «Mirada e inclinación» combina el giro y el desplazamiento de la cabeza. Se acerca un poco el lado o la esquina hacia donde miras. Las ventanas de atrás se inclinan menos y el centro de la activa conserva su profundidad.
+- En KWin, el visor separa los bordes de ventanas contiguas y mantiene en un mismo plano los menús, submenús, avisos y otras superficies emergentes que comunica el gestor.
+- En juegos con profundidad estimada en Rendimiento se reduce la inclinación de rectas verticales largas detrás de elementos horizontales. En OEM, cuando hay datos dañados se espera a recibir tres mapas válidos antes de volver al mapa del juego.
+- La captura Vulkan incluye una capa de 32 bits cuando hay herramientas multilib. Weft puede asociar la profundidad con la presentación del juego tanto en 32 como en 64 bits aunque falten vectores de movimiento. Si falta el mapa correspondiente conserva la estimación por imagen.
+- Weft amplía la búsqueda en giros horizontales rápidos sin vectores. Cuando los dos cuadros tienen profundidad actual y detecta un giro coherente, aprovecha el fondo visible al otro lado del personaje para recuperar contornos que estaban ocultos.
+
+## Versión 3.6.8 · Bordes y contadores de los juegos
+
+- En juegos, el visor 3D busca muestras del fondo detrás de los bordes al mover la cabeza. Evita extender el color del personaje sobre el fondo y conserva la separación y el paralaje. Se aplica también a las pantallas de inicio que usan profundidad estimada.
+- Cuando el juego entrega una máscara del HUD, los iconos de esquina y sus cifras cercanas se mantienen en el mismo plano. El filtro sigue excluyendo marcadores pequeños aislados. La corrección de profundidad de los menús se aplica antes de fijar el HUD.
+- El seguimiento en juegos descarta lecturas aisladas que contradicen la mediana. La anticipación se conserva para la lente y el paralaje sigue la posición medida. Al recuperar la cara, el visor suaviza la transición.
+
+## Versión 3.6.6 · Distribuidor de carga entre tarjetas
+
+- Al jugar con dos GPU, acerca el puntero al borde izquierdo para elegir dónde trabajan Weft, Renderizado neuronal, ShaderBeam y ReShade. El borde derecho conserva la generación de cuadros. Ajustes del Hub reúne las opciones en el distribuidor.
+- Weft permite volver a Automático o cambiar de tarjeta sin modificar el perfil neuronal. En automático toma en cuenta la GPU que comunica el juego y su configuración al abrirlo desde Gamescope.
+- ShaderBeam al ritmo del monitor conserva el ajuste adaptativo de Weft. El barrido que necesita varios refrescos mantiene su sincronización. Un perfil Mailbox con Weft apagado ya no bloquea el cambio.
+- ShaderBeam se mueve con el visor al volver a abrirlo. Los efectos compatibles de ReShade que se asignan al juego se aplican al reiniciarlo.
+- Neural indica la GPU del visor y la del juego por nombre. Si ambas son del mismo modelo, añade su dirección PCI. El menú identifica las asignaciones que solo conoce por el perfil.
+- El escudo anticheat de la portada bloquea el reparto en el visor, conserva los ajustes y desactiva las capas que SpatialHub carga en el juego. Si el juego estaba abierto, hay que reiniciarlo.
+- El selector de modelos instalados aparece arriba de Renderizado neuronal y dentro de cada pase. Los pases comparten el modelo y conservan sus ajustes de imagen por separado.
+- El contador reserva espacio para los mapas de profundidad junto a las demás cifras, incluso cuando el juego deja de enviarlos.
+- En Ajustes del programa se puede exportar la configuración a un archivo .tar.zst e importarla desde el selector de archivos. Antes de importar se guarda una copia. Los modelos y los programas externos se instalan por separado.
+- El botón de errores permite guardar un diagnóstico local con cinco muestras del visor, las GPU, los refrescos por imagen de ShaderBeam, el estado de la profundidad y de la interfaz del juego, los complementos y los fallos recientes. Los informes y respaldos automáticos se conservan hasta siete días, con un máximo de cinco por tipo. Los archivos que guardas a mano se conservan.
+
+## Versión 3.6.4 · Escritorio en KWin y portadas con mando
+
+- El visor Full 3D detecta si KWin se queda en torno a 20 FPS esperando imágenes para presentar. En ese caso pide a Vulkan la imagen más reciente en cada refresco (Mailbox). Conserva FIFO si la pantalla lo requiere o si ShaderBeam necesita varios refrescos por cuadro.
+- La barra alfabética cambia de lado sin desplazar las portadas bajo el puntero. Al volver a Juegos con el mando se abre de nuevo el carrusel, incluso si se había elegido la cuadrícula con Y.
+- En Juegos, LT y RT llevan a la pestaña anterior o siguiente. En el carrusel, LB y RB cambian de portada, la palanca derecha gira y la cruceta permite navegar.
+- Efectos, Fondos y Renderizado neuronal pasan a los botones rápidos. Se omiten al recorrer las pestañas, aunque estuvieran fijadas antes. El botón neuronal aparece cuando el complemento está instalado.
+
+## Versión 3.6.2 · El visor deja de gastar un núcleo esperando, tus mandos de Linux en la VM de Windows, y el juego en la caché 3D (apagado de momento)
+
+Reúne tres ramas sobre la 3.6: el visor que duerme entre cuadros (antes 3.5.14), el cliente de vm-device-bridge para los mandos
+de la VM de Windows y la colocación del juego en los núcleos con caché 3D (antes 3.5.12), que llega apagada hasta probarla con
+un juego.
+
+### El visor ya no gasta un núcleo esperando el siguiente cuadro, y la captura entre dos tarjetas sin errores de Vulkan
+
+- **El visor duerme entre cuadros sin recogerlos más tarde.** Con una captura (la ventana de un juego o de un vídeo, el
+  escritorio del Full 3D), cuando no había nada nuevo el visor daba vueltas sin parar: entre 60 000 y 365 000 vueltas por
+  segundo y entre 0,35 y 1,4 núcleos de CPU solo esperando. Ahora la captura avisa en cuanto llega un cuadro y el visor duerme
+  hasta ese aviso o hasta lo siguiente que toque (el mínimo de 30 imágenes por segundo, el siguiente cuadro generado de Weft,
+  el paso del Modo película, la escena del escritorio), como mucho 1,5 ms. Lo que nadie avisa (los cuadros directos del juego
+  en la otra tarjeta, un cuadro que aún no está listo) se vuelve a mirar cada 0,25 ms. Medido en un KWin aparte con una fuente
+  de 60 cuadros por segundo: de 0,46–1,0 núcleos a 0,055, de hasta 364 000 vueltas por segundo a unas 710, y el cuadro sale
+  hacia la pantalla igual de pronto que antes (0,6–0,8 ms de media desde que llega). La línea `[capture path]` del registro
+  dice ahora las vueltas por segundo, cuántas durmieron y cuánto tarda cada cuadro en salir.
+- **También con Neural Forge y con la VM de Guesthouse.** Los cuadros terminados de Neural Forge y los de la VM llegan por su
+  propio socket, no por la captura: ese socket entra ahora en la misma espera, así que un cuadro nuevo la corta en el acto. Un
+  cuadro de Neural Forge que ya llegó pero todavía no está listo en la tarjeta del juego, o uno de la VM que espera una copia
+  libre, se vuelve a mirar cada 0,25 ms; lo mismo mientras una copia sigue leyendo la ranura de la VM, porque el daemon no
+  manda el cuadro siguiente hasta que esa ranura vuelve. Sin esto se recogían hasta 1,5 ms tarde. Sus cuadros cuentan también
+  en la línea `[capture path]`.
+- **Neural Forge vuelve a llegar con todos sus cuadros.** Con la espera nueva, el visor tomaba solo 44–50 de los 58–60 cuadros
+  por segundo que ofrecía Neural Forge en el banco (la 3.6 tomaba 48–56 de 53–58): cuando la tarjeta, muy cargada, terminaba
+  dos cuadros casi a la vez, el visor se quedaba con el más nuevo y tiraba el otro. La 3.6 no lo notaba porque, dando vueltas
+  sin parar, casi siempre veía antes el más viejo. Ahora toma el más viejo de los que están listos y el otro en la vuelta
+  siguiente; solo si los tres están listos se salta el primero. Medido en el banco de la RTX 5080 (un KWin aparte a 60 Hz,
+  una fuente de 60 cuadros por segundo y la tarjeta al 97 % por la sesión Full 3D): 52–57 cuadros tomados de 52–58
+  ofrecidos y 0–6 cuadros del juego sin llegar cada 10 s (antes 95–140; la 3.6, 14–49), sin gastar más CPU que con la
+  espera. A cambio, cada cuadro sale unos 6 ms más tarde (12–16 ms tras el present del juego; antes 7–8, la 3.6 11–14),
+  porque el segundo de cada pareja se ve un refresco después en vez de perderse. La línea `[forge-sink]` dice ahora cuántos
+  cuadros se saltaron por uno más nuevo.
+- **La profundidad del Full 3D no se queda atrás mientras el visor duerme.** El mapa de profundidad del escritorio y las
+  franjas de lo que hay detrás de una ventana también despiertan al visor en cuanto están listos, así que una animación de
+  profundidad (cambiar el foco, ventanas que van a su sitio), que no trae cuadros nuevos de la captura, no espera hasta
+  1,5 ms más en cada paso. La línea `[capture path]` dice en Full 3D cuánto tarda cada mapa en recogerse.
+- **Captura de una ventana dibujada en la otra tarjeta, sin errores de Vulkan.** Con KWin en la RTX 4090 y el visor en la
+  RTX 5080, cada cuadro intentaba importarse con un formato de memoria que la 5080 no admite: tres errores de la capa de
+  validación por cuadro y ninguno llegaba. Ahora ese cuadro no se intenta, la captura pasa enseguida a cuadros en memoria
+  (también en una salida virtual, donde antes no pasaba nunca) y la importación cumple la especificación (tamaño del plano y
+  tipo de memoria). En la misma tarjeta, la importación de siempre sigue igual. Solo se da por dibujado en otra tarjeta
+  cuando el propio compositor lo dice: si solo hay la suposición de `boot_vga`, que se equivoca en los empates, el cuadro se
+  importa como siempre, y la tarjeta del compositor se pregunta fuera del bucle de dibujo.
+- **Fuga al cerrar arreglada.** Cada imagen pequeña que el visor subía al empezar (y los mapas de corrección de la lente)
+  dejaba sin liberar un búfer de paso: ocho búferes y su memoria al cerrar. Ya no queda ninguno.
+- **Probado en la CPU**: `tools/test_loop_wait.cpp` (decisiones de la espera, la espera real con un eventfd y el patrón del
+  visor contra un emisor de 240 cuadros por segundo), `tools/check_capture_memory.cpp` (el aviso de la captura),
+  `tools/prueba_compositor_card.cpp` (cuándo un cuadro es de otra tarjeta), y el despertar por el socket de Neural Forge y por
+  el del espejo de Guesthouse (`tools/test_forge_sink_source.cpp`, `tools/test_guesthouse_frames.sh`).
+- **Probado en un KWin aparte** (en su rama, RTX 4090 y RTX 5080): las cifras de arriba con una ventana de 60 cuadros por
+  segundo, el Full 3D con dos ventanas que se pasan el foco (de 0,99 a 0,071 núcleos), y entre tarjetas con la capa de
+  validación y un contador de búferes vivos: 0 errores y 0 búferes al cerrar.
+- **Sin probar todavía**: la espera con Neural Forge o con la VM de verdad (sus sockets solo se probaron en la CPU). En la
+  misma tarjeta NVIDIA, el visor importa el modificador comprimido de KWin aunque su Vulkan no lo lista, y la capa de
+  validación sigue avisando; funciona.
+
+### Tus mandos de Linux en la VM de Windows, con un programa aparte: vm-device-bridge
+
+Con [vm-device-bridge](https://github.com/the-cave-dweller/vm-device-bridge) instalado, los mandos conectados a este PC juegan
+en los juegos de la máquina virtual de Windows de Guesthouse sin salir de Linux: Windows recibe una copia de cada mando
+mientras su ventana está al frente. Es un programa aparte, con licencia GPL-2.0-or-later, que funciona también sin
+SpatialHub. SpatialHub no lleva su código, solo habla con él; sin el puente, todo sigue como antes.
+
+- **La ventana de la VM cuenta como juego para el mando.** Mientras el puente tiene la VM lista y su ventana (Show Screen o
+  una ventana de programa de Guesthouse) está al frente, el mando no mueve el ratón del escritorio y el botón central abre
+  la rueda del juego. No es un juego prioritario: nada más cambia. Mientras el puente manda los mandos a Windows (con
+  «Siempre», o con nuestro visor mostrando la VM), el mando tampoco es el ratón del escritorio.
+- **«Botón Xbox en Windows» en la rueda.** El botón central del mando nunca llega a Windows: siempre abre el hub. La rueda
+  tiene una entrada que pulsa el botón Xbox de la copia, para la Game Bar de Windows; comparte el sector izquierdo con
+  «recentrar».
+- **Fila «Mandos en Windows»** en la pestaña Gamepad (Automático, Siempre, Apagado), solo donde hay una máquina de
+  Guesthouse o el puente. Escribe la clave `vm_pad` en el archivo del propio puente (`~/.config/vm-device-bridge/bridge.conf`),
+  que la vuelve a leer solo, y su nota dice lo que hace el puente: la VM apagada o arrancando, falta el reenvío del puerto
+  43241, falta el servicio en Windows, otro programa tiene el mando.
+- **El hub le dice al puente cuándo tiene los mandos.** Con el hub abierto, o con un agarre propio del servicio (teclado
+  sobre un juego, guía, colocación de ventanas, profundidad), Windows recibe los mandos sueltos hasta que se cierra. Si el
+  servicio se cierra o falla, el puente lo olvida solo.
+- Habla con el puente por su socket local, `$XDG_RUNTIME_DIR/vm-device-bridge.sock`, con el protocolo de texto que documenta
+  su README (`src/vm_device_bridge.h`).
+- **Probado en la CPU**: `tools/test_vm_device_bridge.cpp` (contra un puente de mentira en una carpeta temporal) y
+  `tools/prueba_gamepad.cpp` (la entrada nueva de la rueda).
+- **Sin probar todavía**: con el puente de verdad y la VM `w11` en marcha, y su servicio de Windows compilado con MSVC.
+
+### El juego en los núcleos con caché 3D mientras juegas, y todo de vuelta al terminar (apagado de momento)
+
+En un procesador con dos tamaños de caché L3, como el Ryzen 9 9950X3D (CPU 0-7,16-23 con 96 MB y 8-15,24-31 con 32 MB), el
+juego va a los núcleos con más caché y los procesos de SpatialHub a los otros, solo mientras se juega. Al terminar el juego,
+todo vuelve a todos los núcleos.
+
+- **Viene apagado** hasta probarlo con un juego de verdad: `cpu_placement = on` en `~/.config/spatialhub/serve.conf` lo
+  enciende. Solo entonces `spatialhub game` coloca el juego, el servicio mueve nuestros procesos y sale la fila «Núcleos del
+  juego». Apagado, no se toca la afinidad de ningún proceso.
+- **El juego, fijado una vez al abrirlo.** `spatialhub game` lo pone en su lado justo antes de arrancarlo; todo lo que el juego
+  abre (también lo que Wine o pressure-vessel sacan de su árbol) lo hereda. Un juego que ya corre no se vuelve a mover.
+- **Nuestros procesos, al otro lado mientras dura.** El servicio, el visor y lo que cuelga de ellos van a 8-15,24-31 con
+  `AllowedCPUs` de su unidad de systemd (un solo cambio, y se comprueba en `cpuset.cpus` que vuelve vacío al final); sin
+  systemd, o con algo ajeno en la unidad (un Steam abierto desde el hub), hilo a hilo. `headstream` también va a ese lado.
+  Un hilo que se fijó sus propios núcleos se queda como estaba.
+- **`amd_x3d_mode` no se toca**: en «frequency», el modo de arranque, el resto del sistema ya prefiere el otro lado solo.
+- **Integraciones › Procesador › «Núcleos del juego»**, por juego: Automático, Caché 3D, Frecuencia (para juegos que prefieren
+  reloj; entonces nuestros procesos van a los de caché) y Sin cambiar. Solo sale en procesadores con dos tamaños de L3 y con
+  la colocación encendida. Con `gamemoderun`, `taskset` o `numactl` entre los comandos del juego, Caché 3D y Frecuencia salen
+  en gris con el motivo: GameMode o tu orden deciden.
+- **Si algo se corta**, el servicio devuelve al arrancar lo que quedó puesto (archivo
+  `$XDG_RUNTIME_DIR/spatialhub/cpu-placement.json`), y también 10 s después de que no quede ningún juego vivo.
+- **`spatialhub cpu status`** dice si está encendido, los dos lados, qué juego corre, qué está puesto y cómo;
+  **`spatialhub cpu restore`** lo devuelve todo ya.
+- **Máquinas de Guesthouse**: `spatialhub cpu vm MÁQUINA cache|restore` y el enganche para cuando la VM avise de un juego a
+  pantalla completa (5 s para empezar, 30 s para volver). Usan una acción de Guesthouse que todavía no existe (propuesta
+  aparte): hasta entonces lo dicen y no hacen nada. Una máquina con «Core Pinning» se deja a Guesthouse.
+- En `serve.conf`, además: `cpu_helpers = any` deja nuestros procesos en todos los núcleos.
+- **Probado en la CPU**: `tools/test_cpu_placement.cpp` (más de 90 casos, con el 9950X3D de aquí, un 7900X3D, un 9800X3D y
+  procesadores de una sola L3, sobre `/sys`, `/proc`, cgroups y `systemctl` de mentira, y que viene apagado),
+  `tools/test_cpu_placement_panel.sh` (la fila del hub, que no sale con la colocación apagada) y `tools/prueba_native.cpp`
+  (Caché 3D solo añade el lanzador con la colocación encendida). No se tocó la afinidad ni el cgroup de ningún proceso real.
+- **Sin probar todavía con un juego**: el juego en 0-7,16-23, el `AllowedCPUs` del servicio y su vuelta a vacío al cerrarlo.
+
+### Juntas
+
+- **Probado junto**: la compilación completa en Release, las comprobaciones de textos y las pruebas de la CPU de cada parte.
+  Lo que cada parte dice arriba que se probó en un KWin aparte se probó en su rama; las tres juntas no se han probado todavía
+  en el equipo de Rodolfo.
+
+## Versión 3.6 · Neural Forge con dos GPU llega al visor, la VM de Guesthouse llega desde su daemon, y el 3D solo se teje si la lente es de Linux
+
+Reúne tres ramas que no se tocan: el visor de Neural Forge con dos GPU (antes 3.5.6), el enlace al espejo de Guesthouse (antes
+3.5.8) y la convivencia con la VM (antes 3.5.10). Con el juego o la VM en la RTX 4090 y los monitores en la RTX 5080, los
+cuadros dejan de cruzar de tarjeta por la ventana, y el visor de Linux deja la lente en paz cuando la tiene Windows.
+
+### Neural Forge con dos GPU: su cuadro terminado llega al visor en la tarjeta del monitor
+
+Neural Forge 4.8 (su PR #107, build de prueba `test-gpu2-sink-171`) entrega el cuadro terminado a un visor en la segunda GPU en
+lugar de presentarlo allí. SpatialHub hace ahora de ese visor, escrito a partir de la descripción publicada del protocolo, sin
+código de Neural Forge. Con el juego en la RTX 4090 y el monitor en la RTX 5080, Neural Forge ya no queda bloqueado si se
+cumple todo lo que esa ruta necesita.
+
+- **El visor recibe el cuadro de Neural Forge.** Escucha en `/tmp/spatialhub-forge-<uid>/viewer.sock` (carpeta 0700, solo el
+  proceso del juego que muestra), importa en la tarjeta del monitor las tres imágenes y los dos semáforos que manda Neural
+  Forge, copia siempre el cuadro listo más nuevo y lo suelta. Ante un cambio de tamaño, un cierre o un error se recupera solo y
+  vuelve a escuchar. El archivo de estado tiene la línea `forge_sink = …`.
+- **Un cambio de tamaño no congela el visor.** Cuando Neural Forge retira su grupo de imágenes, el visor deja de usarlo en el
+  acto y sigue mostrando cuadros, también los del tamaño nuevo: el grupo viejo espera aparte a que terminen las copias del visor
+  (se miran en cada vuelta, sin esperar) y solo entonces se libera y se contesta. Antes el visor podía quedarse parado hasta
+  1 s en cada cambio. Si una copia sigue en marcha 1 s después, el grupo se abandona como antes.
+- **Si Neural Forge se cierra a mitad de un cambio de tamaño**, el visor ya no intenta importar el grupo nuevo en una conexión
+  que no existe: el registro y la línea de estado dicen que Neural Forge cerró la conexión, en lugar de un error 4 que nunca
+  se envió, y no anuncia como contestados los grupos retirados que ya no pudo contestar.
+- **Cambios de tamaño cerca de 8K.** Cuando el grupo viejo y el nuevo no caben juntos en los 640 MiB del visor (por ejemplo,
+  al repetir la configuración en 7680x4320), el visor espera como mucho 50 ms a que termine su última copia del grupo viejo
+  y entonces sigue con el nuevo, en lugar de rechazarlo con un error 5 y obligar a Neural Forge a volver a conectarse. Solo
+  si la copia sigue en marcha pasados esos 50 ms llega el error. En 4K y tamaños menores no espera nunca.
+- **Profundidad del mismo cuadro.** La capa del juego anota a qué copia de profundidad corresponde cada present
+  (`/dev/shm/spatialhub-present-<pid>`) y guarda 8 copias en esa ruta. Así el 3D toma la profundidad del cuadro que trae Neural
+  Forge, aunque el color llegue 3 a 5 cuadros más tarde. Si las cuentas no coinciden, vuelve a emparejarla por los bordes de la
+  imagen y lo dice en el registro.
+- **Al abrir el juego.** Con dos GPU, Neural Forge solo se permite por esta ruta: su capa debe traer la entrega (4.8 o
+  posterior), fuera de gamescope, sin HDR ni generador de cuadros dentro del juego, con el trabajo del visor en la tarjeta
+  NVIDIA del monitor y un visor que muestre el juego. `spatialhub game` le pone la tarjeta del monitor, la entrega al visor y
+  sus ajustes `second_gpu_present` y `placement` para ese juego. Con una sola GPU todo sigue como antes.
+- **Cambio en vivo.** Hacia Neural Forge, primero sus ajustes de la ruta, luego su modelo y al final el visor pasa a sus
+  cuadros; hacia SpatialHub, el visor vuelve primero a nuestro puente. Si Neural Forge dice que la segunda GPU no muestra el
+  cuadro (formato sRGB o de 10 bits, HDR), se vuelve a nuestro renderizador o se apaga Neural Forge para ese juego, con aviso.
+  Nuestro puente sigue armado en esta ruta, quieto mientras llegan los cuadros de Neural Forge: si el juego presenta 5 s sin
+  que lleguen, el visor toma los cuadros por el puente en lugar de leer la ventana entre tarjetas. Mientras el visor recibe los
+  cuadros de Neural Forge, la ventana del juego no se actualiza: Tab y el botón de escritorio del mando no apartan el visor
+  (lo dice en pantalla), y si el visor deja de mostrar el juego la conexión sigue en pausa en lugar de cortarse.
+- **Panel.** Cada motivo de bloqueo tiene su propia frase. En esta ruta, el interruptor y la fila de la tarjeta dicen en qué
+  tarjeta se entrega el cuadro, y la colocación queda fija en el cuadro terminado.
+- **Probado en la CPU**: el protocolo, el socket, la fuente de cuadros con un productor falso, la decisión de la ruta, el
+  entorno del lanzamiento, el orden del cambio en vivo y la profundidad por present (`tools/test_forge_sink_*.cpp`,
+  `test_present_map.cpp`, `test_forge_route.cpp`, `test_neural_switch_sink.sh`, `test_game_depth_alignment.cpp`).
+- **Probado en la RTX 5080, sin juego** (`tools/forge_sink/viewer_bench.sh`, un KWin aparte con un productor de prueba en lugar
+  de Neural Forge): la importación, las copias con sus barreras y semáforos, la liberación acumulada, un cambio de tamaño de
+  1280x720 a 1920x1080 sin que el visor se pare, un productor que se cierra sin avisar y uno cuyo cuadro nunca queda listo (error
+  a los 5 s). La capa de validación de Vulkan no dijo nada mientras llegaban los cuadros. El visor tomó de 56 a 60 cuadros por
+  segundo de 57 a 60 ofrecidos, de 6 a 14 ms después del present del productor.
+- **Sin probar todavía en un juego**: Neural Forge de verdad, los formatos de los juegos reales, la ventana del juego y su
+  entrada, el cambio en vivo en los dos sentidos y el ajuste de la profundidad. Steam en Flatpak (con su `/tmp` propio) no está
+  cubierto.
+
+### La VM de Guesthouse llega al visor directo de su daemon, sin pasar por la ventana
+
+Windows corre en Guesthouse con GPU-PV en la RTX 4090, y los monitores están en la RTX 5080. Hasta ahora el visor tomaba la VM
+capturando la ventana de pantalla de Guesthouse por KWin y PipeWire: los cuadros volvían a cruzar de tarjeta y rendía mal.
+
+- **Enlace al espejo de Guesthouse.** Si la ventana que muestra el visor es la pantalla de una máquina de Guesthouse y su daemon
+  sirve `mirror.sock`, los cuadros de la VM llegan enteros desde el daemon y la ventana deja de leerse. Eso pasa cuando
+  Guesthouse arranca con `GUESTHOUSE_MIRROR=1`, el parche que propusimos a Guesthouse. La máquina se reconoce sola: el proceso
+  de la ventana (`guesthouse-screen w11`) dice cuál es, y las notas de Guesthouse dicen en qué ranura corre.
+  La variable tiene que estar en el entorno de la app de Guesthouse: si se cierra y se abre otra vez desde el menú sin ella, la
+  máquina no sirve espejo y el visor vuelve a capturar la ventana (lo avisa una vez en el registro).
+- **Sin copia de CPU.** Las ranuras de cada anillo se importan una sola vez en la tarjeta del monitor, y cada cuadro se copia
+  dentro de la tarjeta. La ranura vuelve al daemon cuando la copia terminó. Si la tarjeta no puede importarlas, cada cuadro
+  lleva una copia de CPU, como antes. Un cambio de tamaño, un anillo nuevo o un daemon que se va no dejan copias a medias, y
+  el enlace vuelve solo cuando la máquina arranca otra vez.
+- **Con dos tarjetas, por udmabuf.** El visor convierte cada ranura en un dma-buf con `/dev/udmabuf`, a partir del memfd
+  sellado que manda el daemon, y la 5080 lo importa como búfer. Es el camino de la pantalla de Guesthouse. Importar la memoria
+  por su dirección (`VK_EXT_external_memory_host`) no es seguro: con el controlador 620.85.02, una prueba aparte del 14 de
+  diciembre (04:50) lo vio rechazado con todo tipo de memoria, y la prueba del visor sí lo importa. Una copia 4K por udmabuf
+  dentro de la tarjeta tarda 1,15 ms con la tarjeta libre. Por eso el orden es udmabuf, luego memoria por dirección y al
+  final copia de CPU. Si `/dev/udmabuf` no se puede abrir, el registro dice una vez por qué: hace falta el grupo `kvm` o una ACL.
+- Una conexión al espejo que se corta en menos de un segundo (un daemon de otra versión del protocolo, o dos programas leyendo
+  el mismo `mirror.sock`) espera un segundo antes de intentarlo otra vez. Antes se reintentaba en cada vuelta del visor, y cada
+  conexión obliga al daemon a rehacer el anillo de la máquina. El registro dice ese corte una sola vez.
+- **En la misma tarjeta que la VM** (un solo equipo con una tarjeta, o la VM en la tarjeta del monitor), el visor pide los
+  búferes propios de la tarjeta en vez de memoria, con sus formatos en mosaico, y los copia dentro de ella. Si la tarjeta no
+  puede importarlos, el visor se conecta otra vez y los pide en memoria. En el equipo de Rodolfo, con la VM en la 4090 y el
+  monitor en la 5080, siguen llegando en memoria.
+- **Memoria solo con dos tarjetas.** El visor pide los cuadros en memoria solo si la tarjeta donde presenta no es la de la VM.
+  La tarjeta de la VM sale de los archivos de Guesthouse, igual que la busca su pantalla: `amd_gpu` en el `machine.json` de la
+  máquina y, si no está, `card.pci` en `setup.json`. Antes solo miraba qué tarjetas tenía abiertas el daemon, y con una sola
+  tarjeta pedía memoria demasiadas veces. `GUESTHOUSE_MEMORY_FRAMES=1` pide memoria siempre y `GUESTHOUSE_MEMORY_FRAMES=0`
+  pide los búferes de la tarjeta, como en Guesthouse. Igual que Guesthouse, el visor acepta el valor con espacios o un salto
+  de línea alrededor (como queda en un archivo de entorno). El registro dice al enlazar qué pidió y por qué.
+- **Sin estirar la imagen de la VM.** Si la imagen de la VM no tiene la forma de la salida (un juego en 4:3 en el Odyssey, el
+  escritorio 4K en el CRT, o la ventana de Guesthouse un poco más baja que la pantalla), ahora se ve entera y centrada, con
+  barras negras, en vez de estirada. El registro lo dice una vez por cada par de tamaños, con los dos tamaños, y recuerda que
+  para un 3D pixel a pixel hay que poner la ventana de Guesthouse a pantalla completa en esa salida.
+- **La imagen vuelve después de cambiar la salida.** Al cambiar el tamaño de la salida (otro modo, el HDR, una ventana que se
+  restaura) el visor rehace su imagen de origen, y una VM quieta no manda cuadros nuevos: la pantalla se quedaba negra hasta
+  que Windows dibujara algo. Ahora el visor vuelve a poner el último cuadro, ya ajustado a la salida nueva. Si no le queda
+  ninguno, lee la ventana capturada hasta que llegue el siguiente. También la lee si el puntero aparece justo entonces y el
+  último cuadro se copió sin él: la ventana sí lo muestra, y antes el puntero quieto no se veía.
+- **La frecuencia nueva llega al daemon.** El visor le dice al daemon la frecuencia de la salida solo al saludar, y el daemon
+  corta la conexión si recibe un segundo saludo. Si el visor pasa del Odyssey (165 Hz) al CRT (75 Hz), o cambia el modo, se
+  conecta otra vez con la frecuencia nueva. Lo hace cuando la frecuencia lleva dos segundos estable, y como mucho una vez cada
+  diez segundos, para no rehacer el anillo en cada paso del cambio de modo. Con la ventana de Guesthouse abierta no se conecta
+  otra vez: el daemon le da a Windows la frecuencia de esa ventana. El registro lo dice una vez. Si esa conexión nueva falla
+  (el daemon se fue justo entonces) o se elige otro espejo, el registro vuelve a decir «linked to» cuando el enlace regresa.
+- El cuarto byte de los cuadros XR24 de Windows se lee como opaco.
+- `SPATIALHUB_GUESTHOUSE_MIRROR=RUTA` elige un `mirror.sock` a mano, y `SPATIALHUB_GUESTHOUSE_MIRROR=0` apaga el enlace.
+- El registro avisa con `[guesthouse]` cuando el enlace empieza y cuando termina. Cada 10 s dice cuántos cuadros se tomaron de
+  los que dibujó la VM, por qué camino llegaron a la tarjeta y cuánto tardó la copia desde que llegó cada cuadro. El camino
+  sale con su nombre: «dmabuf zero-copy» (una tarjeta), «udmabuf import», «host-memory import» o «CPU copy».
+- Con el Guesthouse instalado hoy (0.20.1, sin el parche) no cambia nada: el visor avisa una vez que esa máquina no tiene
+  espejo y sigue capturando la ventana.
+- Prueba: `tools/test_guesthouse_frames.sh` (600 comprobaciones, sin tarjeta ni VM; los búferes de tarjeta y las ranuras por
+  udmabuf se prueban con `/dev/udmabuf`). Con `--live`, también contra el `fake_frames` de Guesthouse, a 120 cuadros por
+  segundo: ninguno roto ni fuera de orden.
+- `tools/probe_guesthouse_udmabuf.sh` prueba en una tarjeta de verdad, sin ventana ni VM, la importación del visor. En la 5080,
+  con la sesión Full 3D al 98 %, las 60 copias 4K por udmabuf coincidieron con la ranura tal como estaba en cada vuelta (la
+  más rápida, 1,15 ms). Con el controlador 620.85.02, esta prueba también importó y leyó bien la memoria por dirección, que
+  la prueba aparte de las 04:50 vio rechazada; el udmabuf sigue primero.
+
+### El 3D solo se teje si la lente es de Linux, y la VM de Guesthouse deja de contar como vídeo
+
+Dos piezas para que el visor de Linux conviva con la máquina virtual de Windows (Guesthouse) y, más adelante, con el port a
+Windows dentro de ella.
+
+- **Quien tiene la placa de la lente decide quién teje.** Antes, si faltaba la placa, solo quedaba un aviso en el registro y la
+  sesión seguía tejiendo: con la placa pasada a la VM, desconectada, sin controlador o sin permiso, el monitor mostraba una
+  trama que la lente nunca enseñaba bien. Ahora SpatialHub mira en sysfs, sin abrir la placa, si la tiene Linux. Si no la tiene:
+  - no arranca ninguna sesión 3D en ese monitor, y la que estaba abierta se cierra;
+  - el Full 3D se aparta de ese monitor;
+  - una tarjeta dice por qué: «La lente 3D está en uso por otro sistema» (con el programa que la tiene, por ejemplo la VM),
+    «No se encuentra la placa de la lente 3D», o que no tiene controlador o permiso;
+  - cuando la placa vuelve, todo sigue como siempre sin reiniciar, y la ventana cuya sesión se cerró se vuelve a ofrecer,
+    aunque ya no quede ninguna sesión abierta ni el Full 3D esté encendido;
+  - si es el visor el que se niega (la placa se fue justo al arrancar, o se pidió el 3D desde la tarjeta), no cuenta como un
+    fallo: no hay minuto de espera, el Full 3D no alarga su espera y la ventana también se vuelve a ofrecer;
+  - sin la lente tampoco se toca el scaler: el monitor ya no pasa a 3D para volver a 2D al momento.
+  - `spatialhub doctor` dice si la placa está conectada pero no es de Linux. `SPATIALHUB_LENS_GATE=0` apaga esta comprobación.
+- **La pantalla de una VM de Guesthouse tiene su propia clase, «vm».** «Show Screen» y las ventanas de aplicación de
+  Guesthouse ya no cuentan como vídeo: nunca usan la red de profundidad para vídeos (`modelo_video`, 122 ms por mapa), sino la
+  de imagen, como un juego, aunque se ponga o se cambie en el panel con la sesión abierta. Tampoco cuentan como juego de
+  Linux, porque el juego es el de Windows. Queda preparado el enganche para el futuro puente del mando a la VM: mientras lo
+  reenvíe, el mando no hará de ratón del escritorio; hoy no cambia nada. Guesthouse no se añade a `ignore=`.
+- Pruebas: `tools/test_lens_owner.cpp` (árboles de sysfs de mentira: placa en Linux, pasada a la VM por usbfs y qué programa
+  la tiene, sin controlador, ausente, sin permiso, con otro controlador, y el seguimiento con su espera de 2 s y la placa que
+  vuelve sin nadie que pregunte por ella) y
+  `tools/test_guest_window.cpp`.
+
+### Las tres juntas
+
+- **Neural Forge con dos GPU espera a la lente.** Si la placa de la lente de ese monitor 3D no es de Linux (pasada a la VM,
+  desconectada, sin controlador o sin permiso), no se abre ninguna sesión 3D allí, así que ningún visor tomaría los cuadros de
+  Neural Forge y la ventana del juego se quedaría quieta en su primer cuadro. Ahora esa ruta se bloquea al abrir el juego con
+  el motivo «Con dos GPU, Neural Forge necesita que el visor muestre el juego», como cuando no hay visor. Con ShaderHub
+  encendido en un monitor sin 3D sigue como antes, y `SPATIALHUB_LENS_GATE=0` también apaga esta comprobación.
+- **Una sola fuente por ventana.** Un juego armado para los cuadros de Neural Forge nunca se toma como una VM, aunque
+  `SPATIALHUB_GUESTHOUSE_MIRROR` nombre un `mirror.sock` a mano. Al revés ya pasaba solo: la ventana de una VM tiene la clase
+  «vm», no es un juego, y sobre ella no se buscan ni nuestro puente ni el de Neural Forge. La comprobación de la lente vale
+  igual sea cual sea el origen de los cuadros: la ventana, Neural Forge, nuestro puente o el espejo de Guesthouse.
+- **Probado junto**: la compilación completa en Release y las comprobaciones de textos. Lo que cada parte dice arriba que se
+  probó se probó en su rama; las tres juntas no se han probado todavía en el equipo de Rodolfo.
 
 ## Versión 3.5.4 · El Full 3D se queda en su monitor si el juego del otro no usa ShaderHub, y botón para salir de la calibración
 
@@ -1320,7 +1747,7 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
   estaba **en pantalla completa**. El servicio, cada 5 s, pone en pantalla completa al visor si no lo está; eso vale para los vídeos,
   pero la ventana del Full 3D va encima del escritorio como un aviso en pantalla, donde la pone Plasma, y nunca debe ir en pantalla
   completa. Normalmente no se notaba, porque KWin la ponía en pantalla completa en DP-4, con su mismo tamaño. Al arrancar con el CRT
-  activo (estabas en Claude al instalar), le dio el tamaño del CRT antes de que se colocara en DP-4.
+  activo durante la instalación, le dio el tamaño del CRT antes de que se colocara en DP-4.
 - **El servicio ya no pone en pantalla completa la ventana del Full 3D mode** (ni `ctl aparece`).
 - **El visor se cuida solo**: si se encuentra en pantalla completa, sale de ella; si no está en su sitio o no mide lo que su pantalla,
   vuelve a su sitio y a su tamaño. Si con eso no se mueve, se oculta y se muestra otra vez, y Plasma la coloca bien; es un parpadeo,
@@ -2609,7 +3036,7 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
 
   Y el monitor devuelto en los cinco casos: matado el visor y `ctl panel restore`, matado y otra sesión, cerrado con SIGTERM, los Hz cambiados a mano (se quedan los del usuario) y ShaderBeam quitado a media película.
 
-- **Revisado** por ocho agentes (cuatro buscan y cuatro refutan): 26 hallazgos, 24 confirmados y corregidos. Los más serios: el monitor se podía quedar a 120 si fallaba la orden de devolverlo, 60 ×2 enseñaba la mitad de los generados, y cerca de la frontera entre refrescos
+- **Revisión de fallos**. De los 26 hallazgos se confirmaron y corrigieron 24. Los más serios: el monitor se podía quedar a 120 si fallaba la orden de devolverlo, 60 ×2 enseñaba la mitad de los generados, y cerca de la frontera entre refrescos
   el haz se apagaba y encendía con unos pocos repintados.
 - PROBADO sin pantalla: `tools/prueba_haz_clock.cpp` (238 casos: los de antes, qué modo para cada vídeo, las órdenes al monitor, el temblor con las cuentas del sombreador, los deslizamientos, el cambio de Hz en marcha y la polaridad del LCD desde ocho sitios).
   **SIN PROBAR**: en el monitor. Lo que tarda en negro cada cambio, si el 3D y el HDR siguen igual a 119,88 y si el parpadeo a 60 Hz molesta. «Movie Mode · 120 Hz» cambia el modo igual, pero en el registro no consta que se haya usado nunca.
@@ -2650,7 +3077,7 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
 - **Los puntos que en ese refresco no encienden ni un blanco no se traman** (con la ganancia por debajo de 1).
 - **Un parón de 150 ms** cada vez que se cortaba el flujo (vídeo en pausa): el visor abría otra conexión con el escritorio y la esperaba. Son 25 refrescos con la misma franja; ahora usa la que ya tiene (parando el vídeo 9 s en el banco, ningún hueco de más de 19 ms a 60 Hz).
 - `[vuelta]` en el registro: las vueltas del visor de más de un refresco (cada una es un destello; 48 en 40 min, de 14 o 32 ms) dicen en qué se fueron. `[shaderbeam]` dice cada 5 s el ritmo, el CRT y cuántos cuadros no llegaron a tiempo.
-- **Revisado** tres veces por agentes (buscar fallos y refutarlos): 24 hallazgos, después 13 y después 8, corregidos; los más serios, que sin ritmo se quedaba el grupo del vídeo anterior, el punto de toma, la copia de la red, y
+- **Tres revisiones**. Se corrigieron 24 hallazgos en la primera, 13 en la segunda y 8 en la tercera. Los más serios eran conservar sin ritmo el grupo del vídeo anterior, el punto de toma, la copia de la red, y
   quedarse pegado al ritmo doble (de 60 a 30) o al del panel (la página moviéndose un momento).
 - PROBADO sin pantalla: `tools/prueba_haz_clock.cpp` (129 casos: cine, 25, 30, 50, 59,94, 60, 72, 80, 90, 96 y de 144 a 165, con baile de la captura, cuadros de más y perdidos, refrescos perdidos, cambios de ritmo, juegos sin él y la polaridad del LCD), `tools/prueba_haz.cpp` y lo de arriba.
   **SIN PROBAR**: en el monitor, a 165 Hz, con sus ojos: cuánto parpadea a 60 y a 72, y si la estela baja lo que dice la cuenta. Y la red con el haz puesto, sobre un vídeo.
@@ -2811,7 +3238,7 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
 
 ## Versión 1.63: las cuatro esquinas de la lente (v1.63)
 
-- Rodolfo, con los parches que dejó el agente de Windows: «resulta que se detectaban 2 bordes de pantalla y son los 4».
+- Rodolfo, sobre los parches de Windows: «resulta que se detectaban 2 bordes de pantalla y son los 4».
   **El campo de la lente llegaba mal al shader desde el primer visor de Vulkan (v0.7).** `VkWeave::fillUbo` escribía las
   cuatro esquinas de `v2c` y `v3c` seguidas, una cada 8 bytes; el bloque es std140 y el shader las lee cada 16: leía la de
   arriba a la izquierda, la de abajo a la izquierda y dos ceros. La parte de la fase que sigue al ojo estaba entera arriba,
@@ -2888,7 +3315,7 @@ Reúne todo lo hecho desde la 2.6.29 (las versiones de prueba 2.6.32 a 2.8.5 no 
   cuatro esquinas) y el sombreador de Vulkan lo lee bien (`check_lens_field.py`, las doce). La fase de la esquina sigue siendo la capturada de otro G90XF. En
   Windows, con ellos, la portadora cae donde la de Samsung en este panel; en Linux sobre la lente está por mirar, y en otras unidades, por medir. Para volver a
   los de antes: `lente = 5,415783 0,288933 0,222743 1,515519`. El registro decía «not understood» si `lente` era igual a la de por defecto: arreglado.
-- **Lo que dejó Claude en Windows para Linux** (`windows-port/linux-improvements`): los cinco están tomados. 01 (la cabeza), 02 (los bordes) y 03 (los planos) en la
+- **Parches de Windows para Linux** (`windows-port/linux-improvements`). Se incorporaron los cinco. 01 (la cabeza), 02 (los bordes) y 03 (los planos) en la
   1.42, y el 02 apagado desde la 1.43 (`ODYSSEYVK_DEPTH_EDGES`); 04 y 05 (la lente), en la 1.63.
 - **Lo que le cuesta a otro la cámara de esta unidad no está medido**: no hay otra calibración con la que comparar.
 - `calib = CARPETA` en `serve.conf` con la carpeta borrada ya no impide arrancar el visor.
@@ -5550,7 +5977,7 @@ muevo el cursor y esta en modo bfi».
 
 ## Los efectos de profundidad, bien; Efectos en dos páginas, Integraciones con lo de otros programas y el FPS monitor (v1.18)
 
-- Rodolfo: «separa las opciones de shader de otros efectos, de paso prueba el motor de shaders que escribio opus, algunos
+- Rodolfo: «separa las opciones de shader de otros efectos, de paso prueba el motor de shaders […], algunos
   efectos de profundidad se ven pero mal», «busca tambien cosas que puedas simplificar, u opciones que dependan una de otra
   y se deban mostrar solo si la otra esta activa», «que la lista de shaders deje borrarlos con un tachesito y confirme luego
   del mismo tache si desea borrar el archivo», «esconde los parametros de vksaedalus y vkbasalt en un dropdown…»,
@@ -6769,7 +7196,7 @@ muevo el cursor y esta en modo bfi».
 
 - Rodolfo: «ofrece descargar la red FP32 tambien, sugiere por defecto la fp16, activalas con un toggle, en gris la no
   descargada y en azul la que si, informa que pueden colocar cualquier red en la carpeta de
-  /home/rodolfo/.local/share/odysseyvk/models y la herramienta la empezará a listar», «tambien en esta update
+  ~/.local/share/odysseyvk/models y la herramienta la empezará a listar», «tambien en esta update
   actualiza el nombre de esa carpeta para todos los usuarios» y «remember that the fp32 was in huggingface».
 - **La lista** (pestaña 3D, «Red de profundidad»; arriba del todo si no hay ninguna, si no después de Pantalla; ya no
   se repite en Ajustes):
@@ -9195,9 +9622,9 @@ muevo el cursor y esta en modo bfi».
   de Samsung, y hazlo el predeterminado; en la primera apertura debe solicitar al usuario la
   descarga del modelo y colocarlo solito en la carpeta que usa el programa»; en Rendimiento, elegir
   la red abierta o la de Samsung con un navegador de archivos, y una «i» que diga dónde está la de
-  Samsung en Windows. Y pregunta si la de Samsung la creó Qwen: no, está en su Windows
+  Samsung en Windows. La red de Samsung procedía de la instalación de Windows
   (`C:\Program Files\Odyssey 3D Hub\Conversion\model\mde_large.fp16.onnx.bin`, 52.623.651 bytes,
-  ofuscada); Qwen la dejó legible (`mde_large.onnx`, SHA-256 `550beef2…`, la misma que hay aquí).
+  ofuscada). La copia legible era `mde_large.onnx` (SHA-256 `550beef2…`).
 - **El interruptor**: la bola quedaba a 3 px del borde de arriba y a 1 del de abajo, y las dos
   letras a distinta altura. Ahora a 2 px de cada borde y las letras a la misma.
 - **La red abierta contra la de Samsung** (MEDIDO sin panel, 10 cuadros, red de verdad): las dos
@@ -9814,7 +10241,7 @@ muevo el cursor y esta en modo bfi».
 
 ## Nota del 25-nov, sin versión nueva: qué trae la calibración de fábrica de este panel y qué usa el visor
 
-- Rodolfo preguntó si las pruebas «en blanco» que hizo QWEN en Windows habían servido: en las dos salía
+- Rodolfo preguntó si las pruebas «en blanco» en Windows habían servido: en las dos salía
   la imagen blanca y nunca se vio la línea negra.
 - MEDIDO: las 22 capturas de `AnalisisOdyssey/medidas-ronda-2/blanco/` (`c00-ON-*` y `c00-OFF-*`) son
   blanco liso, todos los puntos a 255 y sin portadora. Con las dos vistas en blanco la trama no deja
@@ -9831,7 +10258,7 @@ muevo el cursor y esta en modo bfi».
   `temp/3DStackCorrection_A.png` y `temp/3DStackCorrection_B.png`. El contenido va cifrado, los
   nombres no.
 - Lo que NO usa el visor: `3dstack.eini`, donde tiene que ir lo propio de la lente de esta unidad. Sigue
-  cifrado (QWEN probó 59 823 claves) y no se intenta abrir. Por eso `kx`, `ky` y la inclinación son los
+  cifrado tras probar 59 823 claves y ya no se intenta abrir. Por eso `kx`, `ky` y la inclinación son los
   capturados de otro G90XF y lo de esta unidad se corrige a ojo con `rampa_x` y `rampa_y`. El README
   decía que esas constantes eran idénticas en todas las unidades: corregido.
 - HIPÓTESIS de por qué en la prueba de un ojo de la v0.59 nunca se vio negro: el rastreo medía la
@@ -10492,8 +10919,8 @@ papel) y 3 ráfagas de 10 cuadros seguidos, por `odysseyvk mapa` (el binario de 
   completa a Firefox. Rodolfo lo vio como «un crash en el overlay». No había volcado: lo cerraba el
   vigilante (`el navegador dice Stopped: el video se fue`).
 - Causa (`src/mpris.cpp`): se quedaba con el primer reproductor cuyo nombre tuviera «chrom», «firefox»…
-  y no lo soltaba. La app de escritorio de Claude (Electron) publica
-  `org.mpris.MediaPlayer2.chromium.instanceN`, Identity «Claude», siempre `Stopped`; salía antes en la
+  y no lo soltaba. Una aplicación de escritorio de Electron publicaba
+  `org.mpris.MediaPlayer2.chromium.instanceN`, siempre en estado `Stopped`. Salía antes en la
   lista que `firefox.instance_1_…` (`Playing`).
 - Arreglo: cada reproductor recibe puntos: +8 si coincide con la app de la ventana del video (el
   vigilante le pasa el `app_id` con `Mpris::pista`), +4 si su **Identity** es de un navegador, +2 si está
@@ -10677,7 +11104,7 @@ visor en cuanto la quiere.
 ### Renombrado, con migración de datos
 
 - Nombre en todos lados: `NOMBRE_APP = "OdysseyVK"` (`src/util.h`), binarios `odysseyvk` y
-  `odysseyvk-ajustes`, carpeta del repo `~/Documentos/LU agent/odysseyvk-linux` (antes
+  `odysseyvk-ajustes`, carpeta del repo `odysseyvk-linux` (antes
   `odyssey3d-linux`), unidad `odysseyvk-serve.service`, regla udev `70-odysseyvk.rules`, lanzador
   `odysseyvk.desktop` (`Name=OdysseyVK`, `Icon=odysseyvk`, `StartupWMClass=odysseyvk`). Los ficheros
   moved con `git mv`, así que el historial sigue su rastro.
@@ -10817,7 +11244,7 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
   config viva se escribió `ignore = odysseyvk, odyssey3d, …` y la red de Samsung apunta ahora a
   `~/.local/share/odysseyvk/modelos/mde_large.onnx`; los dos `mde_large.onnx` miden 49.477.899 bytes, así
   que cambiar la ruta es inocuo y deja de usarse la copia vieja. Tras `systemctl --user restart
-  odysseyvk-serve` el log dice `boton 1 = /home/rodolfo/.local/share/odysseyvk/modelos/mde_large.onnx`.
+  odysseyvk-serve` el log dice `boton 1 = ~/.local/share/odysseyvk/modelos/mde_large.onnx`.
 - Probado en la máquina con el binario de `build/`: `ctl legado encender` y `ctl legado apagar` dejan
   `legado = si` y `legado = no` en la línea 141 de un `serve.conf` de 146 líneas (9.680 bytes), y
   `ctl legado estado` responde `modo de legado pedido en serve.conf: si/no` más
@@ -11042,7 +11469,7 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
   (hay sesión abierta); se quita con el botón, con `ctl escritorio quitar` o con ESC/Tab sobre el visor.
 - Comprobado hoy sin tocar el panel: `serve --dry` con la orden escrita a los 2 s →
   `[serve] (dry) habría puesto el overlay del escritorio (patrón de trama sin video)`, y al pararse el
-  fichero `hub` desaparece (`ls: no se puede acceder a «/home/rodolfo/.local/state/odyssey3d/hub»: No existe
+  fichero `hub` desaparece (`ls: no se puede acceder a «~/.local/state/odyssey3d/hub»: No existe
   el fichero o el directorio`). La sesión de patrón lanzada a mano en ventana
   (`test --siempre --windowed --no-panel … --dump /tmp/ofd --volcado-seguir`) deja `/tmp/ofd-trama-vulkan.png`
   (3840x2160 leído de Vulkan), `/tmp/ofd-trama-cruda.png` y `/tmp/ofd-origen.png`, y al SIGTERM sale con
@@ -11405,7 +11832,7 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
   **antes** de los topes oficiales por ojo, así que por mucho que se suba no nos salimos del
   presupuesto de Samsung (+12,67 puntos afuera · 9,98 dentro sobre 3840).
 - De dónde sale la idea: la configuración descifrada del conversor de Windows
-  (`/run/media/rodolfo/.../AnalisisOdyssey/conv-config.json`) ya lo hace, y lo hace por **bandas de
+  (`conv-config.json`) ya lo hace, y lo hace por **bandas de
   profundidad**, no por clases de objeto: `scene_dspr` trae `near_diff_scale −0,5` ·
   `mid_diff_scale 0,0` · `far_diff_scale 1,0` · `far_diff_popup −1,0`, y el bloque `camera` los dos
   signos `dspr_scale(−) = −1` / `dspr_scale(+) = 1`. En el Hub son dos mandos sueltos
@@ -11681,7 +12108,7 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
     tambien; los de la otra unidad siguen ahi como `3DStackCorrection_*.de-otra-unidad.png`.
   * la salida del visor dice de donde salieron los mapas y como son, porque cargar los de otro panel
     es invisible a simple vista:
-    `[correccion] de /home/rodolfo/.config/odyssey3d/calib/3DStackCorrection_A.png y ...B.png`,
+    `[correccion] de ~/.config/odyssey3d/calib/3DStackCorrection_A.png y ...B.png`,
     `[correccion] mapa A: 0..255 media 23,5`, `[correccion] mapa B: 117..136 media 127,2`.
   * `serve.conf` admite `fase`, `paso`, `filtro` y `calib`, y se pasan al visor (`--align`, `--pitch`,
     `--filtro`, `--calib-dir`). Antes el filtro solo se movia en marcha con `,` `.`, asi que habia que
@@ -12437,8 +12864,8 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
   programa traian los pesos sustituidos por relleno. **Es falso.** El bloque `[DUMMY_START]…[DUMMY_END]`
   esta al FINAL del archivo y es solo relleno (1/3/3 MiB segun el modelo); detras vienen inicializadores
   fp16 con pesos de verdad: `mde_large` 49.477.899 bytes con 224 inicializadores y 49,4 MB de pesos,
-  entrada `input` 1x3x518x518 y salida `depth` 1x518x518. El agente de Windows los descifro y los jo;
-  aqui los baje con la misma clave y los corro con nuestro ONNX Runtime: cargan y valen, y cuestan lo
+  entrada `input` 1x3x518x518 y salida `depth` 1x518x518. Los modelos recuperados en Windows se
+  probaron con nuestro ONNX Runtime. Cargan y valen, y cuestan lo
   mismo que la nuestra (17,3 ms la primera estimacion en la grafica, 108 cuadros/s en ventana con
   conversor cada 3 cuadros). En un cuadro real de nuestra muestra los dos mapas correlacionan 0,90–0,94;
   en la foto que ellos usaron solo 0,36, y la red de ellos tiene el rango de salida mucho mas ancho
@@ -12498,8 +12925,7 @@ medidas dentro de su hueco (usado / hueco): `Plano de apoyo` 96,9 / 120 · `3D S
   unas tres veces menos que lo nuestro), y las etapas que vienen apagadas de fabrica (`vcsr`, `degraph`,
   `jbu`, `depth_blur`, `gauss_blur`). No se ha guardado el config ni la clave en el repositorio: son
   propiedad de Samsung; las copias estan en `../analisis-samsung/`.
-- **Lo que falta saber se pidio a un agente de Windows**: el prompt listo para ese trabajo esta en
-  `../prompt-qwen-windows.md`.
+- Se dejaron pendientes varias comprobaciones en Windows.
 
 ## El relieve baja de 98 a ~66 px (valor de fabrica)
 - Con 98 px de separacion entre ojos molestaba a los ojos, y con 50 casi no se notaba. Se fijo el

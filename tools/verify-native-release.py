@@ -59,6 +59,10 @@ def package_digest(path):
 
 def make_manifest(directory, run_id, sha, version):
     check_run(read_object(directory / "run.json"), run_id, sha)
+    return validate_packages(directory, run_id, sha, version)
+
+
+def validate_packages(directory, run_id, sha, version):
     expected = {f"native-{i}" for i in range(len(TARGETS))}
     found = {item.name for item in directory.glob("native-*")}
     if found != expected:

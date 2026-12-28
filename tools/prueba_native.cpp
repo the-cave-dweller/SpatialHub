@@ -3,6 +3,8 @@
    own, made and deleted here.
    g++ -std=c++17 -O1 -ffunction-sections -fdata-sections -Wl,--gc-sections -Isrc tools/prueba_native.cpp src/integraciones.cpp src/stores.cpp src/anticheat.cpp src/mako.cpp src/ajuste.cpp src/idioma.cpp src/util.cpp \
        -o /tmp/native -lpthread && /tmp/native   */
+#include "ajuste.h"
+#include "cpu_placement.h"
 #include "game_command.h"
 #include "integraciones.h"
 #include "mako.h"
@@ -321,6 +323,46 @@ int main(int argc, char **argv) {
     check(game_command::modernizeWrappers(modern) && modern == "env A=1 spatialhub game %command%", "a quoted legacy name is replaced", modern);
     modern = "spatialhub game %command%";
     check(!game_command::modernizeWrappers(modern), "the English wrapper is current");
+    // (3.5.12) a taskset or numactl before the wrapper forwards to it, as nice does: the line is wrapped already
+    for (const std::string &line : {std::string("taskset -c 8-15 spatialhub game %command%"), std::string("taskset -ac 0-7,16-23 spatialhub game %command%"),
+                                    std::string("taskset --cpu-list 8-15 spatialhub game %command%"), std::string("taskset 0xff00 spatialhub game %command%"),
+                                    std::string("taskset -a -- ff spatialhub game %command%"), std::string("numactl -C 8-15 spatialhub game %command%"),
+                                    std::string("numactl --physcpubind=8-15 -l spatialhub game %command%"),
+                                    std::string("numactl -C8-15 --membind 0 spatialhub game %command%"),
+                                    std::string("gamemoderun taskset -c 8-15 spatialhub game %command%")}) {
+      std::vector<game_command::Word> words;
+      game_command::split(line, words);
+      check(game_command::readPrefix(words, 0, words.size() - 1).wrappers.size() == 1, "the wrapper after a taskset or numactl is found", line);
+    }
+    for (const std::string &line : {std::string("taskset -p 4242 spatialhub game %command%"), std::string("taskset -c spatialhub game %command%"),
+                                    std::string("numactl --hardware spatialhub game %command%")}) {
+      std::vector<game_command::Word> words;
+      game_command::split(line, words);
+      check(game_command::readPrefix(words, 0, words.size() - 1).wrappers.empty(), "a taskset or numactl that runs no child is not read past", line);
+    }
+    {
+      // (3.5.12) a side of the CPU chosen by hand is applied by the wrapper: it brings it into the line (on two L3 sizes)
+      Ajustes plain = integ::deFabrica();
+      const bool before = integ::recipe(plain, "").gameWrapper;
+      plain["cpu_cores"] = "cache";
+      /* (3.6.2) CPU placement is off by default (serve.conf has no cpu_placement here): no wrapper for it */
+      check(integ::recipe(plain, "").gameWrapper == before, "cpu_cores cache with CPU placement off: no wrapper for it");
+      std::string err;
+      check(ajuste::fijarEnServeConf("cpu_placement", "on", &err), "cpu_placement = on in serve.conf", err);
+      const bool cache = integ::recipe(plain, "").gameWrapper;
+      plain["cpu_cores"] = "auto";
+      check(cache == (before || cpuplace::readTopology().split()) && integ::recipe(plain, "").gameWrapper == before,
+            "cpu_cores cache brings the wrapper on a CPU with two L3 sizes; auto adds nothing");
+      check(ajuste::fijarEnServeConf("cpu_placement", "", &err), "cpu_placement back to unset", err);
+    }
+    Estado pinned;
+    const std::string typed = "taskset -c 8-15 spatialhub game %command%";
+    integ::sincronizar(pinned, {"304"}, {{"304", typed}});
+    const auto again = integ::porEscribir(pinned, {"304"}, {{"304", typed}});
+    const std::string after = again.count("304") ? again.at("304") : typed;
+    size_t wrappers = 0;
+    for (size_t at = after.find("spatialhub game"); at != std::string::npos; at = after.find("spatialhub game", at + 1)) ++wrappers;
+    check(wrappers == 1 && has(after, "taskset -c 8-15"), "a hand-written taskset before the wrapper does not get a second wrapper", after);
   }
   Estado scoped;
   integ::sincronizar(scoped, {"301"}, {{"301", original}});
@@ -683,6 +725,11 @@ int main(int argc, char **argv) {
     layerIs(with47);
     layer = integ::neuralForgeLayer();
     check(layer.known && layer.trial && layer.secondPresent && layer.afterDlss && layer.pacing, "the layer changed: read again, 4.7.0");
+    check(!layer.sink, "4.7.0 cannot hand its finished frame to the viewer");
+    layerIs(with47 + " NEURAL_FORGE_SECOND_GPU_SINK");
+    check(integ::neuralForgeLayer().sink, "4.8 (3.5.6): the finished frame goes to the viewer");
+    layerIs(with47);
+    layer = integ::neuralForgeLayer();
     const std::string automatic = integ::linea(integ::efectivo(n, ""), "", gpu);
     check(has(automatic, ("NEURAL_FORGE_ENABLE=1 " + card + " ").c_str()) && !has(automatic, "NEURAL_FORGE_OFFLOAD_TRIAL"),
           "Automatic where Neural Forge compares: the card named and its trial left on", automatic);

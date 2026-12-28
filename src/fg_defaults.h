@@ -24,6 +24,8 @@
 #include <string>
 
 #include "util.h"
+#include "weft_limit.h"
+#include "weft_neural.h"
 
 namespace fgdefaults {
 
@@ -38,7 +40,9 @@ struct Scope {
      (fgpacing::route, RouteChoice::presentByDefault) */
   int present = 2;
   int target = 0;           /* 0 the multiplier · 1 the refresh · 2 half of it · 3 adaptive */
+  int adaptiveFps = 0;       // Zero follows the active display.
   bool screenOwn = false;   /* present and target came from this monitor's own line */
+  weftneural::Profile neural;   // Games only. Scale the viewer model while Weft runs.
 };
 
 /* the model «Automático» stands for now */
@@ -83,6 +87,7 @@ inline void read(const std::string &words, Scope &s, bool screen) {
     else if (w == "target=refresh") s.target = 1;
     else if (w == "target=half-refresh") s.target = 2;
     else if (w == "target=adaptive") s.target = 3;
+    else if (!weftlimit::read(w, s.adaptiveFps) && !screen) s.neural.read(w);
   }
 }
 }  // namespace detail
@@ -109,12 +114,14 @@ inline bool store(bool videos, const std::string &screen, const Scope &s) {
   const std::string base = videos ? "videos" : "games";
   std::ostringstream main, scr;
   main << "model=" << word(s.model) << (s.on ? " on=si" : " on=no") << " x" << std::max(2, std::min(6, s.multiplier));
-  scr << "present=" << presentWord(s.present) << " target=" << targetWord(s.target);
+  if (!videos) main << s.neural.token();
+  scr << "present=" << presentWord(s.present) << " target=" << targetWord(s.target) << weftlimit::token(s.adaptiveFps);
   if (screen.empty()) all[base] = main.str() + " " + scr.str();
   else {
     Scope kept = of(videos);
     std::ostringstream m2;
-    m2 << main.str() << " present=" << presentWord(kept.present) << " target=" << targetWord(kept.target);
+    m2 << main.str() << " present=" << presentWord(kept.present) << " target=" << targetWord(kept.target) << weftlimit::token(kept.adaptiveFps);
+    if (!s.adaptiveFps && kept.adaptiveFps) scr << " fps-0";
     all[base] = m2.str(), all[base + "@" + screen] = scr.str();
   }
   std::error_code ec;
@@ -125,7 +132,7 @@ inline bool store(bool videos, const std::string &screen, const Scope &s) {
     if (!f) return false;
     f << "# Frame generation by default (SpatialHub 3.0.12): what a game or a video with no choice of its own follows.\n"
          "# games | videos: model=auto|weft|mako|lsfg on=si|no x2..x6 · games@MONITOR | videos@MONITOR: present=fifo|mailbox|just-in-time "
-         "target=multiplier|refresh|half-refresh|adaptive\n";
+         "target=multiplier|refresh|half-refresh|adaptive [fps-N]\n";
     for (const auto &kv : all) f << kv.first << " " << kv.second << "\n";
     f.flush();
     if (!f) return false;

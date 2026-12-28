@@ -8,6 +8,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -17,6 +18,7 @@
 #include "depth_prediction.h"
 #include "game_depth_hold.h"
 #include "oem.h"
+#include "present_map_reader.h"
 
 /* (v1.14, protocol v6) the layer's FPS cap requested by the viewer (Settings → Smoothness, `capa_fps_tope`): it is written
    to the layer with the heartbeat. 0 = no cap. From any thread */
@@ -60,7 +62,11 @@ struct FineDepth {
   std::vector<float> v;
 };
 
-namespace game_depth { class EdgeGuide; }
+namespace game_depth { class EdgeGuide; struct EdgeScore; }
+
+/* (3.5.6) maps read for Neural Forge's finished frames, and how many of them by the present map (the depth of that very
+   present): the viewer's [forge-sink] line says it every ten seconds */
+extern std::atomic<uint64_t> g_forgeDepthPaired, g_forgeDepthTotal;
 
 class ProfundidadJuego {
 public:
@@ -90,10 +96,12 @@ public:
   const std::string &descripcion() const { return desc_; }
   /* (v1.43) the last thing read has no scene (a menu, a loading screen): it goes flat */
   bool flat() const { return flat_; }
+  bool connected() const { return base_ != nullptr; }
+  bool recovering() const { return recovery_.remaining != 0; }
   /* (v1.48) the OEM mode (oem.h): from the next leer(), the nearness in the engine's own scale (d / (2.5 dc)) instead of each
      map's percentiles. `behind` = the share of the scene behind the screen; `cut` = a shot change: dc, at once */
   void setEngineScale(bool on, float behind, bool cut) {
-    if (!on) conv_ = oem::Convergence{};
+    if (!on) conv_ = oem::Convergence{}, recovery_ = {};
     engine_ = on, engineBehind_ = behind, engineCut_ = on && (engineCut_ || cut);
   }
   float convergence() const { return conv_.dc; }
@@ -120,12 +128,15 @@ private:
   uint64_t inodo_ = 0;
   uint64_t ultimoSeq_ = 0;
   bool porUso_ = false, flat_ = false;
+  // In OEM mode keep the successful producer until its map disappears.
+  uint32_t engineSource_ = 0;
   bool flatCapped_ = false;   /* (3.0.24) the layer was last asked for the probe rate (kFlatProbeFps) */
   static constexpr unsigned kFlatProbeFps = 4;
   bool engine_ = false, engineCut_ = false;   /* (v1.48) */
   float engineBehind_ = 0.96f;
   double engineAt_ = 0.0;
   oem::Convergence conv_;
+  oem::MapRecovery recovery_;
   double cuandoCambio_ = 0.0, ultimoIntento_ = -10.0, avisoDescarte_ = -10.0;
   uint64_t descartados_ = 0;   /* frames discarded for not being a depth (see leer) */
   uint64_t hudSeq_ = 0;
@@ -154,7 +165,17 @@ private:
     unsigned maps = 0, sure[3] = {0, 0, 0}, held[3] = {0, 0, 0}, abstained = 0, untried = 0;
   } trace_;
   void tracePair(double now, uint64_t seq, bool tried, int match, bool held, int back);
-  int matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, uint32_t format, const game_depth::EdgeGuide &edges) const;
+  int matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, uint32_t format, uint32_t slots, const game_depth::EdgeGuide &edges) const;
+  bool scoreSlot(uint64_t id, uint32_t bpp, uint64_t stride, uint32_t format, uint32_t slots, const game_depth::EdgeGuide &edges,
+                 game_depth::EdgeScore &out) const;
+  /* (3.5.6) the depth copy of Neural Forge's finished frame `capture` names, by the layer's present map; 0 = none (the ring no
+     longer holds it, the map is not there, or our counts and Neural Forge's disagree in this lineage) */
+  uint64_t presentDepth(int32_t pid, uint32_t origin, const game_depth::GuideCapture &capture, uint64_t latest, uint32_t slots);
+  PresentMapReader presentMap_;
+  uint64_t presentLast_ = 0;
+  uint32_t presentW_ = 0, presentH_ = 0;
+  bool presentOff_ = false, presentSaid_ = false;
+  int presentTraced_ = 0;
   double tasaDesde_ = 0.0;
   uint64_t tasaSeq0_ = 0, tasaPres0_ = 0;
   float fpsJuego_ = 0.0f, fpsCapa_ = 0.0f;

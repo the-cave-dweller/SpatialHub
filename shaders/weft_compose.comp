@@ -12,8 +12,34 @@ layout(set = 0, binding = 4, rgba8) uniform writeonly image2D outFrame;
 layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 unused;
-  vec4 f;   /* x: t */
+  vec4 f;   /* x: t, y: filter motion discontinuities for game colour only, z: reduced optical game colour */
 } pc;
+
+float maxChannel(vec3 v) { return max(v.r, max(v.g, v.b)); }
+
+/* A subpixel stroke in a stationary overlay can disappear in the half-size
+   flow field. Require local evidence at output resolution. Equal endpoints
+   alone also occur in the sky behind an object that crosses the pixel. */
+bool stableDetail(ivec2 at, vec3 centre) {
+  const ivec2 crossOffsets[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+  int support = 0;
+  float contrast = 0.0;
+  for (int i = 0; i < 4; ++i) {
+    const ivec2 q = clamp(at + crossOffsets[i], ivec2(0), pc.size - 1);
+    const vec3 oldSide = texelFetch(framePrev, q, 0).rgb, newSide = texelFetch(frameNew, q, 0).rgb;
+    if (maxChannel(abs(oldSide - newSide)) < 0.5 / 255.0) ++support;
+    contrast = max(contrast, min(maxChannel(abs(oldSide - centre)), maxChannel(abs(newSide - centre))));
+  }
+  if (support < 2) return false;
+  if (contrast > 0.01) return true;
+  // The rows just inside a solid stroke can also pick up the moving background.
+  for (int i = 0; i < 4; ++i) {
+    const ivec2 q = clamp(at + 3 * crossOffsets[i], ivec2(0), pc.size - 1);
+    const vec3 oldSide = texelFetch(framePrev, q, 0).rgb, newSide = texelFetch(frameNew, q, 0).rgb;
+    if (min(maxChannel(abs(oldSide - centre)), maxChannel(abs(newSide - centre))) > 0.04) return true;
+  }
+  return false;
+}
 
 void main() {
   const ivec2 at = ivec2(gl_GlobalInvocationID.xy);
@@ -24,14 +50,73 @@ void main() {
   const vec4 w = textureLod(weights, uv, 0.0);
   const float a = (1.0 - t) * w.r, b = t * w.g;
   vec4 colour = vec4(0.0);
-  const float trust = (a + b) > 1e-3 ? w.b : 0.0;
-  if (trust > 0.004)
-    colour = (a * textureLod(framePrev, uv + o.xy, 0.0) + b * textureLod(frameNew, uv + o.zw, 0.0)) / (a + b);
+  float trust = (a + b) > 1e-3 ? w.b : 0.0;
+  if (trust > 0.004) {
+    const vec4 p0 = textureLod(framePrev, uv + o.xy, 0.0), n0 = textureLod(frameNew, uv + o.zw, 0.0);
+    colour = (a * p0 + b * n0) / (a + b);
+    if (pc.f.y > 0.5) {
+      // A bilinear displacement across an outline may describe neither
+      // surface. Integrate along the difference to the nearest track
+      // only at motion discontinuities, preserving smooth gradients.
+      const vec2 grid = vec2(textureSize(offsets, 0));
+      const vec4 nearest = texelFetch(offsets, ivec2(uv * grid), 0);
+      const vec4 delta = (o - nearest) * grid.xyxy;
+      const float spread = dot(delta, delta);
+      if (spread > 0.0100) {
+        const vec4 stepUv = 0.94 * delta / grid.xyxy;
+        const vec4 lo = o + stepUv, hi = o - stepUv;
+        const vec4 x = textureLod(framePrev, uv + lo.xy, 0.0) + textureLod(framePrev, uv + hi.xy, 0.0);
+        const vec4 y = textureLod(frameNew, uv + lo.zw, 0.0) + textureLod(frameNew, uv + hi.zw, 0.0);
+        colour = mix(colour, (a * x + b * y) / (2.0 * (a + b)), 0.68 * smoothstep(0.0100, 0.14, spread));
+      }
+      if (pc.f.z > 0.5 && w.a > 0.95) {
+        const float error = maxChannel(abs(p0.rgb - n0.rgb));
+        const float phase = 4.0 * t * (1.0 - t);
+        // If a stretched flow cell carries different surfaces, reduce
+        // its influence irrespective of the direction of camera motion.
+        const float fold = smoothstep(0.04, 0.64, spread) * (0.42 + 0.58 * smoothstep(0.03, 0.23, error));
+        trust *= 1.0 - 0.48 * phase * fold;
+        // Refine only a visible pair. Both samples stay on the same
+        // trajectory through this pixel at the requested phase.
+        if (min(w.r, w.g) > 0.70 && error > 0.04) {
+          const vec2 pixel = 1.28 / vec2(pc.size);
+          float best = error;
+          vec4 match = colour;
+          vec3 oldSum = vec3(0.0), newSum = vec3(0.0);
+          for (int j = 0; j < 4; ++j) {
+            const vec2 shift = pixel * vec2((j & 1) == 0 ? -1.0 : 1.0, j < 2 ? 1.0 : -1.0);
+            const vec4 u = textureLod(framePrev, uv + o.xy - t * shift, 0.0);
+            const vec4 v = textureLod(frameNew, uv + o.zw + (1.0 - t) * shift, 0.0);
+            oldSum += u.rgb;
+            newSum += v.rgb;
+            const float score = maxChannel(abs(u.rgb - v.rgb));
+            if (score < best) {
+              best = score;
+              match = (a * u + b * v) / (a + b);
+            }
+          }
+          // Do not slide off fine strokes. A line visible in both frames
+          // has matching contrast polarity relative to its neighbourhood.
+          const vec3 d = p0.rgb - oldSum * 0.25, e = n0.rgb - newSum * 0.25;
+          const vec3 sharedContrast = min(abs(d), abs(e)) * max(sign(d * e), vec3(0.0));
+          const float line = smoothstep(0.015, 0.065, maxChannel(sharedContrast));
+          const float gain = smoothstep(0.015, 0.080, error - best) * smoothstep(0.04, 0.08, error);
+          colour = mix(colour, match, 0.52 * gain * phase * (1.0 - line));
+        }
+      }
+    }
+  }
   if (trust < 0.996) {
     /* (3.0.22) across a cut or a flash (pass 5b), the nearer real frame as it is: a blend of two scenes is a frame neither has */
     const vec4 prev = textureLod(framePrev, uv, 0.0), next = textureLod(frameNew, uv, 0.0);
     const vec4 plain = mix(mix(prev, next, t), t < 0.5 ? prev : next, 1.0 - w.a);
     colour = mix(plain, colour, trust);
+  }
+  if (trust > 0.004) {
+    const vec3 oldPixel = texelFetch(framePrev, at, 0).rgb, newPixel = texelFetch(frameNew, at, 0).rgb;
+    if (maxChannel(abs(oldPixel - newPixel)) < 0.5 / 255.0 && maxChannel(abs(colour.rgb - newPixel)) > 0.5 / 255.0 &&
+        stableDetail(at, newPixel))
+      colour.rgb = mix(oldPixel, newPixel, t);
   }
   imageStore(outFrame, at, colour);
 }

@@ -111,6 +111,14 @@ int main() {
   CHECK(!shouldWarn({"0000:05:00.0", Source::Wayland}, ""), "no 3D monitor connected: quiet");
   CHECK(!shouldWarn({"", Source::None}, "0000:01:00.0"), "compositor unknown: quiet");
 
+  /* (3.5.14) when the viewer treats a captured frame as drawn on another card */
+  CHECK(drawnElsewhere({"0000:01:00.0", Source::Wayland}, "0000:05:00.0"), "KWin reports the 4090, the viewer on the 5080: elsewhere");
+  CHECK(!drawnElsewhere({"0000:05:00.0", Source::Wayland}, "0000:05:00.0"), "KWin reports the viewer's card: here");
+  CHECK(!drawnElsewhere({"0000:01:00.0", Source::BootVga}, "0000:05:00.0"),
+        "only boot_vga's guess of another card: the import is tried (the guess is wrong on ties)");
+  CHECK(!drawnElsewhere({"", Source::None}, "0000:05:00.0"), "compositor unknown: the import is tried");
+  CHECK(!drawnElsewhere({"0000:01:00.0", Source::Wayland}, ""), "the viewer's card unknown: the import is tried");
+
   /* the viewer's `captura_memoria`, there and back */
   MemoryFallback m;
   CHECK(memoryFallbackText({}) == "-" && !memoryFallbackOf("-", m), "no fallback");

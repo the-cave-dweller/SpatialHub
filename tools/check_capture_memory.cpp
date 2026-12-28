@@ -106,6 +106,35 @@ void checkPixels(const CapturedFrame &frame, uint8_t expected) {
   }));
 }
 
+/* (3.5.14) the viewer's loop sleeps on wakeFd: readable after a published frame only, empty once drained, the same
+   descriptor across sources */
+bool readable(int fd) {
+  pollfd p{fd, POLLIN, 0};
+  return ::poll(&p, 1, 0) == 1 && (p.revents & POLLIN);
+}
+
+void checkWake() {
+  CaptureFixture fixture(4, 4, 24, 7);
+  auto &capture = fixture.capture;
+  const int fd = capture.wakeFd();
+  assert(fd >= 0 && !readable(fd));
+  fixture.process();
+  assert(capture.currentFrameCount() == 1 && readable(fd));
+  fixture.process();
+  capture.drainWake();   /* two frames, one read */
+  assert(!readable(fd));
+  capture.drainWake();   /* nothing to drain: does not block */
+  fixture.chunk.flags = SPA_CHUNK_FLAG_EMPTY;   /* not published: no wakeup */
+  fixture.process();
+  fixture.chunk.flags = 0;
+  assert(capture.currentFrameCount() == 2 && !readable(fd));
+  capture.stop();
+  assert(capture.wakeFd() == fd && !readable(fd));
+  fixture.start(4, 4);
+  fixture.process();
+  assert(readable(fd));
+}
+
 void checkBoundsAndLifetime() {
   CapturedFrame retained;
   {
@@ -421,6 +450,7 @@ int main(int argc, char **argv) {
   }
 #ifndef CAPTURE_BASELINE
   checkBoundsAndLifetime();
+  checkWake();
   checkConcurrentAccess();
   checkDmaTransition();
   checkDeferredDmaReturn();

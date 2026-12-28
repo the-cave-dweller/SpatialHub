@@ -161,12 +161,35 @@ inline bool fileSaysOurs(long pid) {
     }
   return ours && named == pid && pid > 0;
 }
-inline bool writeFile(long pid, bool ours) {
+/* (3.5.6) whose frames the viewer shows in the game with process `pid`, in Neural Forge's two-GPU route: the `frames` line
+   when the file names that very process (`active` when it has none), Unknown otherwise. Readers that do not know the line
+   ignore it */
+enum class Frames { Unknown, Ours, Forge };
+inline Frames framesIn(const std::string &text, long pid) {
+  long named = -1;
+  std::string frames, active;
+  for (const neuralown::Section &sec : neuralown::sections(text))
+    for (const auto &[k, v] : sec.lines) {
+      if (k == "pid") named = std::atol(v.c_str());
+      else if (k == "frames") frames = v;
+      else if (k == "active") active = v;
+    }
+  if (pid <= 0 || named != pid) return Frames::Unknown;
+  const std::string &say = frames.empty() ? active : frames;
+  return say == "forge" ? Frames::Forge : say == "ours" ? Frames::Ours : Frames::Unknown;
+}
+inline Frames framesFor(long pid) {
+  std::string text;
+  if (!neuralown::readFile(switchPath(), &text)) return Frames::Unknown;
+  return framesIn(text, pid);
+}
+/* `framesForge` (3.5.6): the viewer shows Neural Forge's finished frames in that game (its two-GPU route), not our bridge's */
+inline bool writeFile(long pid, bool ours, bool framesForge = false) {
   const std::string path = switchPath(), tmp = path + ".tmp";
   ::mkdir(stateDir().c_str(), 0700);
   {
     std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-    f << "pid = " << pid << "\nactive = " << (ours ? "ours" : "forge") << "\n";
+    f << "pid = " << pid << "\nactive = " << (ours ? "ours" : "forge") << "\nframes = " << (framesForge ? "forge" : "ours") << "\n";
     if (!f) return false;
   }
   return std::rename(tmp.c_str(), path.c_str()) == 0;
@@ -206,12 +229,18 @@ inline void nap(double seconds) { std::this_thread::sleep_for(std::chrono::durat
 inline double clock() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 /* ours acts in the game `p` runs in; Neural Forge stands aside first. The choice is written into the game's own section of the settings
-   file, or (2.7.3, `forEveryone`) into the default one, for a page that speaks for every game that has no section of its own */
+   file, or (2.7.3, `forEveryone`) into the default one, for a page that speaks for every game that has no section of its own.
+   (3.5.6) In Neural Forge's two-GPU route (the game armed for its finished frames) the viewer goes back to our bridge FIRST
+   (frames = ours): our layer turns its bridge on again for the next frame, before Neural Forge stops */
 inline Done toOurs(const Plugin &p, double patience = 4.0, bool forEveryone = false) {
   Done d;
   const double t0 = clock();
   if (!p.found) {
     d.why = kWhyNoGame;
+    return d;
+  }
+  if (loadedIn(p.pid).sink && !writeFile(p.pid, false, false)) {
+    d.why = "could not write " + switchPath();
     return d;
   }
   const nfctl::Done off = nfctl::change(p.app, "enabled", "0", true);
@@ -238,13 +267,41 @@ inline Done toOurs(const Plugin &p, double patience = 4.0, bool forEveryone = fa
   return d;
 }
 
-/* Neural Forge acts; ours stands aside first, and is seen to. `forEveryone`: as toOurs */
+/* (3.5.6) Neural Forge has the two-GPU route's settings in the running game: second_gpu_present on, the finished-frame placement */
+inline bool forgeSinkSettings(const nfctl::Status &s) {
+  const auto present = s.settings.find("second_gpu_present");
+  const auto placement = s.settings.find("placement");
+  return s.channel && present != s.settings.end() && nfctl::secondPresentOn(present->second) && placement != s.settings.end() &&
+         nfctl::placementOf(placement->second) == 3;
+}
+inline constexpr const char *kWhyForgeSinkSettings = "Neural Forge did not take the two-GPU route's settings (second_gpu_present, placement)";
+
+/* Neural Forge acts; ours stands aside first, and is seen to. `forEveryone`: as toOurs.
+   (3.5.6) In its two-GPU route Neural Forge gets second_gpu_present and the finished-frame placement first (seen in its status),
+   then the usual order up to its model on, and only then does the switch file say its frames are shown (frames = forge). The
+   viewer then stops our bridge, our layer answers the game's next acquire with OUT_OF_DATE, and the swapchain the game makes
+   again reaches Neural Forge already set for the hand-over. Saying it last avoids a new swapchain before Neural Forge is ready */
 inline Done toForge(const Plugin &p, double patience = 4.0, bool forEveryone = false) {
   Done d;
   const double t0 = clock();
   if (!p.found) {
     d.why = kWhyNoGame;
     return d;
+  }
+  const bool sink = loadedIn(p.pid).sink;
+  if (sink) {
+    const nfctl::Done present = nfctl::change(p.app, "second_gpu_present", "1", true);
+    const nfctl::Done placement = present.ok ? nfctl::change(p.app, "placement", "present", true) : present;
+    if (!placement.ok) {
+      d.why = "Neural Forge did not take the change: " + placement.why;
+      return d;
+    }
+    bool set = false;
+    while (!(set = forgeSinkSettings(nfctl::status(0.0))) && clock() - t0 < patience) nap(0.05);
+    if (!set) {
+      d.why = kWhyForgeSinkSettings;
+      return d;
+    }
   }
   if (!writeFile(p.pid, false)) {
     d.why = "could not write " + switchPath();
@@ -274,11 +331,34 @@ inline Done toForge(const Plugin &p, double patience = 4.0, bool forEveryone = f
     d.why = "Neural Forge did not take the change: " + on.why;
     return d;
   }
+  if (sink && !writeFile(p.pid, false, true)) {
+    d.why = "could not write " + switchPath();
+    return d;
+  }
   d.ok = true, d.seconds = clock() - t0;
   return d;
 }
 
-/* a game with both in it runs (of `app`, when named): the switch can be made while it runs */
-inline bool canSwitchLive(const Plugin &p) { return p.found && loadedIn(p.pid).both; }
+/* a game with both in it runs (of `app`, when named): the switch can be made while it runs. (3.5.6) `twoGpus`: Neural Forge's
+   route uses two GPUs, so the game must have been opened armed for its finished frames (Neural Forge reads that once per process) */
+inline bool canSwitchLive(const Plugin &p, bool twoGpus = false) {
+  if (!p.found) return false;
+  const neuralingame::Loaded l = loadedIn(p.pid);
+  return l.both && (!twoGpus || l.sink);
+}
+
+/* (3.5.6) Neural Forge's status says the second GPU does not show its frames: it fell back to the two-GPU round trip (an sRGB or
+   10-bit swapchain, HDR, its pool's budget). Its own words follow the colon */
+inline constexpr const char *kSecondCardRefused = "second GPU does not show the frames:";
+inline bool secondCardRefused(const std::string &line, std::string *why = nullptr) {
+  const size_t at = line.find(kSecondCardRefused);
+  if (at == std::string::npos) return false;
+  if (why) {
+    std::string rest = line.substr(at + std::string(kSecondCardRefused).size());
+    while (!rest.empty() && rest.front() == ' ') rest.erase(rest.begin());
+    *why = rest;
+  }
+  return true;
+}
 
 }  // namespace neuralswitch

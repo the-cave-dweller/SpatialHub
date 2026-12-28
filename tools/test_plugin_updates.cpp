@@ -102,6 +102,7 @@ static pluginupdates::Options autoLook(bool force = true) {
 }
 
 int main() {
+  setenv("ODYSSEYVK_NEURAL_FORGE_POLL", "0", 1);
   char tmpl[] = "/tmp/plugin-updates-XXXXXX";
   root = ::mkdtemp(tmpl);
   ::setenv("HOME", (root + "/home").c_str(), 1);
@@ -161,7 +162,9 @@ int main() {
   /* the same release under a host that is new enough is offered */
   {
     pluginupdates::Options o = autoLook();
-    o.host = "3.1", o.autoApply = false;
+    o.host = pluginzip::hostVersion;
+    CHECK(!versioncmp::newer("3.0", o.host) && versioncmp::newer("9.0", o.host));
+    o.autoApply = false;
     CHECK(look(o).state.status == "available");
   }
   /* fetched under 3.1 and then installed by this 3.0.2: refused at the last moment */
@@ -579,11 +582,14 @@ int main() {
   {
     const std::string home = root + "/home";
     write(home + "/.local/share/neural-forge/bin/neural-forge", "#!/bin/sh\n");
+    std::filesystem::permissions(home + "/.local/share/neural-forge/bin/neural-forge", std::filesystem::perms::owner_all);
     write(home + "/.local/share/applications/appimagekit_x-Neural_Forge.desktop",
           "[Desktop Entry]\nName=Neural Forge (4.7.0)\nExec=" + home + "/Applications/neural-forge-4.7.0-x86_64_abcdef.AppImage\nX-AppImage-Version=4.7.0\n");
     write(home + "/Applications/neural-forge-4.7.0-x86_64_abcdef.AppImage", "x");
     write(home + "/Applications/neural-forge-4.6.0-x86_64.AppImage", "x");
     CHECK(pluginupdates::appImageVersion("neural-forge") == "4.7.0" && pluginupdates::appImageVersion("other").empty());
+    // Only an installed lsfg-vk layer participates in the update check.
+    write(root + "/data/vulkan/implicit_layer.d/VkLayer_LSFG.json", R"({"layer":{"enable_environment":{"ENABLE_LSFG":"1"}}})");
     std::vector<plugins::Item> all = items();
     auto get = [&](const char *id) -> const plugins::Item * {
       for (const plugins::Item &x : all)
@@ -593,7 +599,7 @@ int main() {
     const plugins::Item *nf = get("neural-forge");
     CHECK(nf && nf->state == plugins::State::Detected);
     if (nf) {
-      CHECK(pluginupdates::sourceOf(*nf).repo == "labj1987/neural-forge" && pluginupdates::sourceOf(*nf).tagPrefix == "v" && !pluginupdates::sourceOf(*nf).installable);
+      CHECK(pluginupdates::sourceOf(*nf).repo.empty() && nf->entry.homepage.empty() && !pluginupdates::sourceOf(*nf).installable);
       const pluginupdates::Found f = pluginupdates::installedVersionOf(nf->entry);
       CHECK(f.version == "4.7.0" && f.via == "appimage" && pluginupdates::toolKind([&] { pluginupdates::State t; t.via = f.via; return t; }()).empty());
       /* no uninstaller yet and no Flatpak: «Quitar» is not offered */

@@ -12,7 +12,8 @@
 #   capa/      the Vulkan layer's manifests, which install.sh puts per user
 #   prefix     where it goes (/usr/local)
 #   manifest   version, commit, distribution, machine, date; the libraries each program needs (the updater checks them) and the
-#              distribution's package each one comes from (the updater installs the missing ones, «que instalen solos las dependencias»)
+#              distribution's package each one comes from (the updater installs the missing ones, «que instalen solos las dependencias»);
+#              (3.6.28) and the library the main program opens at run time (`opens`), brought the same way but never asked of the loader
 # as spatialhub-VERSION-COMMIT12-DISTRO-MACHINE.tar.zst with its .sha256 (DISTRO: tools/distro-tag.sh).
 #
 #   tools/paquete.sh --build-dir DIR [--commit C] [--out DIR]    (GitHub: pack what was just built)
@@ -86,6 +87,18 @@ owner() {
       if [ -n "$path" ]; then pkg=$(owner "$path" || true); fi
       if [ -n "$pkg" ]; then echo "from $lib $pkg"; fi
     done
+  # (3.6.28) and what the main program opens at run time instead of linking (src/ort_runtime.h): ONNX Runtime, when the
+  # 2D-to-3D converter was built. The loader does not ask for it, so it is not among the `needs`: `opens` says it apart, with its
+  # package, so that the updater and the native packages still bring it and the program still starts without it.
+  main_program=$(find "$work/pkg/raiz" -type f -path '*/bin/spatialhub' | head -n 1)
+  if [ -n "$main_program" ] && grep -q OrtGetApiBase "$main_program"; then
+    ort=$(ldconfig -p | awk '$1 ~ /^libonnxruntime\.so\.[0-9.]+$/ {print $1, $NF; exit}') || true
+    if [ -n "$ort" ]; then
+      echo "opens ${main_program#"$work/pkg/raiz"} ${ort%% *}"
+      pkg=$(owner "${ort#* }" || true)
+      if [ -n "$pkg" ]; then echo "from ${ort%% *} $pkg"; fi
+    fi
+  fi
 } > "$work/pkg/manifest"
 mkdir -p "$out"
 tar --zstd -cf "$out/$name" -C "$work/pkg" .

@@ -1,75 +1,260 @@
-Required Notice: Copyright (C) 2026 the-cave-dweller (https://github.com/the-cave-dweller/SpatialHub)
+SpatialHub Personal Use License 1.0
+SPDX-License-Identifier: LicenseRef-SpatialHub-Personal-1.0
 
-# PolyForm Noncommercial License 1.0.0
+Copyright (c) 2026 the-cave-dweller. All rights reserved.
 
-<https://polyformproject.org/licenses/noncommercial/1.0.0>
+Licensor: the-cave-dweller ("Licensor")
+Project: SpatialHub, starting with release 4.0
+Licensing requests: https://github.com/the-cave-dweller
 
-## Acceptance
+Summary for convenience only. The numbered terms control.
 
-In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+- The Software is free of charge for personal, non-commercial use. Individuals
+  may use it privately with their immediate household.
+- The Licensor reserves commercial rights. Section 4.6 permits independent
+  reviews, tutorials, benchmarks and livestreams, including monetized content.
+- Personal source forks must retain notices and terms. Rename and mark modified
+  forks. Third-party binaries and installers require prior written permission.
+- Contributions are welcome. Under Section 3, contributors retain their
+  copyright and the people who publish a change sign it.
+- Earlier releases and separate contributions retain their existing licenses.
 
-## Copyright License
+1. Definitions
 
-The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose.  However, you may only distribute the software according to [Distribution License](#distribution-license) and make changes or new works based on the software according to [Changes and New Works License](#changes-and-new-works-license).
+1.1 "Software" means the source code, binaries, installers, scripts,
+    documentation, assets and related material in SpatialHub that the
+    Licensor owns and offers under this License from version 4.0 onward,
+    including modifications and derivative works to the extent of those
+    rights. It excludes the Separate Components described in Section 6.
+    No copyright in another contributor's work is claimed by the Licensor.
 
-## Distribution License
+1.2 "Personal Use" means use solely by an individual natural person, acting
+    exclusively in their private personal capacity on hardware they personally
+    own or personally control (including a single-user personal computer or a
+    dedicated personal server controlled solely by that individual), for hobby,
+    learning, individual student coursework, personal enjoyment or private
+    non-commercial projects, including sharing with members of the individual's
+    immediate household. Personal Use expressly excludes any use:
+    (a) by, for, or on behalf of any corporation, LLC, partnership, employer,
+        client, agency, nonprofit, educational institution (including
+        institutional or lab deployments), government body or other legal
+        entity or organization;
+    (b) in connection with any freelance, contracting, consulting, commercial,
+        production, revenue-generating, business cost-saving or workplace
+        activity (including internal testing, evaluation, development, staging
+        or demos on a personal device); or
+    (c) that provides access, hosting, streaming, remote compute, relay or any
+        service to third parties outside your immediate household, whether paid
+        or free.
 
-The licensor grants you an additional copyright license to distribute copies of the software.  Your license to distribute covers distributing the software with changes and new works permitted by [Changes and New Works License](#changes-and-new-works-license).
+2. Acceptance and Conditional Personal Use Grant
 
-## Notices
+2.1 Acceptance: By downloading, copying, installing, compiling, running,
+    modifying or otherwise using the Software, you accept and agree to be bound
+    by all terms of this License. If you do not agree, do not download, install
+    or use the Software.
 
-You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software.  For example:
+2.2 Personal Use and Source Fork Grant: Subject strictly to your compliance
+    with every term in this License, the Licensor grants you a limited, non-exclusive,
+    non-transferable, non-sublicensable, royalty-free copyright license for the
+    duration of applicable copyright (unless terminated under Section 8) to:
+    (a) download, compile, install, run and locally modify the Software solely
+        for your own Personal Use; and
+    (b) fork the repository on a public code hosting platform and share
+        unmodified or modified source solely for Personal Use, or submit
+        patches to the official project as Section 3 describes. All copies
+        and forks of the Software must retain this License and all
+        attribution, copyright and license notices. Mark modified forks
+        clearly as modified and give them a different name that does not
+        use the Licensor's marks.
 
-> Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
+2.3 Scope Conditions vs. Contract Terms: Restrictions in this License
+    (including Section 4) that touch exclusive copyright rights such as
+    copying, modifying, compiling, distributing or preparing derivative works
+    are express scope limitations and conditions precedent of Section 2.2, and
+    any breach of them is unlicensed copyright infringement. Any other
+    restrictions are binding contractual obligations. All rights not expressly
+    granted are reserved by the Licensor.
 
-## Changes and New Works License
+2.4 Public Fork Inspection: The Licensor may view, copy and test public forks
+    to verify compliance with this License. Publishing a fork does not grant
+    the Licensor permission to incorporate the fork author's changes.
+    Incorporation requires the relevant author's permission under applicable
+    terms. See Section 3 for submissions.
 
-The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+3. Contributions
 
-## Patent License
+3.1 Contributions Welcome: Anyone may submit code, fixes, patches, tests,
+    assets, documentation, translations or other material to the official
+    project. Nothing in this License prohibits contributing. Whoever submits
+    a contribution confirms that they have the right to offer it.
 
-The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+3.2 Ownership: Contributors retain their copyright. Submission alone
+    transfers no ownership and grants no commercial rights to the Licensor.
+    The Licensor must obtain permission for the intended uses before
+    incorporating a contribution.
 
-## Noncommercial Purposes
+3.3 Signatures: The people who publish project work sign it. The author and
+    committer fields of a commit, its Co-authored-by and Signed-off-by
+    trailers, and the credits in pull requests, release notes, packages and
+    other project materials name the natural persons who publish that work
+    and answer for it. This rule does not permit false authorship, removal
+    of existing credits or omission of any notice, disclosure or attribution
+    required by law or an applicable third-party license.
 
-Any noncommercial purpose is a permitted purpose.
+4. Additional Scope Limitations and Restrictions
 
-## Personal Uses
+Sections 4.1 through 4.5 are express limitations on the grant in Section 2.
+Without prior written permission or a separate commercial license from the
+Licensor, you may not do any of the following:
 
-Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
+4.1 Commercial or Organizational Use: Use the Software for any purpose outside
+    Personal Use as defined in Section 1.2.
 
-## Noncommercial Organizations
+4.2 Redistribution and Public Builds: Distribute, publish, mirror, resell,
+    rent, lease, lend, sublicense or package compiled binaries, installers,
+    app-store builds or commercial distributions of the Software (or any
+    modified version) to any third party without prior written permission from
+    the Licensor.
 
-Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
+4.3 Hosted, Cloud or Third-Party Service: Operate, host, stream, rent or offer
+    the Software as a service, cloud desktop, remote-access platform, relay,
+    multi-tenant environment or managed offering for third parties outside your
+    immediate household, whether paid or free.
 
-## Fair Use
+4.4 Competing Products: Copy, adapt, incorporate or use the Software's source
+    code or binaries to build, supply or commercially benchmark a competing
+    product or service. Independent development of competing software without
+    copying or using the Software is not restricted.
 
-You may have "fair use" rights for the software under the law. These terms do not limit them.
+4.5 Notices, Branding and Access Controls: Remove, obscure or alter any
+    copyright notice, license file, third-party notice or attribution to the Licensor, or
+    bypass, disable or circumvent any license enforcement or technical
+    restriction in the Software.
 
-## No Other Rights
+4.6 Independent Content: Despite Section 1.2(b), an individual may display
+    the Software in public reviews, tutorials, benchmarks and livestreams,
+    including monetized or ad-supported content. The Software must not be
+    resold, hosted or used to deliver a service to others.
 
-These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else.  These terms do not imply any other licenses.
+5. Patents and Trademarks
 
-## Patent Defense
+5.1 Limited Patent License: The Licensor grants you a non-exclusive, non-transferable,
+    non-sublicensable patent license under patent claims owned by the Licensor that are
+    necessarily infringed by the Software as provided by the Licensor (excluding patent
+    infringement introduced solely by your modifications), strictly for the
+    Personal Use permitted in Section 2. This patent license terminates
+    automatically and retroactively if you breach this License or initiate or
+    participate in any patent infringement claim or proceeding against the Licensor or
+    the Software.
 
-If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+5.2 Trademarks: No right to use the Licensor's trademarks, trade names,
+    service marks or logos, including SpatialHub and ShaderHub,
+    is granted except to preserve existing attribution notices.
 
-## Violations
+6. Separate and Third-Party Components
 
-The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice.  Otherwise, all your licenses end immediately.
+Earlier releases and separately licensed work, including contributions by
+Noa3, the original MIT projects, models, fonts, protocols, shaders and
+bundled libraries, remain under their own licenses. See LICENSES/README,
+LICENSES/MIT-origins.txt, LICENSES/PolyForm-Noncommercial-1.0.0.txt and the
+notices alongside those components. This License does not restrict rights
+granted by those licenses for the separate material. Those licenses do not
+extend the grant for the Software. The Licensor can authorize only uses of
+rights the Licensor holds. Obtain any additional permissions from the
+respective rightsholders.
 
-## No Liability
+6.1 Independent Plugins
 
-***As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.***
+    Authors of independently developed plugins retain their rights and
+    may choose their own license, including open source, proprietary or
+    custom terms. A plugin does not adopt this License merely because it
+    uses the documented plugin API, is listed in the catalog, or is installed,
+    loaded or updated by SpatialHub. No particular plugin license,
+    copyright assignment or publication in a specific repository is required
+    for interoperability.
 
-## Definitions
+    To the extent the Licensor controls the necessary rights, you may use
+    the documented interface declarations, protocol constants and manifest
+    format to develop, build and distribute independent plugins under those
+    terms. This permission covers only the interface material needed for
+    interoperability. It does not grant commercial rights in the host,
+    permission to redistribute the host, or rights in anyone else's code.
+    Preserve applicable license notices and obtain permission for bundled
+    dependencies. Section 3 applies when submitting work for inclusion in
+    the host. Publishing an independent plugin separately is not itself a
+    submission to the host.
 
-The **licensor** is the individual or entity offering these terms, and the **software** is the software the licensor makes available under these terms.
+7. Commercial Licensing and Future Versions
 
-**You** refers to the individual or entity agreeing to these terms.
+7.1 Commercial Licensing and Exceptions: The Licensor reserves commercial
+    rights in the Software. Business, organizational, commercial, evaluation,
+    redistribution and other uses outside this License require prior written
+    permission or a separate written license from the Licensor. A written
+    exception applies only to the rights, uses and parties it expressly
+    identifies. Contact the Licensor via https://github.com/the-cave-dweller.
 
-**Your company** is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization.  **Control** means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise.  Control can be direct or indirect.
+7.2 Future Versions: The Licensor may modify this License or release future versions of
+    the Software under different terms at any time. Earlier versions already
+    validly obtained remain governed by the license that accompanied them.
 
-**Your licenses** are all the licenses granted to you for the software under these terms.
+8. Termination and Cure
 
-**Use** means anything you do with the software requiring one of your licenses.
+8.1 Immediate Termination: This License and all rights granted under it
+    terminate automatically and immediately, with no cure period, upon any
+    commercial or organizational use (Section 4.1), any unauthorized binary
+    distribution (Section 4.2), or any unauthorized hosted service
+    (Section 4.3).
+
+8.2 Cure for Inadvertent Personal Breach: Outside Section 8.1, an individual
+    who inadvertently breaches this License without knowledge may restore the
+    License by stopping the violation and deleting all unauthorized copies
+    within 14 days of first learning of the breach or receiving written
+    notice from the Licensor, whichever occurs first.
+
+8.3 Effect of Termination: Upon final termination, you must immediately cease
+    all use and permanently delete all copies and modified versions of the
+    Software in your possession or control. Termination does not limit the Licensor's
+    legal or equitable remedies, including injunctive relief and statutory
+    damages. Sections 1, 5.2, 6, 8, 9 and 10 survive termination.
+
+9. Disclaimer of Warranty and Limitation of Liability
+
+THE SOFTWARE IS PROVIDED "AS IS" AND "AS AVAILABLE", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS, IMPLIED OR STATUTORY, INCLUDING WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, TITLE, NON-INFRINGEMENT OR ACCURACY.
+
+TO THE MAXIMUM EXTENT PERMITTED BY LAW, IN NO EVENT SHALL THE LICENSOR OR THE
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+EXEMPLARY, CONSEQUENTIAL OR PUNITIVE DAMAGES, OR LOSS OF DATA, PROFITS, REVENUE
+OR BUSINESS INTERRUPTION, ARISING OUT OF OR RELATED TO THIS LICENSE OR THE
+SOFTWARE, UNDER ANY LEGAL THEORY, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+DAMAGES.
+
+Mandatory Statutory Rights: Some jurisdictions (including the European Union
+and the United Kingdom) do not allow the exclusion of certain implied
+warranties or the limitation of liability for death, personal injury, fraud,
+willful misconduct, gross negligence or mandatory statutory product liability.
+Nothing in this License excludes or limits any right or liability that cannot
+lawfully be excluded or limited under applicable mandatory law, and to the
+extent such law applies, the Licensor's warranties and liability are limited to the
+maximum extent permitted by that law.
+
+10. General
+
+10.1 Mandatory Protections: Applicable mandatory law, including non-waivable
+     consumer protections and rights of access to local courts, remains in
+     force. No exclusive venue is designated by this License.
+
+10.2 Severability and Non-Expansion: If any provision of this License is held
+     invalid or unenforceable, it shall be enforced to the maximum extent
+     permitted by law and the remaining provisions shall remain in full force.
+     If any restriction or condition in Sections 2 or 4 is held invalid or
+     unenforceable in your jurisdiction, the license grant in Section 2 does
+     not expand and is void to the extent it would permit the restricted
+     conduct.
+
+10.3 Entire Agreement and No Waiver: This License is the complete agreement
+     between you and the Licensor regarding Personal Use of the Software. Failure by
+     the Licensor to enforce any right or provision is not a waiver of future
+     enforcement.

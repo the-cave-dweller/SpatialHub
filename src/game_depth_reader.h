@@ -45,6 +45,7 @@
    The HUD is not in the game's depth: under it the map holds the scene behind, moving. See weft.h for what that does and
    how it is held. */
 #include "../capa/depth_device.h"
+#include "../capa/depth_timeline.h"
 
 #include <algorithm>
 #include <cmath>
@@ -86,7 +87,7 @@ public:
   /* once per real frame while Weft runs over a game: is the region there, or was it made again. `ask`: also tell the
      layer that someone reads, so that it copies the depth even with the viewer's 3D off (see the head of this file) */
   void poll(double now, bool ask, int32_t capturedPid) {
-    if (capturedPid != pid_) scale_ = 0.0f;
+    if (capturedPid != pid_) scale_ = 0.0f, previousTimed_ = 0;
     pid_ = capturedPid;
     if (now - lastOpen_ > 1.0 || now < lastOpen_) {
       lastOpen_ = now;
@@ -106,6 +107,25 @@ public:
      it (gamemotion::Reader::takenDepth). False = none for this frame */
   bool take(uint64_t depthSeq, int fieldsOld, Map &out, uint64_t fieldPresents = UINT64_MAX) {
     if (!depthSeq || fieldsOld < 0 || fieldsOld > 1 || !matches()) return false;
+    return read(depthSeq, fieldsOld, out, fieldPresents, -1);
+  }
+
+  // The motion field is optional. A time match names the actual slot, even
+  // for native depth. Never apply the motion reader's one-frame offset twice.
+  bool takeTimed(uint64_t captureNs, uint64_t maxAgeNs, Map &out) {
+    if (!matches()) return false;
+    const volatile auto *header = (const volatile OdvkProfCabecera *)map_;
+    const uint32_t origin = header->origen;
+    const uint64_t seq = depth_timeline::find(map_, captureNs, origin, std::min<uint64_t>(maxAgeNs, 100000000));
+    if (!seq || seq <= previousTimed_ || seq > header->ultimoSeq) return false;
+    if (!read(seq, 0, out, 0, int(origin))) return false;
+    previousTimed_ = seq;
+    return true;
+  }
+
+private:
+  uint64_t previousTimed_ = 0;
+  bool read(uint64_t depthSeq, int fieldsOld, Map &out, uint64_t fieldPresents, int timedOrigin) {
     const volatile OdvkProfCabecera *c = (const volatile OdvkProfCabecera *)map_;
     const uint32_t w = c->ancho, h = c->alto, bpp = c->bytesPunto, slots = c->huecos, format = c->formato, origin = c->origen;
     const uint64_t slotSize = c->tamHueco;
@@ -117,7 +137,10 @@ public:
     /* the frame's own depth first, then the one a game frame late (see the head of this file) */
     uint64_t tries[2] = {0, 0};
     int lates[2] = {0, 0}, count = 0;
-    if (origin == 1) {
+    if (timedOrigin >= 0) {
+      if (origin != uint32_t(timedOrigin)) return false;
+      tries[count++] = depthSeq;
+    } else if (origin == 1) {
       if (fieldsOld == 0 && fieldPresents != UINT64_MAX && c->presentes == fieldPresents + 1 && c->lectorTopeFps == 0 && c->ultimoSeq == depthSeq + 1)
         tries[count] = depthSeq + 1, lates[count++] = 0;
       if (fieldsOld == 0) tries[count] = depthSeq, lates[count++] = 1;
@@ -133,7 +156,6 @@ public:
     return false;
   }
 
-private:
   bool matches() const {
     const volatile auto *c = (const OdvkProfCabecera *)map_;
     return c && pid_ > 0 && c->magia == ODVK_PROF_MAGIA && c->version == ODVK_PROF_VERSION && c->pid == pid_;
@@ -154,6 +176,7 @@ private:
     if (m == MAP_FAILED) return close();
     map_ = (uint8_t *)m;
     scale_ = 0.0f;
+    previousTimed_ = 0;
   }
   void close() {
     if (map_) munmap(map_, size_);
@@ -168,13 +191,17 @@ private:
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     const uint8_t *data = slot + ODVK_PROF_DATOS;
     raw_.resize((size_t)kMapW * kMapH);
+    // Every row samples the same source columns, including when the frame is narrower than the map.
+    size_t columns[kMapW];
+    for (int i = 0; i < kMapW; ++i)
+      columns[i] = std::min<size_t>(w - 1, size_t((double(i) + 0.5) * w / kMapW));
     size_t bad = 0;
     for (int j = 0; j < kMapH; j++) {
       const size_t y = std::min<size_t>(h - 1, (size_t)(((double)j + 0.5) * h / kMapH));
       const uint8_t *row = data + y * (size_t)w * bpp;
       float *to = &raw_[(size_t)j * kMapW];
       for (int i = 0; i < kMapW; i++) {
-        const size_t x = std::min<size_t>(w - 1, (size_t)(((double)i + 0.5) * w / kMapW));
+        const size_t x = columns[i];
         float v;
         if (bpp == 2) {
           uint16_t u;
@@ -224,7 +251,9 @@ private:
     const float inv = 1.0f / scale_;
     for (size_t i = 0; i < n; i++) {
       const float v = reversed ? raw_[i] : 1.0f - raw_[i];
-      out.near[i] = (uint8_t)std::lround(255.0f * std::sqrt(std::min(1.0f, std::max(0.0f, v * inv))));
+      // The value is nonnegative and at most 255. Add the half in double so a float just below a tie stays below it.
+      const float byte = 255.0f * std::sqrt(std::min(1.0f, std::max(0.0f, v * inv)));
+      out.near[i] = uint8_t(double(byte) + 0.5);
     }
     return true;
   }

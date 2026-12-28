@@ -78,6 +78,8 @@ static bool esOrdenTexto(const std::string &nombre) {
          nombre == "cargar_red" ||   /* `cargar_red = si` (v0.94): the depth network just downloaded, to the viewer */
          nombre == "modelo_video" ||   /* (v1.16) `modelo_video = PATH|no`: the video network, set or removed in the panel */
          nombre == "profundidad_compacta" || nombre == "depth_comparison" ||
+         nombre == "parallax_axes_game" || nombre == "parallax_axes_video" ||
+         nombre == "parallax_steady_game" || nombre == "parallax_steady_video" ||
          nombre == "mando_pastilla" || nombre == "mando_escritorio" || nombre == "mando_formato_3d" ||
          nombre == "ver_profundidad" ||   /* (v1.16) `ver_profundidad = 1|0`: the debug view, from the panel */
          nombre == "ver_mezcla" ||        /* `ver_mezcla = 0..100`: standalone depth divider */

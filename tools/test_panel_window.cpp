@@ -194,9 +194,9 @@ int main() {
   check(P::drop(P::Drag::Tab, top, "juegos", row) == P::Drop::ToBottom, "a corner: the nearer edge");
   top.x = 800.0f, top.y = 500.0f;
   check(P::drop(P::Drag::Row, top, "", row) == P::Drop::None, "the row's ground let go in the middle: nothing");
-  // the factory column on the left: 64 wide, from 120 to 900
+  // a custom column on the left: 64 wide, from 120 to 900
   P::DragPlace left{0.0f, 0.0f, 200.0f, 120.0f, 64.0f, 780.0f, 0.0f, 0.0f, 1600.0f, 1000.0f, P::Side::Left};
-  check(P::kFactorySide == P::Side::Right, "the factory row: a column on the right");
+  check(P::kFactorySide == P::Side::Top, "the factory row starts above the library");
   left.x = 230.0f, left.y = 400.0f;
   check(P::drop(P::Drag::Tab, left, "juegos", row) == P::Drop::Reorder, "a tab along its column: reorder");
   left.x = 700.0f;
@@ -209,13 +209,13 @@ int main() {
   check(P::drop(P::Drag::Tile, left, "ajustes:offload", row) == P::Drop::Pin, "a tile onto the column: pinned");
   check(P::sideOf(P::Drop::ToRight, P::Side::Left) == P::Side::Right && P::sideOf(P::Drop::Reorder, P::Side::Top) == P::Side::Top, "the side a drop leaves");
   check(P::sideNamed(P::sideWord(P::Side::Bottom)) == P::Side::Bottom && P::sideNamed(P::sideWord(P::Side::Right)) == P::Side::Right &&
-            P::sideNamed("") == P::Side::Right && P::sideNamed("abajo") == P::Side::Bottom,
-        "the saved word, and nothing saved is the factory column");
+            P::sideNamed("") == P::Side::Top && P::sideNamed("abajo") == P::Side::Bottom,
+        "the saved word, and nothing saved uses the top row");
   top.x = 600.0f, top.y = 110.0f;
   check(P::drop(P::Drag::Tile, top, "ajustes:offload", row) == P::Drop::Pin, "a tile onto the row: pinned");
   check(P::drop(P::Drag::Tile, top, "juegos", row) == P::Drop::None, "a tile already in the row: nothing");
   V many = row;
-  for (const char *k : {"ajustes:smoke", "ajustes:smoothness", "ajustes:offload", "ajustes:plugins", "ajustes:interface"}) P::toggle(many, k);
+  for (const char *k : {"ajustes:smoke", "ajustes:offload", "ajustes:plugins", "ajustes:interface"}) P::toggle(many, k);
   check(P::drop(P::Drag::Tile, top, "ajustes:camera", many) == P::Drop::Full, "a tile onto a full row: refused, with the reason");
   top.y = 600.0f;
   check(P::drop(P::Drag::Tile, top, "ajustes:offload", row) == P::Drop::None, "a tile let go away from the row: nothing");
@@ -230,19 +230,18 @@ int main() {
   check(P::pinAt(w2, "ajustes:camera", 99) && w2.back() == "ajustes", "let go after Ajustes: Ajustes stays the last");
   check(!P::pinAt(v, "ajustes:offload", 0) && !P::pinAt(v, "ajustes", 0), "not twice, and Ajustes is always there");
 
-  // LB / RB: one press, one tab, in the row's order (Rodolfo: «de Integraciones, RB necesita dos pulsaciones»)
+  // LB/RB cycle through enabled tabs. Older layouts can also contain the three preview shortcuts.
   {
-    const std::vector<int> seen{0, 1, 2, 6, 5, 3};          // 3D, Juegos, Integraciones, Fondos, Efectos, Ajustes
-    const std::vector<bool> opens{true, true, true, true, false, true};   // Efectos grey here
+    const std::vector<int> seen{0, 1, 2, 6, 5, P::kNeuralPage, 7, 3};
+    const std::vector<bool> opens{true, true, true, true, true, true, false, true};
     bool all = true;
-    for (size_t k = 0; k < seen.size(); k++) {
-      if (!opens[k]) continue;
-      const int next = P::cycle(seen, opens, seen[k], 1), back = P::cycle(seen, opens, next, -1);
-      all = all && next != seen[k] && back == seen[k];
+    for (int tab : {0, 1, 2, 3}) {
+      const int next = P::cycle(seen, opens, tab, 1), back = P::cycle(seen, opens, next, -1);
+      all = all && next != tab && back == tab;
     }
-    check(all, "from every tab RB goes one on and LB back");
-    check(P::cycle(seen, opens, 2, 1) == 6, "from Integraciones RB: Fondos at once");
-    check(P::cycle(seen, opens, 6, 1) == 3, "a grey tab is passed over in the same press");
+    check(all, "from each enabled tab RB goes one on and LB back");
+    check(P::cycle(seen, opens, 2, 1) == 3 && P::cycle(seen, opens, 3, -1) == 2, "pass the quick buttons and grey tab in a single press");
+    check(P::cycle(seen, {}, 2, 1) == 7 && P::cycle(seen, {}, 7, -1) == 2, "only the three quick buttons are skipped when the controller tab opens");
     check(P::cycle(seen, opens, 3, 1) == 0 && P::cycle(seen, opens, 0, -1) == 3, "round past the ends");
     check(P::cycle(seen, opens, 4, 1) == 0 && P::cycle(seen, opens, 70, -1) == 3, "from a page out of the row: the first, or the last");
     check(P::cycle({}, {}, 2, 1) == -1, "no row: nothing");

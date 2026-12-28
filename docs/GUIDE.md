@@ -20,6 +20,7 @@ spatialhub play video_sbs.mkv            # Play a stereo video
 spatialhub test                          # Show the calibration pattern
 spatialhub capture3d --uuid ID           # Weave a window captured by KWin
 spatialhub ctl net download              # Download the default depth network
+spatialhub ctl models                    # List installed and configured ONNX models
 spatialhub ctl windows                   # List windows and the fullscreen candidate
 spatialhub ctl tuning fase=0.004        # Send a live setting to the viewer
 spatialhub depthmap frame.png --separate  # Generate a depth map from a still image
@@ -27,6 +28,10 @@ spatialhub update                        # Install the latest version for this d
 spatialhub uninstall                     # Remove the program and keep user settings
 spatialhub uninstall all                 # Also remove MAKO, MAKO FG and downloaded effects
 ```
+
+The workshop and `spatialhub ctl models` look in `~/.local/share/odysseyvk/models`.
+To include other folders, set `ODYSSEYVK_MODELOS` to a colon-separated list of their paths.
+The workshop also lists models in the active model's folder.
 
 The systemd unit is `odysseyvk-serve.service`. Follow its log with `journalctl --user -u odysseyvk-serve -f`. [Public commands and compatibility](../CONTRIBUTING.md#public-commands-and-compatibility)
 
@@ -235,6 +240,17 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
   window as before. `SPATIALHUB_DIRECT_FRAMES=0` in the game's line keeps it off. The viewer's log says `[direct]` when it
   is on, and its state file has `direct_frames`. `tools/test_direct_frames.sh` checks the protocol and
   `tools/test_direct_present.sh BUILD` the whole path with vkcube in a compositor of its own.
+- Since 4.0 the launcher asks whether the layer will be in the game before it arms that path (`src/direct_arm.h`). In a
+  game whose own switch has the layer off (`odysseyvk = 0`), `spatialhub game` loads it for the frames alone:
+  `ODYSSEYVK=1` with `SPATIALHUB_LAYER_BRIDGE=1`, and the layer then hooks the swapchain and the present and nothing else
+  (no depth, HUD mask, neural plugin, frame limit, frame count, present map or Smoke). It first checks that the
+  installed layer the game would load knows that mode (`src/layer_bridge.h`); an older one would load whole. Of two
+  manifests with the same layer name, the Vulkan loader takes the one in the earlier folder, the user's before the
+  system's, and so does the check. Where the layer cannot go in (the viewer shield of a game with an anticheat,
+  `ODYSSEYVK_DISABLE=1`, none installed, or one older than the launcher), nothing is armed and the `[launch]` line
+  says the game's window crosses cards on the CPU, and why. For an armed game with no region, the viewer's
+  `direct_frames` says `window: armed, but SpatialHub's layer is not in the game` instead of `-`.
+  `SPATIALHUB_LAYER_BRIDGE=1 tools/test_direct_present.sh BUILD` runs the whole path in that mode.
 - The 3D view runs on the card that drives the 3D monitor (the `pantalla` output, by its PCI address); with the
   monitor on another card than the first, it used to draw on the first and every 3D frame crossed PCIe to the screen.
   And the depth network avoids the game's card too, read from the game's environment (or the default card).
@@ -282,25 +298,25 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - Since 1.69, touching the right edge of the screen with the mouse (0.1 s on it; 0.35 s with a monitor on that side, so
   that crossing to it does not count) brings out the frame generation menu as a vertical panel there, and it hides when
   the mouse leaves it (or is left still on it for 8 s). Over a video it is the videos' (generation, multiplier,
-  upscaling); over a game, MAKO's. With the menu hidden the viewer only has a strip 4 points wide on that edge, free at
+  upscaling). Over a game it shows that game's controls. With the menu hidden the viewer only has a strip 4 points wide on that edge, free at
   the top and at the bottom; the FPS box lets the clicks through and shows, below it, only the word *DLSS* while that
   depth is in use. Over a game it only comes out with the veil (the game goes on being the active window). A game that
   locks the mouse lends it with the key that takes it to the pill; one that only confines it (strategy games, which
   scroll at the edge) loses it to the menu at the edge: `borde_fg_juegos = no` in `serve.conf` leaves the edge, over
   games, for when the mouse has been taken with the key. Before (since 1.18) the menu opened from the FPS box.
-- In a game that menu is MAKO's frame generation for the game underneath: on/off, model (LSFG,
-  Lossless Scaling's, or MAKO FG, MAKO's own), x2 to x4, flow and performance mode (by hand again since 1.48). Since 1.49 it is off in every game until you turn it on
-  there, and each game remembers it (`~/.config/spatialhub/generacion-juegos`). It is written into the game's
-  `[[profile]]` in MAKO's `conf.toml` (backed up, checked with `mako-cli validate`). Changes apply on the fly; a model
-  switch applies when the game is reopened. MAKO generates below the SpatialHub layer, in the game: the layer still
-  sees only real frames. There is no card choice: MAKO doesn't generate on another card than the game's.
-- MAKO FG needs `mako-fg-host`, which MAKO only looks for in `$MAKO_FG_HOST` or next to its own library
-  (`/usr/lib/mako-fg/`); a MAKO built from source lacks it. *Install MAKO FG* (in that menu, and under `ENABLE_MAKO`
-  in Integrations) or `spatialhub mako install` downloads MAKO FG V1.24 from Hugging Face (19 MB, pinned revision,
-  every file SHA-256 checked, nothing replaced until all of it checks out) into `~/.local/share/odysseyvk/mako-fg`
-  without root, and Integrations adds `MAKO_FG_HOST=` to the Steam line of games with `ENABLE_MAKO=1` (written once
-  Steam is closed; not added if MAKO has its own or the game sets one by hand). `spatialhub mako status` shows what is
-  found; `spatialhub mako remove` removes it. MAKO FG is licensed CC BY-NC 4.0 (non-commercial).
+- **Weft** is included. With no compatible external generator, the menu opens directly on power,
+  multiplier, presentation and output pace. It shows no model selector. The same rule applies in
+  Settings, on game pages and with a controller.
+- **Games** can also use MAKO FG or LSFG with the MAKO Vulkan layer. MAKO FG needs the host
+  executable. LSFG needs Lossless.dll. The separate lsfg-vk layer appears under Plugins when
+  detected. A running game may need to be reopened to load a newly installed layer. The game
+  keeps its own model, multiplier, flow and performance settings in its MAKO profile.
+- **Videos** can use a detected MAKO FG host without the game layer. Weft supports up to x6 and
+  MAKO FG up to x4. Selecting an available provider is optional. Opening the menu preserves the
+  saved choice even after an external provider is removed. Turning on Weft or choosing a new
+  multiplier in the clean view saves Weft if the previous provider is missing.
+- Use `spatialhub mako status` to inspect an existing installation. MAKO FG is licensed
+  CC BY-NC 4.0 for noncommercial use.
 - Real vs generated frames: `ODYSSEYVK_CONTAR_MAKO=1` (Integrations adds it with `ODYSSEYVK=1` and `ENABLE_MAKO=1`)
   enables the meta-layer `VK_LAYER_odysseyvk_mako_contado` = [SpatialHub layer, MAKO, `VK_LAYER_odysseyvk_contador`].
   The SpatialHub layer counts the game's presents above MAKO and the counter counts what MAKO presents below it, in
@@ -317,16 +333,14 @@ gamescope -w 2048 -h 1536 -W 3840 -H 2160 -S stretch -f --force-grab-cursor -- e
 - Game keys (registered with KDE only while the viewer is over a game): `Insert` pill, `Delete` DLSS depth or the
   chosen model, `End` MAKO frame generation, `Page Up` / `Page Down` multiplier. `End` collides with vkDaedalus's menu
   key; rebind one of them if you use both.
-- ShaderBeam by itself (`shaderbeam.auto = si`, the default since 1.70, in the effects' files): the CRT follows the frames that come out,
-  the video's times the generated ones, in frequency and phase (`src/haz_clock.h`); below 58 a second each frame is lit several
-  times; with almost as many frames as the panel has refreshes the beam steps aside. `no` goes back to `shaderbeam.hz` and `shaderbeam.gamma`.
-  Since 1.78, with frame generation on a film that does not come out whole, the CRT goes at half the panel with a frame generated for each of
-  its refreshes (`ODYSSEYVK_SHADERBEAM_MADE=0`: as before).
-  `[shaderbeam]` in the log says what it is doing. `ODYSSEYVK_SHADERBEAM_FRAMES=60` (workshop): as if a video of that pace arrived.
-- `shaderbeam.monitor = si` (the default since 1.71): by itself and over a video, the monitor goes to the mode of its size with a whole number of
-  refreshes per CRT refresh (`modeFor` and `RateKeeper` in `src/haz_clock.h`), through kscreen-doctor, and back. Without such a mode (a film at 24 on
-  164.98 and 119.88), the CRT goes at half the panel's rate. `ODYSSEYVK_SHADERBEAM_MONITOR=0` never; `1` (workshop) also with `--no-panel`.
-- ReShade effects (since 1.18) run in the viewer, not in the game: `CadenaEfectos` (src/efectos_vk.cpp) blits the
+- ShaderBeam starts off. Enabling it for the first time selects automatic CRT timing.
+  A saved `shaderbeam.timing` value selects automatic output timing (`output`), manual CRT
+  controls (`manual`) or black frame insertion (`bfi`). The power switch is stored separately.
+  Automatic CRT uses whole refreshes when the output has headroom and returns to a full image
+  under load. It leaves the display mode unchanged. See `src/beam_scan.h`.
+- By default, ReShade effects run in the viewer. A compatible game layer can apply the first
+  passes on the render GPU. The viewer takes over at the first effect that needs it.
+  For viewer passes, `CadenaEfectos` (src/efectos_vk.cpp) blits the
   captured frame to its own RGBA8 image, runs each enabled `.fx` (compiled by `third_party/reshadefx`, the ReShade FX
   compiler with vkDaedalus's patches, on a worker thread) and the weave samples the result. ReShade's depth texture is
   the 3D depth map (R8G8, 255 = near) stretched into a 16-bit image, with `RESHADE_DEPTH_INPUT_IS_REVERSED=1` and

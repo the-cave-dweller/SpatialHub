@@ -1,5 +1,7 @@
 /* integraciones.cpp — see integraciones.h */
 #include "integraciones.h"
+#include "steam_history.h"
+#include "forge_presence.h"
 #include "gpus.h"
 
 #include "anticheat.h"
@@ -10,6 +12,9 @@
 #include "weft_profile.h"   /* (2.6.17) whether Weft is a game's generator */
 #include "stores.h"   /* (1.98) the other stores' games */
 #include "gamescope_device.h"   /* (3.5.2) a gamescope device chosen by hand */
+#include "forge_sink_path.h"   /* (3.5.6) where the viewer takes Neural Forge's finished frames */
+#include "lens_owner.h"   /* (3.6) whether Linux holds the lens board: without it no viewer takes Neural Forge's frames */
+#include "cpu_placement.h"   /* (3.5.12) a chosen side of the CPU needs the wrapper */
 
 #include <algorithm>
 #include <cctype>
@@ -324,7 +329,8 @@ const std::vector<std::string> &claves() {
                                              "filtro",    "render",     "salida",     "escala",       "pantalla_completa",
                                              "cursor",    "gs_otros",   "opciones",   "hdr_gamescope", "hdr_juego",
                                              "fps",       "vrr",        "superposicion", "native",
-                                             "efectos_juego"};   /* (v1.27) gamescope's FPS limit and adaptive sync; (2.6.20) where the effects run */
+                                             "efectos_juego",   /* (v1.27) gamescope's FPS limit and adaptive sync; (2.6.20) where the effects run */
+                                             "cpu_cores"};      /* (3.5.12) the game's CPU cores on a CPU with two L3 sizes (cpu_placement.h) */
   return k;
 }
 
@@ -348,7 +354,10 @@ const Ajustes &deFabrica() {
                             /* (v1.36) Steam's overlay, with gamescope: on by default (see superposicionApagada) */
                             {"superposicion", "1"},   {"native", "0"}, {".steam_outer", ""}, {".steam_env", ""},
                             /* (2.6.20) the ReShade effects: 0 in the viewer (the default), 1 inside the game (see effectsOf) */
-                            {"efectos_juego", "0"}};
+                            {"efectos_juego", "0"},
+                            /* (3.5.12) auto | cache | frequency | off: where `spatialhub game` pins the game (cpu_placement.h);
+                               not part of the launch line */
+                            {"cpu_cores", "auto"}};
   return a;
 }
 
@@ -512,18 +521,29 @@ Ajustes efectivo(const Estado &e, const std::string &appid) {
      se detecte». In a game with anticheat our layer does not go in, however its switch is (everybody's or its own): its
      line comes out without ODYSSEYVK=1 (nor ODYSSEYVK_CONTAR_MAKO=1, which comes from it) and the depth is set by the
      network, from outside. What the user left on is kept as it is, in case the game loses the anticheat */
-  if (a["odysseyvk"] == "1" && !sinCapa(appid).empty()) a["odysseyvk"] = "0";
+  // Apply the shield to the resolved copy only. Never overwrite the user's profile.
+  if (effectsViewerOnly(e, appid)) {
+    a[kEffectsViewerOnlyKey] = "1";
+    for (const auto &v : kVariables) a[v.clave] = "0";
+    a["efectos_juego"] = a["vkdaedalus_run"] = "0";
+  } else if (a["odysseyvk"] == "1" && !sinCapa(appid).empty()) a["odysseyvk"] = "0";
   return a;
 }
 
 std::string sinCapa(const std::string &appid) { return appid.empty() ? std::string() : anticheat::deJuego(appid); }
+
+bool gameLayerKey(const std::string &key) {
+  for (const auto &v : kVariables) if (key == v.clave) return true;
+  return key == "efectos_juego" || key == "vkdaedalus_run";
+}
 
 bool effectsViewerOnly(const Estado &e, const std::string &appid) {
   if (appid.empty()) return false;
   const auto game = e.juegos.find(appid);
   if (game != e.juegos.end()) {
     const auto choice = game->second.propios.find(kEffectsViewerOnlyKey);
-    if (choice != game->second.propios.end() && (choice->second == "0" || choice->second == "1")) return choice->second == "1";
+    // Profiles may add protection. An old opt-out cannot undo a current detection.
+    if (choice != game->second.propios.end() && choice->second == "1") return true;
   }
   return anticheat::listedByCatalog(appid) || !sinCapa(appid).empty();
 }
@@ -575,14 +595,15 @@ bool ownLsfgVk(const Ajustes &a) {
 launchdecision::Input launchInput(const Ajustes &a, const std::string &appid, launchdecision::Generator generator) {
   const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
   launchdecision::Input in;
-  in.generator = generator;
+  const bool shield = on(kEffectsViewerOnlyKey);
+  in.generator = shield && launchdecision::inGame(generator) ? launchdecision::Generator::None : generator;
   in.insideGamescope = on("gamescope");
   in.hdrGamescope = in.insideGamescope && on("hdr_gamescope");
-  in.neuralForge = on("neural_forge");
-  in.anticheat = !sinCapa(appid).empty();
-  in.makoInstalled = mako::instalado();
+  in.neuralForge = !shield && on("neural_forge") && forgepresence::available();
+  in.anticheat = shield || !sinCapa(appid).empty();
+  in.makoInstalled = !shield && mako::instalado();
   in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
-  in.lsfgVk = ownLsfgVk(a);
+  in.lsfgVk = !shield && ownLsfgVk(a);
   return in;
 }
 namespace {
@@ -599,7 +620,7 @@ WsiWords wsiWordsOf(const Ajustes &a) {
   const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
   launchdecision::Input in;
   in.generator = generatorIn(a), in.insideGamescope = on("gamescope"), in.hdrGamescope = in.insideGamescope && on("hdr_gamescope");
-  in.neuralForge = on("neural_forge"), in.makoInstalled = mako::instalado(), in.lsfgVk = ownLsfgVk(a);
+  in.neuralForge = on("neural_forge") && forgepresence::available(), in.makoInstalled = mako::instalado(), in.lsfgVk = ownLsfgVk(a);
   in.said = in.insideGamescope ? wsiSaid(a) : launchdecision::Said::Nothing;
   return WsiWords{launchdecision::decide(in), in.insideGamescope};
 }
@@ -678,7 +699,7 @@ launchdecision::NfInput nfInput(const Ajustes &a, bool secondPresent, int placem
   launchdecision::NfInput in;
   /* `nf_offload`: 0 and 1 are what they always were (the game's card; the second one named, whatever the layer). Anything
      else, «auto» and a file that says nothing among them, is Automatic */
-  in.mode = !is("neural_forge", "1") || is("nf_offload", "0") ? launchdecision::NfMode::GameCard
+  in.mode = !is("neural_forge", "1") || is("nf_offload", "0") || !forgepresence::available() ? launchdecision::NfMode::GameCard
             : !is("nf_offload", "1") ? launchdecision::NfMode::Auto
             : secondPresent ? launchdecision::NfMode::SecondShows : launchdecision::NfMode::RoundTrip;
   in.keepOnSecond = is("nf_trial", "off");
@@ -691,9 +712,11 @@ launchdecision::NfInput nfInput(const Ajustes &a, bool secondPresent, int placem
    gamescope, generating or asleep in x0 only where the game goes through Xwayland, and never with the WSI layer */
 Ajustes paraLinea(const Estado &e, const std::string &appid) {
   Ajustes a = efectivo(e, appid);
-  const launchdecision::Generator generator = generatorOf(e, appid);
-  a["mako"] = launchdecision::decide(launchInput(a, appid, generator)).makoLoaded ? "1" : "0";
-  a[kGeneratorKey] = launchdecision::name(generator);
+  const auto input = launchInput(a, appid, generatorOf(e, appid));
+  // Keep the user's saved layer and card choice. Only the launch copy is filtered.
+  if (!input.neuralForge && a["neural_forge"] == "1") a["neural_forge"] = a["nf_offload"] = "0";
+  a["mako"] = launchdecision::decide(input).makoLoaded ? "1" : "0";
+  a[kGeneratorKey] = launchdecision::name(input.generator);
   if (effectsViewerOnly(e, appid)) {
     bool suppressed = a["efectos_juego"] == "1";
     a["efectos_juego"] = "0";
@@ -839,10 +862,19 @@ std::string secondCardFor(const Ajustes &a, const std::string &nfGpu) {
 }
 }  // namespace
 
+/* (3.5.12) a side of the CPU chosen by hand (cpu_cores cache or frequency) is applied by `spatialhub game`, and only on a CPU with
+   two L3 sizes; the topology is read once. (3.6.2) And only while serve.conf turns CPU placement on: off, the wrapper would
+   place nothing */
+static bool cpuCoresNeedWrapper(const std::string &cores) {
+  static const bool split = cpuplace::readTopology().split();
+  return split && (cores == "cache" || cores == "frequency") && cpuplace::placementOn(ajuste::leerServeConf());
+}
+
 Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfGpu, bool makoEscala) {
+  // Some stores call recipe directly, without going through paraLinea.
   auto si = [&](const char *k) {
     const auto it = a.find(k);
-    return it != a.end() && it->second == "1";
+    return it != a.end() && it->second == "1" && (std::strcmp(k, "neural_forge") != 0 || forgepresence::available());
   };
   auto val = [&](const char *k) -> std::string {
     const auto it = a.find(k);
@@ -1059,8 +1091,9 @@ Recipe recipe(const Ajustes &a, const std::string &nfExe, const std::string &nfG
      it was written */
   /* (2.6.20) and with the effects in the game: the wrapper writes their config at each launch and follows a choice made after the
      line was written */
+  /* (3.5.12) and with a side of the CPU chosen for the game: only the wrapper pins it */
   r.gameWrapper = si("neural_forge") || mako::instalado() || native || generatorIn(a) == launchdecision::Generator::Weft ||
-                  effects.layer != launchdecision::EffectsLayer::None;
+                  effects.layer != launchdecision::EffectsLayer::None || cpuCoresNeedWrapper(val("cpu_cores"));
   if (r.gameWrapper) delante.push_back(game_command::kSavedInvocation);
   if (si("vkdaedalus_run")) delante.push_back("vkdaedalus-run");
   std::string custom = val("comando");
@@ -1429,7 +1462,7 @@ std::string rutaLocalconfig() {
   const std::string raiz = raizSteam();
   if (raiz.empty()) return {};
   /* last time's while loginusers.vdf stays the same (looked at every two seconds with the panel open) */
-  static std::string clave, ruta;
+  static thread_local std::string clave, ruta;  // Independent UI, catalogue and artwork readers.
   const std::string c = raiz + "|" + sello(raiz + "/config/loginusers.vdf");
   if (c != clave || !fileExists(ruta)) clave = c, ruta = buscarLocalconfig(raiz);
   return ruta;
@@ -1572,6 +1605,35 @@ bool steamAbierto() {
     }
   }
   return recorrerProc(&visto);
+}
+
+std::map<std::string, std::string> steamPlayHistory() {
+  const auto account = rutaLocalconfig();
+  std::string text;
+  NodoVdf root;
+  if (account.empty() || !readSmallFile(account, text) || !parsearVdf(text, root, nullptr)) return {};
+  const auto *apps = appsDe(root);
+  if (!apps) return {};
+  std::set<std::string> played;
+  for (const auto &app : apps->hijos) {
+    if (!app.objeto || app.clave.empty() || app.clave.size()>10 || app.clave.find_first_not_of("0123456789") != std::string::npos) continue;
+    for (const auto key : {"LastPlayed", "Playtime"}) {
+      const auto *v = app.hijo(key);
+      if (v && v->valor.find_first_not_of("0123456789")==std::string::npos && v->valor.find_first_not_of("0")!=std::string::npos)
+        played.insert(app.clave);
+    }
+  }
+  if (played.empty()) return {};
+  const auto dir = raizSteam()+"/appcache/appinfo/";
+  steamhistory::Names result;
+  for (unsigned i=0; i<256; ++i) {
+    char file[32];
+    std::snprintf(file,sizeof(file),"appinfo_%02x.vdf",i);
+    std::error_code ec;
+    if (std::filesystem::file_size(dir+file,ec) > 8*1024*1024 || ec) continue;
+    if (readSmallFile(dir+file,text)) steamhistory::readShard(text,played,result);
+  }
+  return result;
 }
 
 bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err) {
@@ -2141,12 +2203,13 @@ std::string renderCard(const Ajustes &a) {
   return offload::drawingCard(offloadCards(), it == a.end() ? std::string() : strTrim(it->second), pciJuego());
 }
 
-bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment) {
+ForgeRoute forgeRoute(const Ajustes &settings, bool launchEnvironment, const std::string &outputConnector, const ForgeLaunchFacts *facts) {
   const auto &cards = tarjetasParaJuego();
-  const std::string connector = gameDisplayConnector();
+  const std::string connector = outputConnector.empty() ? gameDisplayConnector() : outputConnector;
   const std::string output = pciDeConector(connector);
   const auto render = settings.find("tarjeta_render");
   std::string drawing = output;
+  bool twoCards = false;   /* (3.5.6) the game draws on another card than the monitor's */
   for (const TarjetaJuego &card : cards)
     if (render != settings.end() && card.pci == render->second) drawing = card.pci;
   if (launchEnvironment) {
@@ -2157,7 +2220,7 @@ bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment) {
       for (const TarjetaJuego &card : cards)
         if ((!card.filtro.empty() && strLower(card.nombre).find(filter) != std::string::npos) ||
             filter == card.ids || filter == card.ids + "!") {
-          if (!output.empty() && card.pci != output) return true;
+          if (!output.empty() && card.pci != output) twoCards = true;
           drawing = card.pci;
         }
     }
@@ -2171,24 +2234,67 @@ bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment) {
   if (!handDevice.empty())
     for (const TarjetaJuego &card : cards)
       if (strLower(card.ids) == handDevice) {
-        if (!output.empty() && card.pci != output) return true;
+        if (!output.empty() && card.pci != output) twoCards = true;
         drawing = card.pci;
       }
-  if (!output.empty() && !drawing.empty() && output != drawing) return true;
-  if (cards.size() < 2) return false;
-  const auto nf = settings.find("nf_offload");
+  if (!output.empty() && !drawing.empty() && output != drawing) twoCards = true;
+
+  launchdecision::ForgeRouteInput in;
+  in.twoCards = twoCards;
   const std::string target = launchEnvironment ? strLower(strTrim(envText("NEURAL_FORGE_OFFLOAD_GPU"))) : std::string();
-  // Forge's "off" and "same" both keep the work on the game's physical GPU.
-  if (target.empty() && nf != settings.end() && nf->second == "1") return true;
-  if (!target.empty() && target != "off" && target != "same") {
-    const auto here = std::find_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.pci == drawing; });
-    const bool uniqueId = here != cards.end() && target == here->ids &&
-        std::count_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.ids == target; }) == 1;
-    if (here == cards.end() || (!uniqueId && target != here->pci && target != here->ids + "@" + here->pci)) return true;
-  }
   const offload::Choice placement = offload::of(pantallas::keyOf(connector));
-  return placement.any(offload::kOther) || placement.neural == "roundtrip";
+  in.viewerStageOnOther = cards.size() >= 2 && (placement.any(offload::kOther) || placement.neural == "roundtrip");   /* rule e */
+  const auto named = [&](const std::string &pci) {   /* the target names that card (unique ids, its PCI address, or both) */
+    const auto here = std::find_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.pci == pci; });
+    if (here == cards.end()) return false;
+    const bool uniqueId = target == here->ids && std::count_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.ids == target; }) == 1;
+    return uniqueId || target == here->pci || target == here->ids + "@" + here->pci;
+  };
+  if (!twoCards && cards.size() >= 2) {
+    const auto nf = settings.find("nf_offload");
+    // Forge's "off" and "same" both keep the work on the game's physical GPU.
+    in.nfOffloadWithoutGpu = target.empty() && nf != settings.end() && nf->second == "1";   /* rule c */
+    in.otherTargetOneCard = !target.empty() && target != "off" && target != "same" && !named(drawing);   /* rule d */
+  }
+  ForgeRoute r;
+  r.socket = forgesink::socketPath();
+  const auto outCard = std::find_if(cards.begin(), cards.end(), [&](const TarjetaJuego &c) { return c.pci == output; });
+  if (outCard != cards.end()) r.offloadGpu = outCard->ids + "@" + outCard->pci, r.outputName = outCard->nombre;
+  if (!twoCards) {   /* the rest only speaks for the two-GPU route */
+    static_cast<launchdecision::ForgeRoute &>(r) = launchdecision::forgeRoute(in);
+    return r;
+  }
+  in.layer = neuralForgeLayer();
+  static std::string userSaid;
+  userSaid = launchEnvironment ? envText("SPATIALHUB_FORGE_SINK") : std::string();
+  in.userSaid = userSaid.empty() ? nullptr : userSaid.c_str();
+  in.targetOkForSink = target.empty() || named(output);
+  if (facts) {
+    in.insideGamescope = facts->insideGamescope, in.hdrWanted = facts->hdrWanted, in.generatesInGame = facts->generatesInGame;
+  } else {
+    const auto on = [&](const char *k) { const auto it = settings.find(k); return it != settings.end() && it->second == "1"; };
+    in.insideGamescope = on("gamescope");
+    in.hdrWanted = in.insideGamescope && on("hdr_gamescope");
+    in.generatesInGame = ownLsfgVk(settings);
+  }
+  in.outputIsNvidia = outCard != cards.end() && outCard->ids.rfind("10de:", 0) == 0;
+  /* a viewer takes the frames: the 3D monitor's, or ShaderHub chosen for that display */
+  const std::vector<pantallas::Pantalla> displays = pantallas::lista();
+  for (const pantallas::Pantalla &p : displays)
+    if (p.conector == connector) {
+      /* (3.6) the lens gate (lens_owner.h): no 3D session starts on a 3D monitor whose lens board is not Linux's (passed to a
+         virtual machine, unplugged, without its driver or permission), so no viewer would take Neural Forge's finished frames
+         there, and its sink would leave the game's window still after its first frame */
+      const bool lensHere = p.clase == pantallas::Con3D &&
+                            (!lensowner::gateEnabled() ||
+                             lensowner::weaveAllowed(lensowner::look(pantallas::monitorOf(connector, displays)->lens.text()).state));
+      in.viewerShowsGame = lensHere || shaderHubChoice(pantallas::keyOf(connector, displays)) == 1;
+    }
+  static_cast<launchdecision::ForgeRoute &>(r) = launchdecision::forgeRoute(in);
+  return r;
 }
+
+bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment) { return !forgeRoute(settings, launchEnvironment).allowed; }
 
 std::vector<offload::Card> offloadCards() {
   std::vector<offload::Card> cards;
@@ -2483,7 +2589,7 @@ bool sincronizar(Estado &e, const std::vector<std::string> &appids, const std::m
       if (hayVieja)
         if (const auto it = vieja.ajustes.find(k); it != vieja.ajustes.end() && it->second == v) continue;
       // A shielded line omits the config even when the saved effects route is the game.
-      if (k == "efectos_juego" && v == "0" && effectsViewerOnly(e, id)) continue;
+      if (gameLayerKey(k) && v == "0" && effectsViewerOnly(e, id)) continue;
       if (k == "nf_offload" && automatic && ((v == "1") == carries || (v == "0" && !hayVieja))) continue;
       const auto t = e.todos.find(k);
       if ((t != e.todos.end() ? t->second : deFabrica().at(k)) == v) j.propios.erase(k);
@@ -2655,7 +2761,7 @@ void watchStores() {
   /* every 6 s is enough (reading the stores' lists is not free), and a store that has just closed is given a moment */
   if (++turns % 3 != 0) return;
   std::vector<std::string> ids;
-  for (const stores::Game &j : stores::games()) ids.push_back(j.id);
+  for (const stores::Game &j : stores::games(false)) ids.push_back(j.id);
   const StoresResult r = applyStores(ids, true);
   if (r.written > 0) std::printf("[integraciones] otras tiendas: written %d juegos al cerrarse su tienda\n", r.written);
   if (!r.ok) {

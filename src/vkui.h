@@ -13,10 +13,16 @@
    straight. */
 #ifndef ODYSSEY_VKUI_H
 #define ODYSSEY_VKUI_H
+#include "desktop_home.h"
 
 #include "gamepad.h"
+#include "weft_neural.h"
+
+#include "pinned_tabs.h"
 #include "depth_diagnostics.h"
 #include "pad_launcher.h"
+#include "pad_dashboard.h"
+#include "dashboard_motion.h"
 #include "pad_window_frame.h"
 
 #include <algorithm>
@@ -78,7 +84,7 @@ public:
        that follow it (its details) are the usual ones */
     /* Mosaico (3.0.30): a tile of Ajustes' home (settings_sections.h): `icon` its section, `rotulo` its name, `nota` its one-line state,
        `pastilla` a badge in its corner (`peligro`: in red, otherwise amber), `apagado` dimmed. Consecutive ones go in a grid
-       (settingsgrid::layout). Avisos (3.0.30): the one compact strip of notices over them: `rotulo` the count, one chip per `opciones`
+       (settingsgrid::home). Avisos (3.0.30): the one compact strip of notices over them: `rotulo` the count, one chip per `opciones`
        (`estadosOpc[k]` 1 amber, 2 red; clicked: sub k), and `valorTexto` the strip's own button (sub 100), none if empty.
        Portada (3.0.30): a short section's card at its top: `icon` large, `rotulo` its state in big letters, `nota` a line under it, and
        on the right a small tile per `opciones[k]` (a figure) with `captions[k]` under it; with `dot` (0..1 each, -1 none), a small map
@@ -100,6 +106,7 @@ public:
     float fracDefecto = -1.0f;
     bool quitar = false;             /* row with a cross to remove it */
     bool peligro = false;            /* button in soft red: uninstall (v1.06) */
+    bool prominentChoice = false;     /* highlight the main selector on a settings page */
     bool rowAction = false;          /* a single action shared by the label and its button */
     /* a section that folds (experimental branch): the header carries an arrow and is clicked whole; `valor` = unfolded (the
        rows below are only put if it is) */
@@ -184,9 +191,17 @@ public:
     bool nested = false;   /* (v1.80) a section inside the one above (it does not go to the other column by itself), or a row of it */
     bool sitioAspa = false;   /* without a cross but with its gap: the general switch, aligned with the effects' */
     bool passEditorRow = false;
+    bool startsGroup = false;   // End the preceding fold without inserting another heading.
     int bloque = -1;
   };
 
+  struct Letter {
+    std::string text;
+    float y = 0.0f;   /* where its section starts, from the list's top */
+    int icon = -1;    /* (3.0.56) Ajustes' index: the section's icon (settingssections::Section), its name for the hover and its notices */
+    std::string name;
+    int notice = 0;   /* 1 amber, 2 red */
+  };
   struct State {
     bool overlayOn = true;
     bool weaveOn = true;
@@ -252,6 +267,9 @@ public:
        back to the tiles stays fixed by the title. `settingsJump`: a section to bring to the top (its key; the Hud does it once the rows are
        laid out, and empties it). `settingsHere`: the section in sight, which the Hud writes as it paints */
     std::string settingsSection, settingsJump, settingsHere;
+    std::vector<Letter> categoryIndex;
+    bool categoryTab = false;   // The open category has its own tab: no way back and no strip.
+    std::string requestedCategory;
     bool reportPage = false;   /* (3.0.56) the bug report's page over Ajustes: «‹ Ajustes» by the title takes it back */
     bool edgeScroll = true;   /* (v1.76) the lists run with the mouse near their edges (`correr_borde`) */
     int pestana = 0;
@@ -259,6 +277,9 @@ public:
     int gamepadProfile = 0, gamepadAction = pad::A;
     pad::Bindings gamepadBindings;
     pad::Bindings padGuideBindings;
+    pad::Family padFamily = pad::Family::Xbox;
+    bool launcherBack = false;
+    bool dashboardChild = false;  // The dashboard owns navigation outside this editor.
     pad::Snapshot gamepadSnapshot;
     /* (1.98) Juegos: the stores that have games (Steam, Heroic, Lutris, Faugus), with their icon next to the tab's title, and the one
        seen alone (its place here; -1 = all of them, mixed in one list) */
@@ -270,6 +291,8 @@ public:
     };
     std::vector<Store> stores;
     int storeView = -1;
+    std::string storeSyncLabel, storeSyncNote;
+    bool storeSyncBusy = false;
     std::vector<std::string> pestanas;
     /* (v1.16) the vkDaedalus-style panel (Rodolfo: «la interfaz del resto siga un estilo como el de vkdaedalus ... misma
        escala tambien, para que se sientan consistentes»): full screen with a veil, the top bar, a row of tiles and the
@@ -291,6 +314,15 @@ public:
     bool effectsFromViewer = false;
     /* (v1.16) the tabs that are seen but cannot be opened (Integraciones inside a game): in grey */
     std::vector<bool> pestanaGris;
+    bool catalogPending = false;
+    bool steamLibraryPending = false;  // No live Steam check has completed yet.
+    bool steamChecksRequested = false;
+    bool useNoticeCache = false;
+    bool unifiedGames = false;
+    desktophome::Library library;
+    std::shared_ptr<const std::vector<uint8_t>> libraryPoster;
+    int posterW = 0, posterH = 0;
+    std::string selectedGame;
     int pestanaInicio = -1;   /* (v1.18) the tab the panel opens with: it carries the pin lit */
     int tabsSide = 3;   /* (3.1) the panel's edge the tab row goes on (pinnedtabs::Side): dragged there; the factory column is on the right */
     bool splitTabBands = false;
@@ -373,6 +405,11 @@ public:
        de los shaders y el framegen»): instead of the 3D's part it carries the cross (close it), the Efectos switch, the
        frame generation (fewer, turn on or off, more) and the gear. The viewer runs without weave, lens or tracking */
     bool pastilla2D = false;
+    bool virtualSurface = false;  // Presentation only, independent of 3D capability.
+    bool virtualTheme() const {
+      return virtualSurface || (padLauncher.visible && (padLauncher.vmGuide ||
+          (dashboard.active && dashboard.browsing() && dashboard.filter == "Guesthouse")));
+    }
     /* (v1.18) ShaderHub's performance mode (shaderhub.h): its button on the pill without 3D, lit */
     bool p2dRendimiento = false;
     /* (v1.18) the effect being dragged by its handle (its row, -1 = none): destinoFila() says where it would fall */
@@ -444,12 +481,20 @@ public:
     bool previewFps = false;
     std::string mouseKey;   /* (v1.39) the shortcut that takes the mouse to the pill; empty = none */
     float centerHint = 0.0f;   /* (v1.45) how visible its notice in the middle of the screen is, 0..1 */
+    bool edgeLightsOnly = false;  // Keep repeat video hints unobtrusive.
     float edgeHint = 0.0f;     /* (1.98) and the one at the right edge, where the frame generation comes out: over a game and over a video */
     /* (1.98) the controller drives the interface (gamepad.h): `pad` = its focus ring and the line of its buttons are in sight, and
        what has the focus is `padHit` (a Hit), `padItem` (the panel's row, or -1) and `padSub` (its part, as hitDetalle gives
        them). `padConfirmEast`: the confirming button is the right one, and the hints say B */
     bool pad = false, padConfirmEast = false;
+    bool controllerMenu = false, controllerLayout = false;  // A regular desktop menu, never a playback overlay.
     int padHit = 0, padItem = -1, padSub = 0;
+    // A controller move previews a destination without changing the backing list.
+    struct PadOrder {
+      int option = -1, effect = -1, slot = -1, count = 0;
+      bool active() const { return option >= 0 || effect >= 0; }
+    } padOrder;
+    int padReturnCover = -1;   // Centre on the next Games layout, once the new window's columns are known.
     /* (1.98) on the 3D monitor without the mouse, the cover with the focus tilts towards the face: where it is, -1..1 each way
        (attract::Head, the same as the covers at rest), and whether it is seen */
     bool padHead = false;
@@ -504,6 +549,8 @@ public:
     } foveaZones;
     std::string passiveNotice;
     padlauncher::State padLauncher;
+    dashboard::Model dashboard;
+    dashboard::Motion dashboardMotion;
     /* the open launcher of another surface on this screen (padlauncher::Area): the guide, the FPS box and the on-screen
        keyboard fade while its disc is over them */
     struct LauncherCover {
@@ -534,6 +581,7 @@ public:
       int on = 0;               /* the shift: 1 for the next letter, 2 locked */
     };
     bool padKeyboard = false;
+    bool panelKeyboard = false;   // The same board over a text field, entirely within the panel.
     std::vector<PadKey> padKeys;
     float padKbBox[4] = {0.0f, 0.0f, 0.0f, 0.0f}, padKbHide[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     bool padKbHideUnder = false;
@@ -649,6 +697,8 @@ public:
     /* (v1.50) and the head's parallax over a video, in percent of the real geometry (0 to 100): the slider below it; -1 = none.
        (v1.56) both in the OEM mode too, with its own values and up to 200 %; (v1.58) and over a game in the other modes */
     int headParallax = -1, headParallaxMost = 100;
+    int parallaxAxes = -1;   // -1 hidden, 0 off, 1 horizontal, 2 both axes.
+    bool parallaxSteady = false;
     /* (v1.68) the relief's presets (relief_presets.h): `reliefWhose` = whose they are (relief::Whose; 0 = there are none),
        `reliefPreset` = the set one (-1 = by hand), `reliefStrength` = the strength's slider, in Auto (-1 = there is none) */
     int reliefWhose = 0, reliefPreset = -1, reliefStrength = -1;
@@ -701,8 +751,17 @@ public:
     /* (v1.69) it comes out of the right edge of the screen (edge_menu.h): whether that edge can be touched now, and at what height
        it was (window pixels; negative, half way up) */
     bool fgEdge = false;
+    struct GpuMenu {
+      bool available = false, left = false, neural = false, beam = false, viewerOnly = false, shield = false;
+      bool split = false, viewerMoved = false, wholeAllowed = false, direct = false;
+      bool gamePlugin = false, beamPinned = false, weftFallback = false;
+      int weft = 0, model = 0, shader = 0, effects = 0;
+      std::string screen, app, output, other, viewerName, gameName, activeWeft, activeNeural, notice;
+      bool gameConfirmed = false;
+    } gpu;
     float fgEdgeY = -1.0f;
     struct Fg {
+      bool outsideOnly = false;   // Independent of the GPU menu, also on single-card systems.
       bool mako = false;          /* MAKO is on the computer */
       bool generador = false;     /* its own model, MAKO FG (mako-fg-host): MAKO's or the one SpatialHub installed */
       bool generadorJuego = true; /* and the running game got it (its MAKO_FG_HOST, or MAKO has its own) */
@@ -717,7 +776,10 @@ public:
       bool enJuego = false;       /* and its layer, loaded in the game */
       // Simulation markers and matching presents from the game, independent of viewer interpolation.
       float gameSimulationFps = -1.0f, gameOutputFps = -1.0f, gameGeneratedFps = -1.0f;
-      std::string exe;            /* the game's executable; empty = the 3D is not over a game */
+      std::string exe;             // Local executable. Never populate this from a VM.
+      std::string virtualProfile;  // The host viewer's Weft preset for a virtual game.
+      const std::string &weftKey() const { return virtualProfile.empty() ? exe : virtualProfile; }
+      bool controllerMenu() const { return video || ((mako || modelo == 2) && !weftKey().empty()); }
       bool puesta = false;
       int multiplicador = 2;
       int flujo = 85;             /* % */
@@ -744,6 +806,10 @@ public:
       /* (2.6.17) on the other screens, what Weft's output keeps to, if chosen (off by default): 0 = the multiplier, 1 = a frame
          for each refresh of the screen, 2 = for one refresh in two. Over a game (weft_profile.h) and over a video (`fg_video_objetivo`) */
       int objetivo = 0, videoObjetivo = 0;
+      int adaptiveFps = 0, videoAdaptiveFps = 0, defaultAdaptiveFps = 0;
+      weftneural::Profile neural, defaultNeural;
+      bool neuralExpanded = false;
+      int neuralWidth = 0, neuralHeight = 0;    // Size of the original supplied to the viewer
       /* (v1.18) and the videos' upscaling (reescala.h; Rodolfo, with the menu over a video: «si se puede que tambien
          se puedan reescalar los videos desde aqui»): on or off, and what it is doing («1080p → 2160p») */
       bool reescala = false;
@@ -790,13 +856,18 @@ public:
       float viewerLatencyMs = -1.0f;  /* source timestamp to confirmed presentation */
       float screenTotal = -1.0f;   /* Confirmed viewer FPS, including when the input has native frame generation. */
       bool screenConfirmed = false;   /* measured from compositor presentation feedback */
+      // FPS overlay sampled together with the visible pictures, independent
+      // of the two-second Weft settings poll and the decoder's nominal rate.
+      float videoInput = -1.0f;
+      float weftProduced = -1.0f, weftInterpolated = -1.0f;
+      bool videoWeft = false;
       bool weftLive = false, weftJit = false;
       float weftReal = 0.0f, weftMade = 0.0f, weftCost = 0.0f, weftMargin = 0.0f;
       /* (2.7.x) what makes a choice do nothing now, said in the menu: ShaderBeam paints a CRT frame over several refreshes and
          keeps FIFO (Mailbox is not used); just in time has stood down and goes as plain FIFO; and the distinct pictures
          presented per second (real and generated), which the screen's refresh caps */
       bool beamHoldsFifo = false, weftJitDown = false;
-      bool beamOn = false;   /* (3.0.6) ShaderBeam on at all: Weft does not fill to the refresh then (fgpacing::route) */
+      bool beamOn = false;   /* ShaderBeam reserves extra refreshes */
       float weftShown = 0.0f;
       int weftMisses = 0;
       /* (3.0.12) the defaults (fg_defaults.h): the game has a line of its own (`propio`), which scope the menu edits (0 this game,
@@ -932,7 +1003,7 @@ public:
        (2.6.17) kFgRows rows: row 7 is where the frames are generated (0 = in the viewer, Weft; 1 = in the game, MAKO FG or LSFG) */
     HitFgFondo,
     HitFgOpcion0,
-    HitFgOpcionFin = HitFgOpcion0 + 95,   /* (3.0.12) 11 rows (kFgRows) of 8; (3.2.18) 12 */
+    HitFgOpcionFin = HitFgOpcion0 + 127,   /* 16 rows of 8 including the four GPU rows */
     HitEffectsEditor,
     HitFpsToggle,
     HitPoseCapture,
@@ -945,6 +1016,16 @@ public:
     HitPanelTabsSide,   /* (3.1) the tab row taken to another edge: `sub` = pinnedtabs::Side */
     HitPanelShaderHub,  /* (3.2.14) ShaderHub's switch, under the chip of a monitor without 3D */
     HitPanelTabBand,    /* A tab placed in a horizontal band: item = tab, sub = following tab, frac = side. */
+    HitPanelKey,        // Index of a key in padKeys, or -1 to cancel the field.
+    HitParallaxOff,
+    HitParallaxHorizontal,
+    HitParallaxBoth,
+    HitParallaxSteady,
+    HitPanelConsole, HitConsoleTile, HitConsolePage, HitConsoleKey, HitConsoleLetter,
+    HitExpandPill,
+    HitShelfTurn,      // An arrow at either end of the favourites row: sub = -1 back, 1 on.
+    HitPanelStoreSync,
+    HitShelfMenu,
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -973,21 +1054,29 @@ public:
      goes into 3D mode it stays at scale 1 and there the pill is drawn in physical pixels, so it measures the same with the
      panel in 2 or in 3. setScale leaves the size fixed by hand (Ctrl+Shift+7 / 8 in the viewer, --ui-scale at
      start-up). */
+  bool setOpeningHints(double age, bool game, bool repeatVideo);
   void begin(int w, int h, float altoLogico = 0.0f);  /* cleans and computes the layout */
   void setScale(float s) { scUser_ = s; }             /* 0 = automatic size */
   float scale() const { return sc_; }
   const std::vector<HudVertex> &vertices() const { return v_; }
   int vertexCount() const { return (int)v_.size(); }
-  /* how wide the pill drawn in the last `begin` is: 824 normally, 648 in legacy mode (or less if the window is narrow). The
-     `ctl hud` test measures it. */
+  // Measured size in virtual points, including optional controls.
   float panelW() const { return panelW_; }
   float panelH() const { return panelH_; }
   Hit hit(float mx, float my) const;
   void dragTo(Hit which, float mx);    /* dragging over a slider */
   void toggle3D();
   void toggleOverlay();
-  /* the pill in sight with nothing else (PB, or the mouse in the top right corner) */
-  void showOverlay() { st_.overlayOn = true; }
+  // Passive reveals stay small until one click. Explicit commands and the controller open all controls.
+  enum class PillEntry { Direct, Pointer, Startup };
+  void showOverlay(PillEntry entry = PillEntry::Direct) {
+    st_.overlayOn = true;
+    pillPreview_ = entry != PillEntry::Direct;
+  }
+  bool previewingPill() const {
+    return pillPreview_ && st_.overlayOn && !st_.pad && !st_.legado && !st_.menuNormal && !st_.menuRendimiento &&
+           !st_.panel && !st_.ask && !st_.oemAsk;
+  }
   void nudgeDepth(int delta);
   void nudgePopout(int delta);
   /* the mouse arrives in the window's real pixels and is taken to the virtual space */
@@ -995,6 +1084,8 @@ public:
   // The desktop depth layer's map, already in its palette (RGBA).
   void setDepthImage(std::vector<uint8_t> rgba, int w, int h);
   void setMouse(float x, float y);
+  void restoreMouse(float x, float y) { if (!waitForMotion_) setMouse(x,y); }
+  void resetPanelMotion();
   bool stripSide();   /* (v1.77) the strip of letters goes to the side the mouse is nearer to; true if it changes */
   bool interactive() const { return st_.overlayOn || st_.ask || st_.oemAsk; }
   bool oemAskBounds(float *x, float *y, float *w, float *h) const;   /* (v1.48) for the input region */
@@ -1010,8 +1101,8 @@ public:
   /* (v1.18) where the frame generation menu was left (window pixels), for the input region. (v1.69) and the strip of the right edge
      that brings it out; the box no longer: the clicks go through it */
   bool menuFgBounds(float *x, float *y, float *w, float *h) const;
-  bool fgStripBounds(float *x, float *y, float *w, float *h) const;
-  bool onFgStrip(float mx, float my) const;
+  bool fgStripBounds(float *x, float *y, float *w, float *h, bool left = false) const;
+  bool onFgStrip(float mx, float my, bool left = false) const;
   bool onFgMenu(float mx, float my) const;
   /* it is out, or still on its way in */
   bool fgMenuShown() const { return st_.menuFg || fgShown_ > 0.0f; }
@@ -1064,6 +1155,8 @@ public:
   bool autodesplazar(float dt);
   static constexpr int kGamesRow = 100000;   /* (v1.89) a row of Juegos' half: this, plus its place in State::games */
   bool overGames() const { return gamesHalf_.on && gamesHalf_.card.inside(mx_, my_); }
+  float pointerX() const { return mx_; }
+  float pointerY() const { return my_; }
   bool autodesplazando() const;
   /* (v1.72) Juegos: how fast its list is going by itself, with the mouse near its top or its bottom (edge_scroll.h); 0 = still */
   float edgeSpeed() const;
@@ -1157,7 +1250,10 @@ public:
      list, scrolled into view (the game that was in front, on going back to the grid) */
   bool padCarouselBox(float *x, float *y, float *w, float *h) const;
   void padFocusRow(int item);
+  void padOrderFocus(int item, int sub);
   /* (v1.72) the box, in window pixels, of the cover of row `item` (Juegos) in the last painting, if its middle is in sight */
+  bool librarySplit() const { return desktophome::split(panelCuerpo_.w, panelCuerpo_.h); }
+  bool shelfShown() const { return st_.unifiedGames && desktophome::shelved(panelCuerpo_.w, panelCuerpo_.h, !st_.library.shelf.empty()); }
   bool coverBox(int item, float *x, float *y, float *w, float *h) const {
     for (const auto &c : coverBoxes_)
       if (c.first == item) {
@@ -1205,14 +1301,26 @@ public:
   /* (2.2) a tab that lives in that column (Efectos, Fondos): at its top, the way back to the hub and its name */
   bool paginaEnColumna() const { return st_.marco && !st_.windowLayout() && ((st_.pestana == 5 && (st_.vistaEfectos || st_.neuralPassEditor)) || (st_.pestana == 6 && st_.vistaFondos)); }
   /* (2.2) Efectos and Fondos: pages that are opened by a button, not tabs of the bar */
-  static bool isPage(int tab) { return tab == 5 || tab == 6; }
+  static bool isPage(int tab) { return pinnedtabs::quickPage(tab); }
   /* (3.1.2) the edge the page in sight docks to (pinnedtabs::Side as an int): the tab row's when its chip opened it, the left otherwise */
   int pageDock() const;
   /* what the way back says: «Juegos» from a cover, or the tab a page was opened from; empty, none */
   std::string backLabel() const;
+  // The favourites row, a jacket at a time: `by` jackets on (or back). False at the end of a row that does not go round.
+  bool shelfTurn(int by);
+  int shelfAt(float x, float y, desktophome::ShelfPoint &point) const;
+  // The wheel over that row turns it instead of the page. False when the page should take it.
+  bool shelfWheel(float by);
+  // Whether that tab is on the row, on any of its edges.
+  bool tabInRow(int tab) const {
+    for (const auto *band : {&st_.ordenPestanas, &st_.topTabs, &st_.bottomTabs, &st_.leftTabs})
+      if (std::find(band->begin(), band->end(), tab) != band->end()) return true;
+    return false;
+  }
   /* (v1.18) what the interface rises when it starts appearing, in window pixels (the frame's 90 points, at its scale): the
      same dibujaPanel uses for `desplazY_`. Valid after a `begin` */
   float subidaAparicion() const {
+    if (stationaryPanel_) return 0.f;
     const float vw = (float)W_ / sc_, vh = (float)H_ / sc_;
     const float s = st_.marcoVentana ? 1.0f : std::max(0.5f, std::min(1.0f, std::min(vw / 1280.0f, vh / 720.0f)));
     return 90.0f * s * sc_;
@@ -1262,13 +1370,18 @@ private:
   Rect recorte_;
   bool hayRecorte_ = false;
   std::vector<std::pair<int, Rect>> coverBoxes_;   /* (v1.72) */
-  struct Letter {
-    std::string text;
-    float y = 0.0f;   /* where its section starts, from the list's top */
-    int icon = -1;    /* (3.0.56) Ajustes' index: the section's icon (settingssections::Section), its name for the hover and its notices */
-    std::string name;
-    int notice = 0;   /* 1 amber, 2 red */
-  };
+  std::vector<std::pair<int, Rect>> shelfBoxes_;   // The favourites' jackets, nearest first, each with its row in the grid.
+  int shelfFocus_ = 0, shelfPicked_ = -1, shelfCount_ = -1;   // The jacket in front, the featured game's place in the row, and its length.
+  int shelfAsked_ = -1;                                        // The place the row is about to turn to.
+  std::vector<std::pair<int, Rect>> shelfArrows_;              // The arrows that turn it: which way, and where.
+  Rect shelfArea_{};                                           // The band in sight, for the wheel.
+  uint64_t shelfRevision_ = 0;
+  float shelfPosition_ = 0;
+  bool shelfRing_ = false;                                     // Longer than what fits: it goes round.
+  float shelfWheel_ = 0;                                       // Wheel travel not yet spent on a jacket.
+  double shelfHeld_ = 0;                                       // Until when it waits for a second click.
+  float shelfDrift_ = 0;                                       // How far past the jacket in front the pointer has carried it.
+  float shelfStill_ = -1e9f;                                   // Where a click holds it, until the pointer moves on.
   bool settingsIndex() const;   /* (3.0.56) the strip is Ajustes' index of sections (icons), not Juegos' letters */
   std::vector<float> rowFocus_;   /* (3.0.56) each row's share of the focus in Ajustes' list (1 elsewhere): below one half, out of reach */
   std::vector<int> rowSection_;   /* (3.0.56) and the section (its place in letters_) each row is in */
@@ -1281,11 +1394,20 @@ private:
   Hit rowsHit(float mx, float my, int *item, int *sub, float *frac) const;
   Rect lettersBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect edgeBox_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.76) */
+  Rect libraryBox_{};
+  std::vector<std::pair<int, Rect>> libraryButtons_;
+  Rect searchBox_{}, clearSearch_{};
+  std::vector<std::pair<int, Rect>> searchResults_;
   Rect panelBack_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
   struct GridRun {
-    int first = 0, count = 0, columns = 1;   /* (3.0.36) a run of tiles or cards laid out in a grid: the pad walks it with gridMove */
+    int first = 0, count = 0, columns = 1;   /* number of focusable tiles or cards */
+    int heading = -1;   /* optional offset of the page label, skipped when walking the grid */
   };
   std::vector<GridRun> gridRuns_;
+  // The instruction above the categories wraps only when the width, language or input device changes.
+  std::string categoryHint_;
+  float categoryHintWidth_ = -1;
+  std::vector<std::string> categoryLines_;
   Rect settingsIcons_[16];                        /* (3.0.30) each section's icon (settingssections::Section) in the atlas */
   std::vector<Rect> panelPages_;                  /* (2.2) State::pageButtons', where they are (out of sight: w 0) */
   bool stripLeft_ = false;                       /* (v1.77) the strip, on the left */
@@ -1316,6 +1438,8 @@ private:
     float color[3] = {0.0f, 0.0f, 0.0f};
     bool lisa = false;
     uint64_t previewStamp = 0;
+    dashboard::Sheen sheen{};
+    float coverShade = 0; // Crop to fill and shade the text area, in canvas points.
   };
   /* where the point (x, y) of a tilted card falls on the screen (the same canvas points as its box) */
   static void proyecta(const ImagenCpu &im, float x, float y, float *sx, float *sy);
@@ -1380,12 +1504,13 @@ private:
   Rect ring_;   /* (1.98) a rounded outline (radius 24, a 4-point stroke): the controller's focus ring, through mask9 with `which` 2 */
   /* the card's drawings: cross, tick, ring of the "?", the `hueco` that rounds corners and the two silhouettes of the
      landscape (all in atlas pixels) */
-  Rect icoCerrar_, icoPalomita_, icoAnillo_, hueco_, monteLejos_, monteCerca_, icoEngranaje_, icoFlecha_, icoGlobo_,
+  Rect icoCerrar_, icoPalomita_, icoAnillo_, hueco_, monteLejos_, monteCerca_, icoEngranaje_, icoFlecha_, icoSync_, icoGlobo_,
       icoRayo_, icoBajar_, icoSubir_, icoDerecha_, icoPin_, icoChip_, icoLlave_, icoLogo_, icoLogoCara_[3], icoEncender_;
   /* (v1.16) those of the vkDaedalus-style tiles: the 3D's cube, Juegos' gamepad, Integraciones' plug, Ajustes' sliders, the
      tracking's head, the FPS bars and the HUD's layers */
+  Rect panelStoreSync_{};
   std::vector<Rect> panelStores_;   /* (1.98) the stores' icons next to Juegos' title */
-  Rect icoFondos_, icoCubo_, icoMando_, icoGamepadTab_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
+  Rect icoHome_, icoFondos_, icoCubo_, icoMando_, icoGamepadTab_, icoEnchufe_, icoDeslizadores_, icoCabeza_, icoBarras_, icoCapas_, icoFg_,
       icoEfectos_, icoEye_, icoEyeShut_, icoStar_, icoEdge_, icoBack_;   /* (v1.18) the ReShade effects: their tab and each cover's icon */
   Rect icoArrowUp_;   /* (2.2) the Full 3D hint's arrow: head and stem, filled */
   Rect icoAtras_;   /* (v1.16) the arrow back to the pill: ← with its stroke, like the update one */
@@ -1393,9 +1518,12 @@ private:
   Rect icoShift_, icoBorrar_, icoIntro_, icoChevronIzq_, icoChevronDer_, icoChevronUp_, icoChevronDown_;   /* (2.0) the on-screen keyboard's keys */
   Rect icoPuntero_, icoPunteroBorde_;   /* (2.0) the desktop's arrow and its edge, for the cursor's choice */
   Rect icoJoya_, icoJoyaLuz_, icoJoyaBorde_;   /* (2.0) and the hub's (cursor3d.h): the jewel, its lit facet and its edge */
+  Rect padShapes_[4]{};
+  void drawPadShape(int shape, float cx, float cy, float size);
+  void drawBackContent(bool forward, float scale, const std::string &label, const float *ink);
   float padGlyph(const std::string &glyph, float x, float cy, float g, bool draw = true);   /* (2.0) a controller button (A, LB, menu...): its width */
   Rect icoGlowLying_, icoGlowStanding_;   /* (1.98) the soft light of the edges' notices */
-  float fgAlto_ = 0.0f;   /* (1.98) how tall the frame generation menu is, open or not */
+  float edgePulse_ = 0.0f;
   const Rect &iconoTesela(int k) const;
   /* (v1.16) the mode's palette (Rodolfo: «make the rest of the ui follow the yellow and blue tint on the currently purple
      parts, also adapt the background to an almost black but tinted version of each»): with the network, the Neural
@@ -1419,6 +1547,7 @@ private:
      to "?" in the middle of the sentence */
   std::vector<std::pair<unsigned, Glyph>> extra_;
   const Glyph *glifo(unsigned cp) const;
+  float glyphAdvance(unsigned cp) const;
   float asc_ = 17.0f;   /* the font's ascent in atlas pixels */
   /* (v1.16) Barlow, vkDaedalus's lettering (inside the program): [0] normal, [1] semibold, only latin-1; what it does not
      have (Russian, Chinese, Japanese) comes out of the usual one. `fuente_` chooses which one text() and textWidth() write
@@ -1434,6 +1563,7 @@ private:
   int shelfX_ = 0, shelfY_ = 0, shelfH_ = 0;
 
   State st_{};
+  bool waitForMotion_ = false, stationaryPanel_ = false;
   float mx_ = -1.0f, my_ = -1.0f;
   std::string info_;
   std::string askTitulo_, askCuerpo_;   /* empty = official text */
@@ -1455,11 +1585,13 @@ private:
   void drawCrtRefresh(const float ink[4]);
   void drawGamepadTest(Rect area, const std::string &deviceLabel);
   void drawPadLauncher(int vw, int vh);
+  void drawDashboard(int vw, int vh);
   void drawPadWindowFrame(const padframe::Layout &frame);
   Rect padLauncherDisc_;
   float padLauncherTravel_[2] = {0.0f, 0.0f}, padLauncherArea_[3] = {0.0f, 0.0f, 0.0f};
   /* 1 while another surface's launcher is away from that box, down to 0 with its disc over it; eased */
   float clearOfLauncher(uint64_t id, const Rect &box);
+  float crtBadgeLeft_ = -1.0f;
   Rect fpsBoxPainted_{-10.0f, -10.0f, 0.0f, 0.0f};
   /* 1 as usual, easing to 0 while another surface's launcher has the controller: the pill, the frame generation menu and the
      on-screen keyboard cannot be used then, so they go and come back with it */
@@ -1467,18 +1599,27 @@ private:
   Rect softDisc_;   /* a round light: full up to kSoftDiscCore of its radius, fading to nothing at its edge */
   static constexpr float kSoftDiscCore = 0.66f;
   void drawFpsToggle(Rect box, const float accent[3]);
+  bool pillPreview_ = false;
+  void drawPillPreview(int vw, const float accent[3], const float ink[4]);
+  void drawCompactPlate(const float accent[3]);
+  void drawPlaybackCard(Rect box, const float accent[3], float radius = 20.0f);
+  void drawPlaybackIcon(Rect box, const Rect &icon, const float accent[3]);
+  void drawPlaybackChoice(Rect box, const float tint[3], float selected, float hover, float strength = 1.0f);
+  void drawPlaybackSlider(Rect &track, float x, float y, float width, const std::string &label, const std::string &value,
+                          float fraction, const float accent[3], const float ink[3]);
   void drawPillTool(Rect box, const Rect &icon, const char *label, const float color[3], bool active = false);
   std::string padGuideButton(pad::Button button) const;
   std::string padGuideDirections() const;
   Rect btnPre_[3];   /* the presets of the bolt's menu */
   /* the bolt's button on the pill, its dropped menu and the tracks of its four sliders */
   Rect btnRayo_, menuRend_, rendTrack_[4], rendFila_[4];
+  Rect parallaxOptions_[4]{};
   Rect btnFoco_;     /* the normal hub's «AI» chip button */
   Rect btnAM_[2];    /* its menu: Auto and Manual */
   Rect reachTrack_, parallaxTrack_;  /* (v1.50) and its margin of reach and the head's parallax, over a video */
   Rect btnRelief_[3], strengthTrack_;   /* (v1.68) its presets and the strength */
   /* (v1.18) the FPS box and the frame generation menu: kFgRows rows of up to 8 options */
-  static constexpr int kFgRows = 12, kFgWhere = 7, kFgScope = 8, kFgDefaultModel = 9, kFgBackToDefault = 10;
+  static constexpr int kFgRows = 16, kFgWhere = 7, kFgScope = 8, kFgDefaultModel = 9, kFgBackToDefault = 10;
   static constexpr int kFgCloseApply = 11;   /* (3.2.18) «Cerrar y aplicar», while a generator waits for the game's next launch */
   Rect cuadroFps_{-10.0f, -10.0f, 0.0f, 0.0f}, menuFg_{-10.0f, -10.0f, 0.0f, 0.0f};
   Rect fgOpc_[kFgRows][8];
@@ -1509,7 +1650,8 @@ private:
   int depthThumbW_ = 0, depthThumbH_ = 0;
   std::string depthStatus_;
   void drawPadKeyboard();
-  void padKeep();          /* after the layout: the focus stays on its control, or goes to the nearest one if that one went away */
+  void drawEditingText(const ItemPanel &field, const Rect &box, float size, const float accent[3], const float ink[4]);
+  int padKeep(const std::vector<PadTarget> &targets);   /* keep focus or find the nearest surviving control */
   void padSetFocus(const PadTarget &t, bool intoView = true);
   float padSliderFrac(Hit h) const;   /* where a slider of the pill or its menus is, 0..1 (-1 if it is not one) */
   Rect padRing_{-10.0f, -10.0f, 0.0f, 0.0f};   /* where the ring was drawn last (virtual points) */
@@ -1534,11 +1676,15 @@ private:
   Rect panelWinMode_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.1) the pill's halves */
   Rect winModeBox_{-10.0f, -10.0f, 0.0f, 0.0f};
   int lineTab_ = -1;   /* (3.1.2) the tab the sliding line is on: the last pinned tab picked other than Ajustes */
-  Rect titlePages_[2] = {{-10.0f, -10.0f, 0.0f, 0.0f}, {-10.0f, -10.0f, 0.0f, 0.0f}};   /* (3.1) Efectos and Fondos out of the row: chips at its end */   /* and the whole pill, last frame's: whether the mouse is on it */
+  Rect titlePages_[sizeof(pinnedtabs::kQuickPages) / sizeof(int)]{};
   std::vector<Rect> panelUnpin_;        /* (3.1) each pinned tab's ✕, while the mouse is on it */
   int unpinHov_ = -1;
   std::vector<Rect> panelPinPestana_;   /* (v1.18) el pin de cada pestana (solo el de la de entrada y el de la que tiene el raton) */
   int pinPestanaHov_ = -1;
+  Rect panelConsole_{-10.0f, -10.0f, 0.0f, 0.0f};
+  std::vector<Rect> consoleTiles_, consoleLetters_;
+  std::vector<std::pair<Rect, pad::Button>> consoleKeys_;
+  std::array<Rect, 5> consolePages_{};
   Rect panelError_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) «Informar de un error»; (3.1) an icon in the title bar */
   Rect panelFull3d_{0.0f, 0.0f, 0.0f, 0.0f};      /* (2.0) Full 3D mode's switch, under the 3D monitor's chip while it is pointed at */
   Rect panel2d_{0.0f, 0.0f, 0.0f, 0.0f};          /* (3.1) and the 2D mode's, under it (or alone, on a lens monitor in 2D) */
@@ -1586,9 +1732,9 @@ public:
   float panelAltoVisto() const { return panelCaja_.h; }
 private:
   void dibujaDepuraHaz(int vw, int vh, const float ink[4], const float dim[4]);   /* (v1.18) */
-  void dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
+  void dibujaCuadroFps(float xDer, float ph, bool compacta, bool docked, const float accent[3], const float ink[4],
                        const float dim[4], float y0 = 0.0f);
-  void drawFpsHint(bool edge);   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */
+  void drawFpsHint();   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */
   void drawCenterHint(int vw, int vh);
   void drawEdgeHint(int vw, int vh, const float accent[3]);
   void drawOemAsk(int vw, int vh);   /* (v1.48) */
@@ -1607,6 +1753,10 @@ private:
 public:
   /* (v1.58) the colour of the hub's cursor: that of what is on the screen, the pill, the panel or a card */
   void cursorAccent(float out[3]) const;
+  std::array<uint32_t,3> providerColors() const {
+    const auto theme = paleta();
+    return {theme.acento, theme.ventana, theme.elevado};
+  }
 private:
   std::vector<Rect> panelIdiomaOpc_;   /* the language list's rows, if it is open */
   std::vector<Rect> panelDespOpc_;   /* (v1.16) the open drop-down's options */

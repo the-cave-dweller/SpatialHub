@@ -7,6 +7,8 @@
 #include <cstdio>
 #include <string>
 
+#include "head_rest.h"
+
 // Relative pupil displacement and screen direction. Neither is used as a lens position.
 namespace gaze {
 
@@ -25,15 +27,23 @@ struct Angles {
 
 // A brief series of camera samples establishes the user's resting orientation.
 // Angles are in degrees. Position is deliberately absent from this calculation.
+// With a time, the resting orientation then keeps following the head by itself (head_rest.h).
 struct HeadDirection {
   static constexpr size_t kNeutralSamples = 31;
   Angles center;
   std::array<Angles, kNeutralSamples> resting{};
   size_t samples = 0;
+  headrest::Rest rest;
 
   bool ready() const { return samples == resting.size(); }
 
-  Point update(Angles measured) {
+  // `now` in seconds on a steady clock; negative keeps the first resting orientation as it is.
+  Point update(Angles measured, double now = -1.0) {
+    if (ready() && now >= 0.0) {
+      if (!rest.started()) rest.start({center.yaw, center.pitch, center.roll}, now);
+      const headrest::Pose r = rest.step({measured.yaw, measured.pitch, measured.roll}, now);
+      center = {r.yaw, r.pitch, r.roll};
+    }
     if (!ready()) {
       resting[samples++] = measured;
       if (ready()) {

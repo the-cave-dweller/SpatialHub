@@ -70,6 +70,10 @@ public:
   bool framesFlowing() const;   /* at least one frame arrived from the current source */
   uint64_t frameCount() const;  /* how many frames have arrived over the lifetime of the capture */
   uint64_t currentFrameCount() const;  /* latest lifetime sequence, or zero before the current source publishes */
+  /* (3.5.14) A descriptor that turns readable when a frame is published (an eventfd that lives as long as this object,
+     whatever the source), for a loop to sleep on; drainWake() empties it, before the loop looks at the frame count again */
+  int wakeFd() const;
+  void drainWake();
   frame_trace::Boundary armFrameTrace(frame_trace::Event event, frame_trace::Time start,
                                      frame_trace::Publication *previous = nullptr);
   frame_trace::Publication finishFrameTrace(frame_trace::Event event);
@@ -97,6 +101,9 @@ public:
   void soloMemoria(bool si);
   /* A bounded memory stream whose callback consumes only the pixels it needs, before PipeWire reuses the buffer. */
   using MemoryConsumer = std::function<void(const uint8_t *, int, int, int, uint32_t)>;
+  /* (3.6.32) the size a memory capture asks for first. KWin gives a real monitor's as it is, but a virtual output is RESIZED to
+     what is asked: with the 1920 x 1080 of the default, watching a 4K one made it Full HD */
+  void preferSize(int w, int h);
   void setMemoryConsumer(unsigned maxFps, MemoryConsumer consumer);
   /* (v1.18) The DRM modifiers (the memory layout) the viewer's card can import, to offer them to the compositor (before
      `start`). Without this the compositor chooses its own and it may be one Vulkan does not understand: MEASURED on 28 Nov,

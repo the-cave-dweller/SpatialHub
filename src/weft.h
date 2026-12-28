@@ -291,9 +291,12 @@ public:
   Weft(const Weft &) = delete;
   Weft &operator=(const Weft &) = delete;
 
+  // Optional, caller-owned array of outputs in GENERAL. The caller provides
+  // writable RGBA8 views, handles reuse barriers and outlives this engine.
+  struct Target { VkImage image; VkImageView view; };
   /* `frames`: views (R8G8B8A8_UNORM) of the two images the caller writes the real frames to, in turn */
   bool init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkImageView frames[2], uint32_t outputs, const Options &options,
-            std::string *err, const Depth *depth = nullptr);
+            std::string *err, const Depth *depth = nullptr, const Target *targets = nullptr);
   void destroy();
   /* forgets everything without touching the device: for a caller whose device is already gone */
   void abandon() {
@@ -304,9 +307,9 @@ public:
 
   /* the analysis of a new real frame, already written to frames[newest] (and readable from a compute shader). The other
      one must hold the frame before it */
-  void recordAnalysis(VkCommandBuffer cb, int newest) {
+  void recordAnalysis(VkCommandBuffer cb, int newest, bool gameEdges = false) {
     recordLuma(cb, newest);
-    recordFlow(cb, newest);
+    recordFlow(cb, newest, gameEdges);
   }
   /* (2.6.20) The analysis in its two halves, for when the second one runs on another card (weft_remote.h). recordLuma is pass
      1 (and the pyramid down to the level the flow stops at, which is what recordGenerate reads): the card that holds the
@@ -315,7 +318,8 @@ public:
      the previous frame's pyramid, left at its luminance when its flow came from the other card, is then built too (deep_
      says which are) */
   void recordLuma(VkCommandBuffer cb, int newest);
-  void recordFlow(VkCommandBuffer cb, int newest);
+  // Pass the game flag with this frame, including when analysis runs on a second device.
+  void recordFlow(VkCommandBuffer cb, int newest, bool gameEdges = false);
   /* a frame's luminance was written from outside (an upload into lumaImage): its pyramid is to be built again */
   void lumaWritten(int k) { deep_[k & 1] = false, sceneStale_ = true; }
   /* gives its images their layout, the first time: for a caller that writes to one of them (an upload) before recording
@@ -333,7 +337,7 @@ public:
   VkImage aheadLumaImage() const { return ahead_.image; }
   /* one generated frame at `t` (0 = the previous real frame, 1 = the newest) into output `index`; after recordAnalysis.
      It is left readable for a transfer or a shader */
-  void recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index);
+  void recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index, bool gameEdges = true);
   /* (3.1.4) the game's motion vectors as a prior (see the head of this file): RGBA16F at priorWidth x priorHeight, in GENERAL,
      xy = where each texel of the newest frame was in the previous one, in UV; z = 1 where there is a vector, 0 where not.
      Written by the caller (a transfer) before the analysis that uses it; usePrior says whether that analysis does */
@@ -344,7 +348,11 @@ public:
   /* (3.2.22) with depth maps (init's `depth`): whether the frame the next recordLuma takes has its map written. A real
      frame can come without one (the game's depth is not copied on every frame, weft.h); the passes go by depth only while
      BOTH frames of the pair have theirs, and by the picture alone, as without maps, while one does not */
-  void useDepth(bool on, int32_t pid = 0) { depthOn_ = on, depthPid_ = pid; }
+  void useDepth(bool on, int32_t pid = 0, bool current = true) {
+    depthOn_ = on;
+    depthPid_ = pid;
+    currentDepth_ = current;
+  }
   bool depthInUse() const { return guideHas_[0] && guideHas_[1] && guidePid_[0] == guidePid_[1]; }
   /* (3.1.4) a coarse level's flow (as flowImage, at that level's size), for a cheap read-back: -1 when it has none */
   int coarseLevel() const;
@@ -366,7 +374,7 @@ public:
   int flowWidth() const { return flowW_; }
   int flowHeight() const { return flowH_; }
   int levels() const { return (int)sizes_.size(); }
-  /* (3.0.22) pass 5b's verdict on the last generated frame's pair (RGBA16F, 1 x 1, in GENERAL; weft_scene.comp says what is in it) */
+  /* (3.0.22) pass 5b's verdict on the last generated frame's pair (RGBA16F, 2 x 1, in GENERAL; weft_scene.comp says what is in it) */
   VkImage sceneImage() const { return scene_.image; }
   /* (3.2.16) pass 5c's answer for the last analysis, from the level before the one the flow stops at (RGBA16F, kRegions x
      2 kRegions, in GENERAL; weft_region.comp says what is in it). Never written when the pyramid has no such level */
@@ -416,6 +424,7 @@ private:
   bool priorOn_ = false;
   bool edgeSources_ = true;
   bool depthOn_ = true;                     /* (3.2.22) useDepth */
+  bool currentDepth_ = true, guideCurrent_[2] = {};  // Reprojection requires both maps to match their originals.
   bool guideHas_[2] = {false, false};       /* each frame's depth pyramid was made from a map of its own */
   int32_t depthPid_ = 0, guidePid_[2] = {}; /* the two originals must come from the same producer */
   std::vector<Texture> outputs_, depthOutputs_;

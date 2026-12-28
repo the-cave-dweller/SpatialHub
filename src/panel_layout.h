@@ -114,6 +114,8 @@ inline std::vector<std::string> moved(const std::vector<std::string> &all, const
 /* Rodolfo: «tambien permite cambiar el orden de las pestañas». Each tab keeps its number, which is what the rest of the panel knows it by;
    the file keeps names, so that it can be read */
 constexpr int kGamepadTab = 7;
+// Independent of the legacy tab numbers and the user-pinned settings sections.
+constexpr int kDesktopHome = 63;
 constexpr int kTabsThereAre = 8;
 inline const char *tabName(int i) {
   static const char *const n[kTabsThereAre] = {"3d", "juegos", "integraciones", "ajustes", "fg", "efectos", "fondos", "gamepad"};

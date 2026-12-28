@@ -1,8 +1,7 @@
 /* preferencias.h — the everyday settings and the game library (v0.84).
 
    The usual settings window (`spatialhub-workshop`, Qt) is a workshop bench: twenty weave numbers, profiles per network, the
-   camera's view. Here is what is really touched when using the monitor, which is what the floating panel shows (`odysseyvk
-   ajustes`, the pill's gear or the system icon):
+   camera's view. Here is what is really touched when using the monitor, which is what the floating panel shows (`spatialhub-panel`, the pill's gear or the system icon):
 
      - what to do on seeing a full-screen video (ask, normal video, split video)
      - soften the split videos (the only place where it is removed)
@@ -20,14 +19,17 @@
 #define ODYSSEY_PREFERENCIAS_H
 
 #include <memory>
+#include <atomic>
 #include <map>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "console_startup.h"
 #include "desk3d.h"   /* (2.0) Full 3D mode's settings */
 #include "launch_decision.h"   /* (2.6.25) Neural Forge's second card */
 #include "vkui.h"
+#include <set>
 
 namespace prefs {
 
@@ -62,15 +64,23 @@ struct Juego {
   float glow[3] = {0.0f, 0.0f, 0.0f};   /* (v1.72) its cover's own colour (attract.h) */
   int store = 0;           /* (1.98) stores::kSteam, kHeroic, kLutris or kFaugus */
   std::string detail;      /* (1.98) where it comes from inside its store: «Epic», «GOG», the Lutris runner... */
-  bool installed = true;   /* (1.98) Epic, GOG and Amazon bring the whole library: not installed, it is only in its store's view, in grey */
+  bool installed = true;
+  // A small uncropped thumbnail only for artwork outside the standard 2:3 frame.
+  std::shared_ptr<const std::vector<uint8_t>> originalAspect;
+  int originalW = 0, originalH = 0;
+  uint64_t manifestRevision = 0;  // Invalidate display counts on a Steam update.
 };
 /* The games installed in all of Steam's libraries, the most recently played first. The tools are not included (Proton, the
    Steam Linux Runtimes, the redistributables). Without `conCaratulas` (the service, v1.15) the images are not loaded. */
-std::vector<Juego> juegosSteam(bool conCaratulas = true);
+std::shared_ptr<const std::vector<Juego>> steamHistory(std::set<std::string> installed);
+bool inStore(const Juego &game, int store);
+std::vector<Juego> juegosSteam(bool conCaratulas = true, const std::atomic<bool> *cancelled = nullptr);
+std::vector<Juego> includeOtherStores(std::vector<Juego> steam, bool withCovers);
+void loadPanelCover(Juego &game);
 /* (1.98) Steam's and the other stores' (Heroic, Lutris, Faugus: stores.h), mixed, the most recently played first: Juegos' list */
 std::vector<Juego> allGames(bool withCovers = true);
 /* (v1.72) the cover as Steam keeps it (600 x 900), RGBA; false if there is none (or without libjpeg). It may go on another thread */
-bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h);
+bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h, const std::string &name = {});
 bool readWallpaperImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h);
 /* (v1.77) the card's back button, in what was opened from a cover */
 void panelClosed();   /* (1.98) the panel is no longer in sight */
@@ -105,6 +115,8 @@ struct Valores {
   bool correrBorde = true;             /* (v1.76) `correr_borde = no`: the lists scroll with the wheel only */
   bool caratulasCamara = false;        /* (v1.72) `caratulas_camara = si`: on a screen without 3D, the covers tilt with the head, with whichever camera there is */
   int caratulasReposo = 8;             /* (v1.72) `caratulas_reposo`: seconds without touching the panel for the covers to come to the front; 0 = never */
+  consolestart::Mode startupMode = consolestart::Mode::Desktop;
+  bool gameIntro = true;              // Show the game cover briefly on its own screen.
   bool animaciones = true;             /* `animaciones = no`: the interface changes at once, without transitions (v1.18) */
   bool mando = true;                   /* (1.98) `mando = no`: the controller's central button does not open the hub (gamepad.h) */
   bool mandoDerecha = false;           /* (1.98) `mando_confirmar = derecha`: B (the right one) confirms and A goes back, the Nintendo way */
@@ -254,10 +266,15 @@ const std::string &idEditando();
 bool teclaTexto(const std::string &combo, const std::string &texto, const std::vector<Juego> &juegos, std::string *aviso);
 bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso);
 void cancelarTexto();
+void clearLibrarySearch();
 /* the tab requested by the last thing clicked (a cover's gear opens its game's Integraciones), only once; -1 = none */
 int tomarPestana();
 /* (3.0.56) the bug report's page is open in Ajustes (its back returns to the list or the tiles it came from) */
 bool reportOpen();
+void cleanAutomaticReports();
+bool archiveRunning();
+bool windowsSetupRunning();
+bool takeArchiveResult(std::string *notice);
 /* (3.0.44) «Centrar la postura» (1) or «Calibrar la cabeza» (2) asked for by the last click, once; 0 none. (3.0.56) Only 2 is asked for now */
 int takeHeadCalibration();
 /* the monitor (EDID key, model) and camera (`monitor` or `webcam`) the head is calibrated for here */
@@ -274,7 +291,10 @@ void movePinnedTab(int fromTab, int toTab);
 bool moveTabToBand(int tab, int side, int beforeTab);
 /* A tile only joins a band after a tab has enabled splitting. With band = -1 it follows the anchor or the primary row. */
 bool pinTabAt(const std::string &key, int beforeTab, std::string *aviso, int band = -1);
+bool neuralHere();
+bool offloadAvailable(const std::string &connector);
 void settingsSection(const std::string &key);
+void accountView(int store);
 const std::string &settingsSection();
 /* (v1.88) whether something was just opened in the browser (a report, the request for a monitor's 3D): the hub leaves, as it would cover it.
    Rodolfo: «que al intentar mandar un informe a github al momento de dar enviar se oculte el hub para el navegador» */

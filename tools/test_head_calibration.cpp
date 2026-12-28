@@ -210,6 +210,30 @@ int main() {
   for (k = 0; k < 40 && !sparse.ready(); k++, t0 += 0.4) sparse.point(head, true, 31.0 + 0.01 * k, 18.0, at, panel, t0);
   check(sparse.ready() && k <= 4, "angles seldom: three poses over a second are enough");
   headcal::markCalibrating(false);
+  {   // (4.0) what makes a tracker measure the head's angles: the panel calibrating, or a recentre with no «ok» yet
+    headcal::Tracker asks;
+    double p[2] = {0.0, 0.0}, t = 100.0;
+    asks.loadedAt(headcal::wallNow() + 30.0);
+    asks.step("SAM-123-456", "Odyssey G90XF", false, p, t);
+    check(!asks.wantsAngles(t), "(4.0) nobody waits: the head's angles need not be measured");
+    headcal::askRecenter("wheel");
+    t += 0.3;
+    const bool again = asks.step("SAM-123-456", "Odyssey G90XF", false, p, t);
+    check(again && asks.wantsAngles(t), "(4.0) a recentre asked: the angles are wanted until it is answered");
+    asks.settled(false, 2.0);
+    check(asks.wantsAngles(t) && headcal::recenteredTicket(&state) == "wheel" && state == "noangles", "(4.0) «noangles» does not end the wait");
+    check(!asks.wantsAngles(t + headcal::Tracker::kAnglesWait), "(4.0) a recentre nobody could answer stops asking");
+    asks.settled(true);
+    check(!asks.wantsAngles(t) && headcal::recenteredTicket(&state) == "wheel" && state == "ok", "(4.0) answered «ok»: the angles are no longer asked for");
+    headcal::markCalibrating(true);
+    t += 0.3;
+    asks.step("SAM-123-456", "Odyssey G90XF", false, p, t);
+    check(asks.wantsAngles(t + 600.0), "(4.0) the panel calibrates: the angles are wanted for as long as it does");
+    headcal::markCalibrating(false);
+    t += 0.3;
+    asks.step("SAM-123-456", "Odyssey G90XF", false, p, t);
+    check(!asks.wantsAngles(t), "(4.0) the calibration over: no longer");
+  }
   // (3.0.56) when a target counts (width fractions from the centre, y down): the right edge
   const double edge[2] = {0.46, 0.0};
   auto run = [&](headcal::Hold &h, double seconds, auto where) {

@@ -2,13 +2,16 @@
    It rests on VkDev (instance, queue, DMA-BUF import) and Hud (geometry on the CPU). */
 #include "hdr_eyes.h"
 #include "desk_reveal.h"
+#include "desk_see_through.h"
 #include "vkweave.h"
+#include "bfi_auto.h"
 #include "util.h"
 
 #include "cursor_frag_sp.h"
 #include "hud_frag_sp.h"
 #include "hud_vert_sp.h"
 #include "weave_frag_sp.h"
+#include "weave_desktop_frag_sp.h"
 #include "weave_refine_frag_sp.h"
 #include "weave_full_source_frag_sp.h"
 #include "weave_flat_frag_sp.h"
@@ -43,12 +46,16 @@ constexpr size_t kOffV2 = 0, kOffV3 = 64, kOffV4 = 128, kOffRes = 192, kOffTun1 
                  kOffTun8 = 320, kOffTun9 = 336, kOffTun10 = 352, kOffTun11 = 368, kOffTun12 = 384, kOffTun13 = 400,
                  kOffTun14 = 416, kOffTun15 = 432, kOffTun16 = 448, kOffTun17 = 464, kOffTun18 = 480, kOffTun19 = 496,
                  kOffRevealRect = 512, kOffRevealFront = 576, kOffRevealSample = 592,
-                 kOffGazeFront = 656, kOffGazeTilt = 672;
+                 kOffGazeFront = 656, kOffGazeTilt = 672, kOffSeeThrough = 688, kOffDrag = 704, kOffSlit = 736;
 /* kUboBytes is declared in vkweave.h so that the CPU storage uses the same number. If another vec4 is added to the shader,
    kUboBytes has to be raised 16 at a time AND its kOff... added here: this check fires at compile time if the offsets leave
    the block. */
-static_assert(kOffRevealSample + 16 * desk3d::kRevealStrips == kOffGazeFront && kOffGazeTilt + 16 == kUboBytes,
+static_assert(kOffRevealSample + 16 * desk3d::kRevealStrips == kOffGazeFront && kOffSeeThrough + 16 == kOffDrag && kOffDrag + 32 == kOffSlit && kOffSlit + 16 == kUboBytes,
               "the last members must fit in the weave UBO");
+
+constexpr size_t kSeeThroughBand = 4u << 20;   /* of the desktop's picture, in each draw */
+constexpr double kSeeThroughEase = 0.25;
+double steadyNow() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 constexpr float kBeamOutputGain = -1.0f;  // tun12.x in weave.frag: gain only at the output refresh rate.
 
@@ -150,6 +157,7 @@ private:
 bool VkWeave::init(VkDev &dev, VkSurfaceKHR surface, int w, int h, std::string *err) {
   dev_ = &dev;
   efectos_.iniciar(&dev);
+  seeEffects_.iniciar(&dev);
   surface_ = surface;
   if (!createSwapchain(w, h, err)) return false;
   if (!prepareNativeOut(w, h, err)) return false;
@@ -358,14 +366,22 @@ bool VkWeave::createSwapchain(int w, int h, std::string *err) {
   imgs_.assign(n, VK_NULL_HANDLE);
   vkGetSwapchainImagesKHR(dev_->device(), sc_, &n, imgs_.data());
   views_.assign(n, VK_NULL_HANDLE);
+  readyToPresent_.assign(n, VK_NULL_HANDLE);
   for (uint32_t i = 0; i < n; i++) {
     VkImageViewCreateInfo iv{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    VkSemaphoreCreateInfo sem{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    if (vkCreateSemaphore(dev_->device(), &sem, nullptr, &readyToPresent_[i]) != VK_SUCCESS) {
+      if (err) *err = "vkCreateSemaphore for presentation failed";
+      destroySwapchain();
+      return false;
+    }
     iv.image = imgs_[i];
     iv.viewType = VK_IMAGE_VIEW_TYPE_2D;
     iv.format = swFmt_;
     iv.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     if (vkCreateImageView(dev_->device(), &iv, nullptr, &views_[i]) != VK_SUCCESS) {
       if (err) *err = "vkCreateImageView del intercambio falló";
+      destroySwapchain();
       return false;
     }
   }
@@ -459,6 +475,7 @@ bool VkWeave::createNativeOut(std::string *err) {
 }
 
 void VkWeave::destroyNativeOut() {
+  composition_.valid = false;
   if (!dev_) return;
   dev_->destroyImg(present_);
   present_ = VkImg{};
@@ -470,10 +487,14 @@ void VkWeave::destroyNativeOut() {
 }
 
 /* the last pass: what was drawn (in SHADER_READ_ONLY) -> the swapchain's image `idx`, in HDR10 */
-void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
+void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx, bool reused) {
   barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
-  barrier(cb, present_.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
-          VK_ACCESS_SHADER_READ_BIT);
+  // Leave the single intermediate in read-only layout. Consecutive reads
+  // on this queue require no transition. A fresh draw discards it only
+  // after the preceding reads (the ALL_COMMANDS barrier in frame()).
+  if (!reused)
+    barrier(cb, present_.img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
   VkRenderingAttachmentInfo att{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
   att.imageView = views_[idx];
   att.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -485,12 +506,10 @@ void VkWeave::drawNativeOut(VkCommandBuffer cb, uint32_t idx) {
   vkCmdBeginRendering(cb, &ri);
   vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outPipe_);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, outLay_, 0, 1, &outSet_, 0, nullptr);
-  const float pc[3] = {hdrNits() / 10000.0f, 2.2f, nativeParts_};
+  const float pc[3] = {hdrNits() / 10000.0f, haz::kExactGamma, nativeParts_};
   vkCmdPushConstants(cb, outLay_, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRendering(cb);
-  barrier(cb, present_.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_ACCESS_SHADER_READ_BIT,
-          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 }
 
 void VkWeave::destroySwapchain() {
@@ -500,6 +519,9 @@ void VkWeave::destroySwapchain() {
   for (VkImageView v : views_)
     if (v) vkDestroyImageView(dev_->device(), v, nullptr);
   views_.clear();
+  for (VkSemaphore sem : readyToPresent_)
+    if (sem) vkDestroySemaphore(dev_->device(), sem, nullptr);
+  readyToPresent_.clear();
   imgs_.clear();
   if (sc_) vkDestroySwapchainKHR(dev_->device(), sc_, nullptr);
   sc_ = VK_NULL_HANDLE;
@@ -508,13 +530,16 @@ void VkWeave::destroySwapchain() {
 VkPipeline VkWeave::stereoPipeline() const {
   const bool preview = verProfundidad_ || compactDepth_ || (vista_[2] > 0.0f && vista_[3] > 0.0f);
   const bool wholeImage = !mediaFuente_ && filasArriba_ == 0.0f && filasAbajo_ == 0.0f && recuadro_[2] <= recuadro_[0];
-  if (!tune_.weave && !scenes_) {
+  const bool desktop = scenes_ && drawsDesktop_;
+  if (!tune_.weave && !desktop) {
     if (flatPlainPipe_ && wholeImage && !preview) return flatPlainPipe_;
     if (flatPipe_) return flatPipe_;
   }
   // finoEnUso_ guarantees that the converter has a usable map and a matching refinement attachment.
-  if (fullSourcePipe_ && !scenes_ && tune_.weave && finoEnUso_ && wholeImage && !preview) return fullSourcePipe_;
-  return weavePipe_;
+  if (fullSourcePipe_ && !desktop && tune_.weave && finoEnUso_ && wholeImage && !preview) return fullSourcePipe_;
+  if (desktopPipe_ && desktop && tune_.weave && finoEnUso_ && wholeImage && !preview &&
+      exactDepth_ == 5.0f && scene_[0] == 0.0f) return desktopPipe_;
+  return generalPipeline();
 }
 
 bool VkWeave::createPipelines(std::string *err) {
@@ -558,6 +583,8 @@ bool VkWeave::createPipelines(std::string *err) {
   };
   const Spec specs[] = {{weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &weavePipe_, false,
                           false},
+                         {weaveVertSpv, weaveFragSpv, weaveVertSpv_len, weaveFragSpv_len, weaveLay_, &mediaWeavePipe_, false, false},
+                         {weaveVertSpv, weaveDesktopFragSpv, weaveVertSpv_len, weaveDesktopFragSpv_len, weaveLay_, &desktopPipe_, false, false},
                          {weaveVertSpv, weaveRefineFragSpv, weaveVertSpv_len, weaveRefineFragSpv_len, weaveLay_, &refinePipe_, false, false},
                          {weaveVertSpv, weaveFlatPlainFragSpv, weaveVertSpv_len, weaveFlatPlainFragSpv_len, weaveLay_, &flatPlainPipe_, false, false},
                          {weaveVertSpv, weaveFlatFragSpv, weaveVertSpv_len, weaveFlatFragSpv_len, weaveLay_, &flatPipe_, false, false},
@@ -571,9 +598,19 @@ bool VkWeave::createPipelines(std::string *err) {
   for (const Spec &sp : specs) {
     const bool fullSource = sp.out == &fullSourcePipe_;
     const bool flat = sp.out == &flatPipe_ || sp.out == &flatPlainPipe_;
-    if ((flat || fullSource) && scenes_) continue;
-    const bool optional = flat || fullSource || sp.out == &refinePipe_;
-    const char *passName = flat ? "flat output" : fullSource ? "full-source stereo" : "refinement";
+    const bool media = sp.out == &mediaWeavePipe_;
+    /* A video that can return to Full 3D in place needs both sets. The desktop's own viewer never draws the media one, and
+       everyone else's general pipeline is already the media one. */
+    if ((flat || fullSource) && scenes_ && !mediaFirst_) continue;
+    if (media && !(scenes_ && mediaFirst_)) continue;
+    const bool desktop = sp.out == &desktopPipe_;
+    static const bool fastDesktop = [] {
+      const char *s = std::getenv("SPATIALHUB_DESKTOP_FAST");
+      return !s || s[0] != '0';
+    }();
+    if (desktop && (!scenes_ || !fastDesktop)) continue;
+    const bool optional = desktop || flat || fullSource || media || sp.out == &refinePipe_;
+    const char *passName = desktop ? "desktop stereo" : flat ? "flat output" : fullSource ? "full-source stereo" : media ? "media stereo" : "refinement";
     std::string optionalError;
     VkShaderModule vs = makeModule(dev_->device(), sp.vert, sp.vlen, optional ? &optionalError : err);
     VkShaderModule fs = makeModule(dev_->device(), sp.frag, sp.flen, optional ? &optionalError : err);
@@ -595,10 +632,10 @@ bool VkWeave::createPipelines(std::string *err) {
     st[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
     st[1].module = fs;
     st[1].pName = "main";
-    const VkBool32 withScenes = scenes_ ? VK_TRUE : VK_FALSE;   /* (2.0) the weave's only constant */
+    const VkBool32 withScenes = scenes_ && !media ? VK_TRUE : VK_FALSE;   /* (2.0) the weave's only constant */
     const VkSpecializationMapEntry entry{0, 0, sizeof(VkBool32)};
     const VkSpecializationInfo special{1, &entry, sizeof(VkBool32), &withScenes};
-    if (sp.out == &weavePipe_) st[1].pSpecializationInfo = &special;
+    if (sp.out == &weavePipe_ || media || desktop) st[1].pSpecializationInfo = &special;
     gpi.stageCount = 2;
     gpi.pStages = st;
 
@@ -670,7 +707,9 @@ bool VkWeave::createPipelines(std::string *err) {
 
 void VkWeave::destroyPipelines() {
   const VkDevice device = dev_->device();
+  if (desktopPipe_) vkDestroyPipeline(device, desktopPipe_, nullptr), desktopPipe_ = VK_NULL_HANDLE;
   if (weavePipe_) vkDestroyPipeline(device, weavePipe_, nullptr), weavePipe_ = VK_NULL_HANDLE;
+  if (mediaWeavePipe_) vkDestroyPipeline(device, mediaWeavePipe_, nullptr), mediaWeavePipe_ = VK_NULL_HANDLE;
   if (flatPlainPipe_) vkDestroyPipeline(device, flatPlainPipe_, nullptr), flatPlainPipe_ = VK_NULL_HANDLE;
   if (flatPipe_) vkDestroyPipeline(device, flatPipe_, nullptr), flatPipe_ = VK_NULL_HANDLE;
   if (fullSourcePipe_) vkDestroyPipeline(device, fullSourcePipe_, nullptr), fullSourcePipe_ = VK_NULL_HANDLE;
@@ -695,14 +734,39 @@ static void toPanel(float *c, const float m[9], float k) {
   for (int i = 0; i < 3; i++) c[i] = std::pow(std::max(0.0f, l[i] + k * (m[i * 3] * l[0] + m[i * 3 + 1] * l[1] + m[i * 3 + 2] * l[2] - l[i])), 1.0f / 2.2f);
 }
 
+// All rectangles are clipped to the same output. Empty rectangles carry no damage.
+static VkRect2D mergeDamage(VkRect2D a, VkRect2D b) {
+  if (!a.extent.width) return b;
+  if (!b.extent.width) return a;
+  const int x0 = std::min(a.offset.x,b.offset.x), y0 = std::min(a.offset.y,b.offset.y);
+  const int x1 = std::max(a.offset.x+int(a.extent.width), b.offset.x+int(b.extent.width));
+  const int y1 = std::max(a.offset.y+int(a.extent.height), b.offset.y+int(b.extent.height));
+  return {{x0,y0},{uint32_t(x1-x0),uint32_t(y1-y0)}};
+}
+
+static VkRect2D intersectArea(VkRect2D a, VkRect2D b) {
+  const int x0 = std::max(a.offset.x,b.offset.x), y0 = std::max(a.offset.y,b.offset.y);
+  const int x1 = std::min(a.offset.x+int(a.extent.width), b.offset.x+int(b.extent.width));
+  const int y1 = std::min(a.offset.y+int(a.extent.height), b.offset.y+int(b.extent.height));
+  if (x1 <= x0 || y1 <= y0) return {};
+  return {{x0,y0},{uint32_t(x1-x0),uint32_t(y1-y0)}};
+}
+
+VkRect2D VkWeave::CursorPush::bounds(VkExtent2D ext) const {
+  const float s = at[2];
+  if (!(s > 0.0f)) return {};
+  const float before = s * (at[3] >= 0.0f ? 1.25f : 0.30f) + colour[3] * 1.3f, after = s * 1.35f + colour[3] * 1.3f;
+  const int x0 = std::max(0, (int)(at[0] - before)), y0 = std::max(0, (int)(at[1] - before));
+  const int x1 = std::min((int)ext.width, (int)(at[0] + after) + 1), y1 = std::min((int)ext.height, (int)(at[1] + after) + 1);
+  if (x1 <= x0 || y1 <= y0) return {};
+  return {{x0,y0},{uint32_t(x1-x0),uint32_t(y1-y0)}};
+}
+
 /* (v1.58) the woven cursor, on top of what is painted: a small box, once per channel */
 void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAttachmentInfo &att, VkDescriptorSet set, VkExtent2D ext) {
-  const float s = cursor_.at[2];
-  if (!(s > 0.0f) || !cursorPipe_[0]) return;
-  const float before = s * (cursor_.at[3] >= 0.0f ? 1.25f : 0.30f) + cursor_.colour[3] * 1.3f, after = s * 1.35f + cursor_.colour[3] * 1.3f;
-  const int x0 = std::max(0, (int)(cursor_.at[0] - before)), y0 = std::max(0, (int)(cursor_.at[1] - before));
-  const int x1 = std::min((int)ext.width, (int)(cursor_.at[0] + after) + 1), y1 = std::min((int)ext.height, (int)(cursor_.at[1] + after) + 1);
-  if (x1 <= x0 || y1 <= y0) return;
+  if (!cursorPipe_[0] || !(cursor_.at[2] > 0.0f)) return;
+  const VkRect2D box = intersectArea(cursor_.bounds(ext),ri.renderArea);
+  if (!box.extent.width) return;
   VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
   mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
@@ -710,7 +774,7 @@ void VkWeave::drawCursor(VkCommandBuffer cb, VkRenderingInfo &ri, VkRenderingAtt
                        VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
   att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
   vkCmdBeginRendering(cb, &ri);
-  const VkRect2D box{{x0, y0}, {(uint32_t)(x1 - x0), (uint32_t)(y1 - y0)}}, whole{{0, 0}, ext};
+  const VkRect2D whole{{0, 0}, ext};
   vkCmdSetScissor(cb, 0, 1, &box);
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, cursorLay_, 0, 1, &set, 0, nullptr);
   for (int c = 0; c < 3; c++) {
@@ -732,10 +796,13 @@ void VkWeave::writeWeaveSet(VkDescriptorSet set, VkBuffer ubo, const WeaveImages
       images.source, corrA_.view, corrB_.view, depth_.view,
       images.refinement ? images.refinement : black_.view,
       wall_.valid() ? wall_.view : sal_.valid() ? sal_.view : black_.view,
-      saverC_.valid() ? saverC_.view : black_.view,
-      saverD_.valid() ? saverD_.view : black_.view,
+      images.videoDesktop ? images.videoDesktop : saverC_.valid() ? saverC_.view : black_.view,
+      images.glassDesktop ? images.glassDesktop : saverD_.valid() ? saverD_.view : black_.view,
       images.reveal ? images.reveal : black_.view,
-      images.comparisonSource ? images.comparisonSource : black_.view};
+      images.comparisonSource ? images.comparisonSource : black_.view,
+      images.backdrop ? images.backdrop : black_.view,
+      images.seeThrough ? images.seeThrough : black_.view,
+      images.backdropAverage ? images.backdropAverage : black_.view};
   const VkDescriptorBufferInfo bufferInfo{ubo, 0, kUboBytes};
   std::array<VkDescriptorImageInfo, kWeaveImageBindings> imageInfos;
   std::array<VkWriteDescriptorSet, kWeaveImageBindings + 1> writes;
@@ -743,7 +810,8 @@ void VkWeave::writeWeaveSet(VkDescriptorSet set, VkBuffer ubo, const WeaveImages
   for (uint32_t i = 0; i < views.size(); ++i) {
     // The frame generator and effect chain can recycle source views outside this class.
     const bool external = (i == 0 && images.externalSource) ||
-                          (i == views.size() - 1 && images.externalComparisonSource);
+                          (i == kComparisonBinding && images.externalComparisonSource) ||
+                          ((i == kBackdropBinding || i == kAverageBinding) && images.externalBackdrop);
     if (sameSampler && !external && views[i] && bindings->views[i] == views[i]) continue;
     imageInfos[i] = {sampler, views[i], VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet &write = writes[count++];
@@ -939,6 +1007,9 @@ void VkWeave::destroyFrames() {
     if (s.revealPixels) vkUnmapMemory(dev_->device(), s.revealMemory);
     if (s.revealStage) vkDestroyBuffer(dev_->device(), s.revealStage, nullptr);
     if (s.revealMemory) vkFreeMemory(dev_->device(), s.revealMemory, nullptr);
+    if (s.seePixels) vkUnmapMemory(dev_->device(), s.seeMemory);
+    if (s.seeStage) vkDestroyBuffer(dev_->device(), s.seeStage, nullptr);
+    if (s.seeMemory) vkFreeMemory(dev_->device(), s.seeMemory, nullptr);
     s = FrameSlot{};
   }
   slots_.clear();
@@ -977,6 +1048,8 @@ void VkWeave::destroy() {
   if (!dev_) return;
   waitIdle();
   efectos_.destruir();   /* (v1.18) */
+  seeEffects_.destruir();
+  seeSplit_.destroy(*dev_);
   dev_->destroyImg(blanco_);
   destroyFrames();
   for (Keep &k : keep_)
@@ -996,6 +1069,15 @@ void VkWeave::destroy() {
   dev_->destroyImg(revealImage_);
   revealFrame_.reset(), revealUploaded_.reset(), revealFailed_ = false;
   revealInitialized_ = revealContainsPixels_ = false;
+  dev_->destroyImg(seeBackdrop_);
+  dev_->destroyImg(seeMap_);
+  dev_->destroyImg(seeVideo_);
+  dev_->destroyImg(seeGlass_);
+  videoLaidOut_ = false;
+  videoPicture_.reset(), videoUploaded_.reset();
+  maskUploaded_=0;
+  seeFrame_.reset(), seeUploaded_.reset(), seeSerial_ = seeEffectsSerial_ = seeEffectsSettings_ = 0, seeRow_ = seeRowEnd_ = 0, seeSince_ = seeAsked_ = -1.0, effectsSplit_ = false, seeView_ = VK_NULL_HANDLE;
+  seeWhole_ = seeFailed_ = seeBackdropLaidOut_ = seeMapLaidOut_ = false;
   dev_->destroyImg(fino_);
   fino_ = VkImg{};
   finoW_ = finoH_ = 0;
@@ -1112,6 +1194,12 @@ bool VkWeave::setDesktopReveal(std::shared_ptr<const desk3d::RevealFrame> frame)
   return true;
 }
 
+bool VkWeave::needsRevealCopy(int side) const {
+  static_assert(std::tuple_size<decltype(revealVersions_)>::value == desk3d::kRevealStrips);
+  const auto &s = revealFrame_->strips[side];
+  return s.width > 0 && s.height > 0 && (!revealContainsPixels_ || !s.version || s.version != revealVersions_[side]);
+}
+
 bool VkWeave::prepareReveal(FrameSlot &slot) {
   if (!revealFrame_ || revealFrame_ == revealUploaded_.lock() || revealFailed_) return false;
   constexpr int w = desk3d::kRevealWidth, h = desk3d::kRevealHeight;
@@ -1135,7 +1223,11 @@ bool VkWeave::prepareReveal(FrameSlot &slot) {
     std::fprintf(stderr, "[full3d] auxiliary texture unavailable: %s\n", err.c_str());
     return false;
   }
-  std::memcpy(slot.revealPixels, revealFrame_->rgba.data(), bytes);
+  for (int i = 0; i < desk3d::kRevealStrips; ++i) {
+    if (!needsRevealCopy(i)) continue;
+    const auto &s = revealFrame_->strips[i];
+    std::memcpy(static_cast<uint8_t *>(slot.revealPixels)+s.offset, revealFrame_->rgba.data()+s.offset, s.bytes());
+  }
   return true;
 }
 
@@ -1155,14 +1247,14 @@ void VkWeave::recordReveal(VkCommandBuffer cb, const FrameSlot &slot, bool uploa
     uint32_t count = 0;
     for (int i = 0; i < desk3d::kRevealStrips; ++i) {
       const auto &strip = revealFrame_->strips[i];
-      if (strip.width <= 0 || strip.height <= 0) continue;
+      if (!needsRevealCopy(i)) continue;
       auto &copy = copies[count++];
       copy.bufferOffset = strip.offset;
       copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
       copy.imageOffset = {0, i * desk3d::kRevealStripHeight, 0};
       copy.imageExtent = {(uint32_t)strip.width, (uint32_t)strip.height, 1};
     }
-    vkCmdCopyBufferToImage(cb, slot.revealStage, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, copies);
+    if (count) vkCmdCopyBufferToImage(cb, slot.revealStage, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, copies);
   } else {
     const VkClearColorValue zero{};
     vkCmdClearColorImage(cb, revealImage_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &zero, 1, &update.subresourceRange);
@@ -1185,6 +1277,172 @@ void VkWeave::revealParams(uint8_t *ubo) const {
   }
 }
 
+bool VkWeave::setDesktopSeeThrough(std::shared_ptr<const desk3d::SeeThroughFrame> frame, const std::array<float, 8> &rects) {
+  if (!scenes_ || seeFailed_) frame.reset();
+  // The fast feed changes independently of the desktop mask. Let a stalled stream
+  // expire rather than repeating a frozen frame underneath a moving window.
+  auto live = frame && frame->video ? std::atomic_load(&frame->video->latest) : nullptr;
+  if (live && steadyNow() - live->at > 0.25) live.reset();
+  const auto placement = frame ? rects : std::array<float, 8>{};
+  if (frame == seeFrame_ && live == videoPicture_ && placement == seeRects_) return false;
+  seeRects_ = placement;
+  glassPicture_ = frame && frame->soft ? (live && live->soft ? live->soft : frame->soft) : nullptr;
+  videoPicture_ = std::move(live);
+  if (!frame) seeSince_ = seeAsked_ = -1.0, maskUploaded_=0;
+  else if (seeAsked_ < 0.0) seeAsked_ = steadyNow();
+  seeFrame_ = std::move(frame);
+  return true;
+}
+
+bool VkWeave::seeThroughBusy() const {
+  if (!seeFrame_ || seeFailed_ || !finoEnUso_) return false;
+  const double now = steadyNow();
+  if (seeSince_ < 0.0) return now - seeAsked_ < 10.0;   /* the effects' chain may still be compiling; or never come */
+  return seeRow_ < seeRowEnd_ || now - seeSince_ < kSeeThroughEase;
+}
+
+/* How much of the correction there is: all of it at once was a jump of the icons behind the window */
+float VkWeave::seeThroughAmount() {
+  if (seeSince_ < 0.0) seeSince_ = steadyNow();
+  const double t = std::clamp((steadyNow() - seeSince_) / kSeeThroughEase, 0.02, 1.0);
+  return (float)(t * t * (3.0 - 2.0 * t));
+}
+
+/* a draw that uploads nothing can show it */
+bool VkWeave::seeReady() const {
+  return finoEnUso_ && seeFrame_ && !seeFailed_ && seeWhole_ && seeView_ && seeFrame_ == seeUploaded_.lock();
+}
+
+/* What this draw uploads: the map whole, with the windows' places, and a band of the desktop's picture (33 MB at 4K: whole, it
+   took more than a refresh). Only the rows that changed, if the one before got here */
+VkWeave::SeeUpload VkWeave::prepareSeeThrough(FrameSlot &slot) {
+  SeeUpload up;
+  if (!seeFrame_ || seeFailed_) return up;
+  const desk3d::SeeThroughFrame &f = *seeFrame_;
+  const desk3d::SeeBackdrop &b = *f.backdrop;
+  std::string err;
+  const auto fail = [&] {
+    seeFailed_ = true;
+    std::fprintf(stderr, "[full3d] what is seen through the windows stays with them: %s\n", err.c_str());
+    return SeeUpload{};
+  };
+  const auto image = [&](VkImg &img, int w, int h, VkFormat format, bool &laidOut, VkImageUsageFlags more = 0) {
+    if (img.valid() && img.w == w && img.h == h) return true;
+    if (img.valid()) waitIdle(), destroyDescriptorImage(img);
+    laidOut = false;
+    return dev_->createImage(w, h, format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | more, img, &err);
+  };
+  if (!image(seeBackdrop_, b.picture.w, b.picture.h, VK_FORMAT_B8G8R8A8_UNORM, seeBackdropLaidOut_, VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
+      !image(seeMap_, f.w, f.uploadRows(), VK_FORMAT_R8G8_UNORM, seeMapLaidOut_)) return fail();
+  if (!seeBackdropLaidOut_) seeSerial_ = 0, seeWhole_ = false;
+  if (b.serial != seeSerial_) {
+    const bool follows = seeWhole_ && seeRow_ >= seeRowEnd_ && b.previous == seeSerial_;
+    seeWhole_ = follows;
+    seeRow_ = follows ? b.from : 0, seeRowEnd_ = follows ? b.to : b.picture.h;
+    seeSerial_ = b.serial;
+  }
+  const size_t row = (size_t)b.picture.w * 4, mapBytes = f.rg.size();
+  up.map = !seeMapLaidOut_ || !f.mapSerial || maskUploaded_!=f.mapSerial;
+  up.from = seeRow_, up.to = std::min(seeRowEnd_, seeRow_ + std::max(1, (int)(kSeeThroughBand / row)));
+  const bool newVideo = videoPicture_ && videoPicture_ != videoUploaded_.lock();
+  const bool hasUnder=f.under && glassPicture_ && f.under->valid() && f.under->w==glassPicture_->w && f.under->h==glassPicture_->h;
+  const bool newGlass = glassPicture_ && (glassPicture_ != glassUploaded_.lock() || (hasUnder && f.under!=underUploaded_.lock()));
+  if (!up.map && up.from >= up.to && !newVideo && !newGlass) return up;
+  // Keep all three offsets independent and four-byte aligned, even for odd-sized displays.
+  const size_t videoAt = (mapBytes + 3) / 4 * 4 + kSeeThroughBand;
+  if (newVideo) {
+    const auto &picture = videoPicture_->image;
+    if (!image(seeVideo_, picture.w, picture.h, VK_FORMAT_B8G8R8A8_UNORM, videoLaidOut_)) return fail();
+    up.videoOffset = videoAt;
+  }
+  const size_t glassAt = videoAt + (videoPicture_ ? videoPicture_->image.px.size() : 0);
+  if (newGlass) {
+    const auto &p = *glassPicture_;
+    if (!image(seeGlass_, p.w, 2*p.h, VK_FORMAT_B8G8R8A8_UNORM, glassLaidOut_)) return fail();
+    up.glassOffset = glassAt;
+  }
+  const size_t bytes = glassAt + (glassPicture_ ? glassPicture_->px.size()*(hasUnder ? 2 : 1) : 0);
+  if (bytes > slot.seeCapacity) {
+    if (slot.seePixels) vkUnmapMemory(dev_->device(), slot.seeMemory);
+    if (slot.seeStage) vkDestroyBuffer(dev_->device(), slot.seeStage, nullptr);
+    if (slot.seeMemory) vkFreeMemory(dev_->device(), slot.seeMemory, nullptr);
+    slot.seeStage = VK_NULL_HANDLE, slot.seeMemory = VK_NULL_HANDLE, slot.seePixels = nullptr, slot.seeCapacity = 0;
+    if (!dev_->createBuffer(bytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                            slot.seeStage, slot.seeMemory, &err) ||
+        vkMapMemory(dev_->device(), slot.seeMemory, 0, bytes, 0, &slot.seePixels) != VK_SUCCESS) return fail();
+    slot.seeCapacity = bytes;
+  }
+  if (up.map) std::memcpy(slot.seePixels, f.rg.data(), mapBytes);
+  if (newGlass) std::memcpy((uint8_t *)slot.seePixels + glassAt, glassPicture_->px.data(), glassPicture_->px.size());
+  if (newGlass && hasUnder) std::memcpy((uint8_t *)slot.seePixels+glassAt+glassPicture_->px.size(),f.under->px.data(),f.under->px.size());
+  if (newVideo) std::memcpy((uint8_t *)slot.seePixels + videoAt, videoPicture_->image.px.data(), videoPicture_->image.px.size());
+  if (up.to > up.from) std::memcpy((uint8_t *)slot.seePixels + (mapBytes + 3) / 4 * 4, &b.picture.px[(size_t)up.from * row], (size_t)(up.to - up.from) * row);
+  return up;
+}
+
+/* The desktop's effects (a colour table, sharpening) run over the source before the weave, so the desktop's picture goes through
+   the same chain, and its detail comes off the source before (see_split.h). `w` x `h`: the source. The chain runs when that picture changes, not on every frame. An effect that moves or reads the depth gives something else each
+   time: with one of those the correction is off. Says whether the correction can be shown in this draw */
+bool VkWeave::prepareSeeEffects(bool effectsShown, bool whole, bool settled, int w, int h) {
+  seeEffectsRun_ = false, seeView_ = VK_NULL_HANDLE;
+  if (!effectsShown) {
+    if (seeEffectsSettings_) {
+      VkImageView none = VK_NULL_HANDLE;
+      seeEffects_.ajustar({}), seeEffects_.preparar(seeBackdrop_.w, seeBackdrop_.h, &none);
+      seeEffectsSettings_ = 0;
+    }
+    if (whole) seeView_ = seeBackdrop_.view;
+    return whole;
+  }
+  /* nor with the effects' preview, which shows their output as it is */
+  if (efectos_.changesWithTime() || efectos_.readsDepth() || vista_[2] > 0.0f) return false;
+  if (seeEffectsSettings_ != efectos_.settingsSerial()) {
+    seeEffects_.ajustar(efectos_.settings());
+    seeEffectsSettings_ = efectos_.settingsSerial();
+  }
+  VkImageView out = VK_NULL_HANDLE;
+  if (!seeEffects_.preparar(seeBackdrop_.w, seeBackdrop_.h, &out) || !whole || !seeSplit_.prepare(*dev_, w, h)) return false;
+  /* with the rows that changed all here: before, the chain would keep a picture of two moments */
+  seeEffectsRun_ = settled && (seeEffects_.sucia() || seeSplit_.fresh() || seeEffectsSerial_ != seeSerial_);
+  if (seeEffectsRun_) seeEffectsSerial_ = seeSerial_;
+  seeView_ = out;
+  return true;
+}
+
+void VkWeave::recordSeeThrough(VkCommandBuffer cb, const FrameSlot &slot, const SeeUpload &upload) {
+  const auto copy = [&](const VkImg &img, bool &laidOut, VkDeviceSize at, int from, int rows) {
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.oldLayout = laidOut ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED;
+    b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    b.srcAccessMask = laidOut ? VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT : 0;
+    b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = img.img;
+    b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdPipelineBarrier(cb, laidOut ? VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT |
+                                    VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                         VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkBufferImageCopy c{};
+    c.bufferOffset = at;
+    c.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    c.imageOffset = {0, from, 0};
+    c.imageExtent = {(uint32_t)img.w, (uint32_t)rows, 1};
+    vkCmdCopyBufferToImage(cb, slot.seeStage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
+    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT, b.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    laidOut = true;
+  };
+  if (upload.glassOffset) {
+    const auto &p=seeFrame_->under;
+    const bool both=p && p->valid() && p->w==seeGlass_.w && p->h==seeGlass_.h/2;
+    copy(seeGlass_, glassLaidOut_, upload.glassOffset, 0, both ? seeGlass_.h : seeGlass_.h/2);
+  }
+  if (upload.videoOffset) copy(seeVideo_, videoLaidOut_, upload.videoOffset, 0, seeVideo_.h);
+  if (upload.map) copy(seeMap_, seeMapLaidOut_, 0, 0, seeMap_.h);
+  if (upload.to > upload.from) copy(seeBackdrop_, seeBackdropLaidOut_, (seeFrame_->rg.size() + 3) / 4 * 4, upload.from, upload.to - upload.from);
+}
+
 bool VkWeave::uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string *err, VkFormat fmt, int canales) {
   if (!px || w <= 0 || h <= 0 || canales < 1) {
     if (err) *err = "imagen de 8 bits sin datos";
@@ -1198,13 +1456,11 @@ bool VkWeave::uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string 
     if (err) *err = "imagen R8: " + e2;
     return false;
   }
+  /* (3.5.14) uploadBytes makes the staging buffer itself: one made here before it was overwritten and never freed (the
+     validation layer at exit: VUID-vkDestroyDevice-device-05137, 8 VkBuffer and 8 VkDeviceMemory, one for each upload) */
   VkBuffer stage = VK_NULL_HANDLE;
   VkDeviceMemory stageMem = VK_NULL_HANDLE;
-  bool ok = dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stage,
-                               stageMem, &e2);
-  if (ok) ok = dev_->uploadBytes(px, n, stage, stageMem, &e2);
-  if (!ok) {
+  if (!dev_->uploadBytes(px, n, stage, stageMem, &e2)) {
     if (err) *err = "buffer de paso: " + e2;
     if (stage) vkDestroyBuffer(dev_->device(), stage, nullptr);
     if (stageMem) vkFreeMemory(dev_->device(), stageMem, nullptr);
@@ -1225,7 +1481,7 @@ bool VkWeave::uploadR8(const uint8_t *px, int w, int h, VkImg &out, std::string 
   vkCmdCopyBufferToImage(cb, stage, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
   barrier(cb, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
           VK_ACCESS_SHADER_READ_BIT);
-  ok = dev_->endOneTime(cb, &e2);
+  const bool ok = dev_->endOneTime(cb, &e2);
   vkDestroyBuffer(dev_->device(), stage, nullptr);
   vkFreeMemory(dev_->device(), stageMem, nullptr);
   if (!ok && err) *err = e2;
@@ -1245,13 +1501,9 @@ bool VkWeave::uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::stri
     if (err) *err = "imagen RGBA: " + e2;
     return false;
   }
-  VkBuffer stage = VK_NULL_HANDLE;
+  VkBuffer stage = VK_NULL_HANDLE;   /* (3.5.14) made by uploadBytes alone, as in uploadR8 */
   VkDeviceMemory stageMem = VK_NULL_HANDLE;
-  bool ok = dev_->createBuffer(n, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stage,
-                               stageMem, &e2);
-  if (ok) ok = dev_->uploadBytes(px, n, stage, stageMem, &e2);
-  if (!ok) {
+  if (!dev_->uploadBytes(px, n, stage, stageMem, &e2)) {
     if (err) *err = "buffer de paso: " + e2;
     if (stage) vkDestroyBuffer(dev_->device(), stage, nullptr);
     if (stageMem) vkFreeMemory(dev_->device(), stageMem, nullptr);
@@ -1271,7 +1523,7 @@ bool VkWeave::uploadRgba8(const uint8_t *px, int w, int h, VkImg &out, std::stri
   vkCmdCopyBufferToImage(cb, stage, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
   barrier(cb, out.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
           VK_ACCESS_SHADER_READ_BIT);
-  ok = dev_->endOneTime(cb, &e2);
+  const bool ok = dev_->endOneTime(cb, &e2);
   vkDestroyBuffer(dev_->device(), stage, nullptr);
   vkFreeMemory(dev_->device(), stageMem, nullptr);
   if (!ok && err) *err = e2;
@@ -1608,7 +1860,22 @@ void VkWeave::pollCaptureCopies() {
       dev_->destroyImg(upload.dmaSource);
       upload.dmaLease.reset();
     }
+    /* (3.5.6) an external copy only names its pool: the pool's images are never ours to destroy */
+    if (upload.externalOwner && vkGetFenceStatus(dev_->device(), upload.fence) == VK_SUCCESS) upload.externalOwner = 0;
   }
+}
+
+bool VkWeave::finishExternalCopies(uint64_t owner, uint64_t timeoutNs) {
+  if (!dev_ || !owner) return true;
+  std::vector<VkFence> fences;
+  for (const auto &slot : memoryUploads_)
+    if (slot.externalOwner == owner && slot.fence) fences.push_back(slot.fence);
+  if (fences.empty()) return true;
+  const VkResult r = vkWaitForFences(dev_->device(), (uint32_t)fences.size(), fences.data(), VK_TRUE, timeoutNs);
+  if (r != VK_SUCCESS) return false;
+  for (auto &slot : memoryUploads_)
+    if (slot.externalOwner == owner) slot.externalOwner = 0;
+  return true;
 }
 
 // A reconnect may release the producer's entire pool. Finish only submissions that still read its images.
@@ -1647,22 +1914,37 @@ VkWeave::MemoryUpload VkWeave::sourceFromMemoria(const uint8_t *px, int w, int h
                        err, validCopy, host, nullptr, {});
 }
 
-static void captureOwnership(VkCommandBuffer cb, VkImage image, uint32_t family, bool acquire) {
+/* `other`: VK_QUEUE_FAMILY_FOREIGN_EXT for a compositor's DMA-BUF, VK_QUEUE_FAMILY_EXTERNAL for another Vulkan process's image
+   (Neural Forge's pool). Both stay in GENERAL: their contents are what is read */
+static void captureOwnership(VkCommandBuffer cb, VkImage image, uint32_t family, bool acquire,
+                             uint32_t other = VK_QUEUE_FAMILY_FOREIGN_EXT) {
   VkImageMemoryBarrier ownership{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
   ownership.image = image;
   ownership.oldLayout = ownership.newLayout = VK_IMAGE_LAYOUT_GENERAL;
   ownership.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   ownership.srcAccessMask = acquire ? 0 : VK_ACCESS_TRANSFER_READ_BIT;
   ownership.dstAccessMask = acquire ? VK_ACCESS_TRANSFER_READ_BIT : 0;
-  ownership.srcQueueFamilyIndex = acquire ? VK_QUEUE_FAMILY_FOREIGN_EXT : family;
-  ownership.dstQueueFamilyIndex = acquire ? family : VK_QUEUE_FAMILY_FOREIGN_EXT;
+  ownership.srcQueueFamilyIndex = acquire ? other : family;
+  ownership.dstQueueFamilyIndex = acquire ? family : other;
   vkCmdPipelineBarrier(cb, acquire ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
                        acquire ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
                        0, 0, nullptr, 0, nullptr, 1, &ownership);
 }
+VkWeave::MemoryUpload VkWeave::sourceFromExternal(const ExternalFrame &f, std::string *err) {
+  if (!f.image || !f.ready || !f.released || !f.owner || f.w <= 0 || f.h <= 0) {
+    if (err) *err = "Invalid external frame";
+    return MemoryUpload::Failed;
+  }
+  if (f.format != VK_FORMAT_B8G8R8A8_UNORM && f.format != VK_FORMAT_R8G8B8A8_UNORM) {
+    if (err) *err = "External frame format is not B8G8R8A8_UNORM or R8G8B8A8_UNORM";
+    return MemoryUpload::Failed;
+  }
+  return uploadCapture(nullptr, f.w, f.h, f.w * 4, f.format, err, {}, nullptr, nullptr, {}, &f);
+}
+
 VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, int stride, VkFormat format, std::string *err,
                                             const std::function<bool()> &validCopy, const directupload::Region *host,
-                                            VkImg *dma, std::shared_ptr<const void> dmaLease) {
+                                            VkImg *dma, std::shared_ptr<const void> dmaLease, const ExternalFrame *external) {
   pollCaptureCopies();
   directupload::ReadSlot *lease = nullptr;
   if (host) for (auto &slot : directHosts_) if (slot.buffer.region.get() == host) lease = &slot;
@@ -1670,7 +1952,7 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
                __atomic_load_n(&host->head->phase, __ATOMIC_ACQUIRE) != directupload::Held ||
                px != host->pages || uint32_t(w) != host->width || uint32_t(h) != host->height || stride != w * 4))
     return MemoryUpload::Torn;
-  if ((!dma && (!px || w > stride / 4)) || w <= 0 || h <= 0 || !cmdPool_) {
+  if ((!dma && !external && (!px || w > stride / 4)) || w <= 0 || h <= 0 || !cmdPool_) {
     if (err) *err = "Invalid capture frame in memory";
     return MemoryUpload::Failed;
   }
@@ -1691,8 +1973,8 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
   }
   if (!upload) return MemoryUpload::Busy;
   const VkDeviceSize n = (VkDeviceSize)w * (VkDeviceSize)h * 4u;
-  if (!prepareMemoryUpload(*upload, host || dma ? 0 : n, err)) return MemoryUpload::Failed;
-  if (!host && !dma) {
+  if (!prepareMemoryUpload(*upload, host || dma || external ? 0 : n, err)) return MemoryUpload::Failed;
+  if (!host && !dma && !external) {
     if (stride == w * 4) {
       std::memcpy(upload->pixels, px, (size_t)n);
     } else {
@@ -1702,8 +1984,10 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
 
     if (validCopy && !validCopy()) return MemoryUpload::Torn;
   }
-  const bool reuseNext = nextMemoryFormat_ == format && next_.w == w && next_.h == h;
-  const bool reuseSpare = !reuseNext && spareMemoryFormat_ == format && spareMemorySource_.w == w && spareMemorySource_.h == h;
+  /* an image made for a Guesthouse frame reads its fourth byte as 1 (sourceFromBuffer): only that path takes it again */
+  const bool reuseNext = nextMemoryFormat_ == format && !next_.opaque && next_.w == w && next_.h == h;
+  const bool reuseSpare = !reuseNext && spareMemoryFormat_ == format && !spareMemorySource_.opaque &&
+                          spareMemorySource_.w == w && spareMemorySource_.h == h;
   VkImg img{};
   if (reuseNext) img = next_;
   else if (reuseSpare) img = spareMemorySource_;
@@ -1732,13 +2016,16 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
   VkBufferImageCopy reg{};
   reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
   reg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
-  if (dma) {
-    captureOwnership(cb, dma->img, dev_->queueFamily(), true);
+  if (dma || external) {
+    /* (3.5.6) Neural Forge's image is acquired from and given back to VK_QUEUE_FAMILY_EXTERNAL, in GENERAL both ways */
+    const VkImage from = dma ? dma->img : external->image;
+    const uint32_t other = dma ? VK_QUEUE_FAMILY_FOREIGN_EXT : VK_QUEUE_FAMILY_EXTERNAL;
+    captureOwnership(cb, from, dev_->queueFamily(), true, other);
     VkImageCopy copy{};
     copy.srcSubresource = copy.dstSubresource = reg.imageSubresource;
     copy.extent = reg.imageExtent;
-    vkCmdCopyImage(cb, dma->img, VK_IMAGE_LAYOUT_GENERAL, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    captureOwnership(cb, dma->img, dev_->queueFamily(), false);
+    vkCmdCopyImage(cb, from, VK_IMAGE_LAYOUT_GENERAL, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    captureOwnership(cb, from, dev_->queueFamily(), false, other);
   } else {
     if (lease) lease->buffer.ownership(vkCmdPipelineBarrier, cb, dev_->queueFamily(), true, VK_ACCESS_TRANSFER_READ_BIT);
     vkCmdCopyBufferToImage(cb, lease ? lease->buffer.handle : upload->stage, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
@@ -1753,6 +2040,16 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
   VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   submit.commandBufferCount = 1;
   submit.pCommandBuffers = &cb;
+  /* (3.5.6) an external frame: wait its ready value and signal its release value in the same submit */
+  VkTimelineSemaphoreSubmitInfo timeline{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+  const VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+  if (external) {
+    timeline.waitSemaphoreValueCount = 1, timeline.pWaitSemaphoreValues = &external->readyValue;
+    timeline.signalSemaphoreValueCount = 1, timeline.pSignalSemaphoreValues = &external->releaseValue;
+    submit.pNext = &timeline;
+    submit.waitSemaphoreCount = 1, submit.pWaitSemaphores = &external->ready, submit.pWaitDstStageMask = &waitStage;
+    submit.signalSemaphoreCount = 1, submit.pSignalSemaphores = &external->released;
+  }
   // Rendering and frame generation use this same queue, so their reads follow the copy without a CPU wait.
   result = vkQueueSubmit(dev_->queue(), 1, &submit, upload->fence);
   if (result != VK_SUCCESS) {
@@ -1761,6 +2058,7 @@ VkWeave::MemoryUpload VkWeave::uploadCapture(const uint8_t *px, int w, int h, in
     return fail("Submitting capture upload", result);
   }
   if (lease) lease->fence = upload->fence;
+  if (external) upload->externalOwner = external->owner;
   if (dma) {
     upload->dmaSource = *dma;
     *dma = {};
@@ -1788,6 +2086,21 @@ VkWeave::MemoryUpload VkWeave::sourceFromDma(const GpuFrame &f, std::shared_ptr<
   if (std::find(extensions.begin(), extensions.end(), VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME) == extensions.end()) {
     if (err) *err = "Foreign queue ownership for DMA-BUF is unavailable";
     return MemoryUpload::Failed;
+  }
+  VkFormat format = VkDev::vkFormatFor(f.fourcc);
+  if (format == VK_FORMAT_UNDEFINED) format = VK_FORMAT_B8G8R8A8_UNORM;
+  /* (3.5.14) A frame the compositor drew on another card, in a layout this card's Vulkan does not list (KWin on the RTX 4090
+     gives 0x0300000000e08014, which the RTX 5080 does not have): the image made for it is invalid usage (the validation layer:
+     VUID-VkImageDrmFormatModifierExplicitCreateInfoEXT-drmFormatModifier-02264 and VUID-VkImageCreateInfo-pNext-00990) and
+     its memory never imports across cards, with the modifier or without it (MEASURED on 5 and 14 Dec: «sin memoria de
+     dispositivo» both ways). It is not tried: the viewer counts the failure and goes to frames in memory, as before. On the
+     card that drew it NVIDIA imports its own layouts although its Vulkan does not list them, so that path stays */
+  if (f.foreign) {
+    std::string why;
+    if (!dev_->modifierImportable(format, f.modifier, &why)) {
+      if (err) *err = "The compositor's frame is on another card, in a layout this card cannot import (" + why + ")";
+      return MemoryUpload::Failed;
+    }
   }
   // A readable DMA-BUF has no pending implicit writer. Holding the PipeWire slot prevents a subsequent write.
   struct pollfd ready{f.fd, POLLIN, 0};
@@ -1819,8 +2132,6 @@ VkWeave::MemoryUpload VkWeave::sourceFromDma(const GpuFrame &f, std::shared_ptr<
       return MemoryUpload::Failed;
     }
   }
-  VkFormat format = VkDev::vkFormatFor(f.fourcc);
-  if (format == VK_FORMAT_UNDEFINED) format = VK_FORMAT_B8G8R8A8_UNORM;
   MemoryUpload uploaded = uploadCapture(nullptr, f.w, f.h, f.stride, format, err, {}, nullptr, &img, std::move(lease));
   dev_->destroyImg(img);
   return uploaded;
@@ -1843,6 +2154,7 @@ bool VkWeave::sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, s
 
 void VkWeave::setCorrections(const uint8_t *a, int aw, int ah, const uint8_t *b, int bw, int bh) {
   if (!dev_ || (!a && !b)) return;
+  composition_.valid = false;
   waitIdle();
   std::string err;
   if (a && !uploadR8(a, aw, ah, corrA_, &err)) std::fprintf(stderr, "[trama vk] mapa A: %s\n", err.c_str());
@@ -1850,10 +2162,37 @@ void VkWeave::setCorrections(const uint8_t *a, int aw, int ah, const uint8_t *b,
 }
 
 void VkWeave::setAtlas(const std::vector<uint8_t> &px, int w, int h) {
+  composition_.valid = false;
   atlasPx_ = px;
   atlasW_ = w;
   atlasH_ = h;
   atlasDirty_ = true;
+}
+
+// The HUD is a triangle list in screen pixels. Restore both the old and new
+// footprints. Unchanged triangles that overlap the damage will blend again
+// only within the restored area, in their original drawing order.
+static VkRect2D changedHud(const std::vector<HudVertex> &old, const std::vector<HudVertex> &now, VkExtent2D ext) {
+  const VkRect2D full{{0,0},ext};
+  if (old.size() > kMaxHudVerts || now.size() > kMaxHudVerts || old.size()%3 || now.size()%3) return full;
+  float left = float(ext.width), top = float(ext.height), right = 0, bottom = 0;
+  for (size_t i=0; i<std::max(old.size(),now.size()); i+=3) {
+    if (i<old.size() && i<now.size() && !std::memcmp(&old[i],&now[i],3*sizeof(HudVertex))) continue;
+    for (const auto *list : {&old,&now}) {
+      if (i>=list->size()) continue;
+      for (int j=0; j<3; ++j) {
+        const auto &v = (*list)[i+j];
+        if (!std::isfinite(v.x) || !std::isfinite(v.y)) return full;
+        left=std::min(left,v.x); top=std::min(top,v.y);
+        right=std::max(right,v.x); bottom=std::max(bottom,v.y);
+      }
+    }
+  }
+  // Include a one-pixel guard against rasterizer rounding at subpixel edges.
+  const int x0 = int(std::max(0.f,std::floor(left)-1)), y0 = int(std::max(0.f,std::floor(top)-1));
+  const int x1 = int(std::min(float(ext.width),std::ceil(right)+1)), y1 = int(std::min(float(ext.height),std::ceil(bottom)+1));
+  if (x1<=x0 || y1<=y0) return {};
+  return {{x0,y0},{uint32_t(x1-x0),uint32_t(y1-y0)}};
 }
 
 void VkWeave::setHud(const std::vector<HudVertex> &v) {
@@ -1862,6 +2201,8 @@ void VkWeave::setHud(const std::vector<HudVertex> &v) {
   if (v.size() == hud_.size() &&
       (v.empty() || std::memcmp(v.data(), hud_.data(), v.size() * sizeof(HudVertex)) == 0))
     return;
+  if (composition_.valid)
+    composition_.hudDamage = mergeDamage(composition_.hudDamage,changedHud(hud_,v,ext_));
   hud_ = v;
   for (FrameSlot &s : slots_) s.hudUploaded = false;
 }
@@ -2087,6 +2428,11 @@ void VkWeave::fillUbo(uint8_t *dst) {
   }
   memcpy(dst + kOffGazeFront, gazeFront_.data(), sizeof gazeFront_);
   memcpy(dst + kOffGazeTilt, gazeTilt_.data(), sizeof gazeTilt_);
+  if (scenes_ && drawsDesktop_ && scene_[0]==0 && glassPicture_ && seeFrame_) {
+    const auto &u=seeFrame_->under;
+    const bool valid=u && u->valid() && u->w==glassPicture_->w && u->h==glassPicture_->h;
+    ((float *)(dst+kOffGazeTilt))[3]=valid && seeRects_[2]<=seeRects_[0] ? 2.0f : 1.0f;
+  }
   /* Safety net against NaN and infinity. A single number that is not a number inside the parameters drives the shader
      crazy: `clamp`, `mix` and even a texture's coordinate with NaN are undefined, and in practice the result is an even
      GREY screen (the sampler's neutral) instead of an image, which is exactly the "I see the viewer grey, no image". None
@@ -2096,7 +2442,9 @@ void VkWeave::fillUbo(uint8_t *dst) {
   {
     static const char *kMiembro[] = {"campo v2", "campo v3", "rampa v4", "res",      "tun1",
                                      "tun2",      "tun3",       "tun4",       "tun5", "tun6",
-                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16", "tun17", "tun18", "tun19"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
+                                     "tun7",      "tun8",       "tun9", "tun10", "tun11", "tun12", "tun13", "tun14", "tun15", "tun16", "tun17", "tun18", "tun19",
+                                     "rearRect", "rearRect", "rearRect", "rearRect", "rearFront", "rearSample", "rearSample", "rearSample", "rearSample",
+                                     "gazeFront", "gazeTilt", "seeThrough", "dragFrom", "dragTo", "slit"};   /* one per vec4: if it is missing, a NaN there read out of bounds */
     const float *fl = (float *)dst;
     int malos = 0, primero = -1;
     for (int i = 0; i < (int)(kUboBytes / 4); i++)
@@ -2144,6 +2492,7 @@ bool VkWeave::vistaColourWanted() const {
 float VkWeave::vistaBeam() const {
   if (!hazPuesto() || haz_.depura) return 1.0f;
   haz::Ajustes a = haz_;
+  if (a.automaticBfi()) return haz::aPanel(1.0f - 0.5f * bfiDepth_, a.gamma);
   if (a.porSiSolo()) a.ganancia = hazLuz_, a.gamma = haz::kExactGamma;
   return haz::factorPlano(a, hazRefrescos());
 }
@@ -2353,13 +2702,69 @@ void VkWeave::acquireDesktopImage() {
     desktopImage_ = index;
   }
   if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_ERROR_SURFACE_LOST_KHR || result == VK_SUBOPTIMAL_KHR) lost_ = true;
-  tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+  tiempos_.recordAcquire(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
+static bool desktopReuseEnabled() {
+  static const bool enabled = [] {
+    const char *v = std::getenv("SPATIALHUB_DESKTOP_REUSE");
+    return !v || v[0] != '0';
+  }();
+  return enabled;
+}
+
+bool VkWeave::canKeepComposition(VkPipeline pipe, bool game) const {
+  if (!nativeOut_ || !present_.valid() || !pipe || fuenteGenerada_ || atlasDirty_ || !atlas_.valid() ||
+      (hazPuesto() && haz_.modo == haz::BfiSimple)) return false;
+  if (game) {
+    static const bool enabled = [] {
+      const char *v = std::getenv("SPATIALHUB_GAME_REUSE");
+      return !v || v[0] != '0';
+    }();
+    // Only whole-image passes have no player overlays, previews or debug layers.
+    if (!enabled || (pipe != fullSourcePipe_ && pipe != flatPlainPipe_)) return false;
+  } else if (!desktopReuseEnabled() || pipe != desktopPipe_) return false;
+  float beam, debug;
+  std::memcpy(&beam, uboData_ + kOffTun12, sizeof beam);
+  std::memcpy(&debug, uboData_ + kOffTun13 + 12, sizeof debug);
+  // CRT scans, black intervals and calibration bars are time-dependent.
+  return (beam == 0.0f || beam == kBeamOutputGain) && debug == 0.0f;
+}
+
+VkWeave::CompositionStamp VkWeave::compositionStamp(const WeaveBindings &bindings, VkImageView source,
+                                            VkImageView backdrop) const {
+  CompositionStamp stamp;
+  std::memcpy(stamp.uniforms.data(), uboData_, kUboBytes);
+  // The gain-only branch of haz() ignores the raster phase. Its
+  // actual gain, the lens, eyes, tilt, pose and window geometry remain exact.
+  std::memset(stamp.uniforms.data() + kOffTun12 + 8, 0, sizeof(float));
+  stamp.generation = gen_;
+  stamp.depth = mapaGen_;
+  stamp.views = bindings.views;
+  stamp.sampler = bindings.sampler;
+  stamp.source = source;
+  stamp.backdrop = backdrop;
+  if (cursor_.at[2] > 0.0f) stamp.cursor = cursor_;
+  stamp.valid = true;
+  return stamp;
+}
+
+bool VkWeave::CompositionStamp::sameScene(const CompositionStamp &o) const {
+  return valid && o.valid && generation == o.generation && depth == o.depth &&
+         source == o.source && backdrop == o.backdrop && views == o.views && sampler == o.sampler &&
+         uniforms == o.uniforms;
+}
+
+bool VkWeave::CompositionStamp::sameCursor(const CompositionStamp &o) const {
+  return !std::memcmp(cursor.at, o.cursor.at, sizeof cursor.at) &&
+         !std::memcmp(cursor.colour, o.cursor.colour, sizeof cursor.colour);
 }
 
 bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *presented, const BeforePresent &beforePresent) {
   if (presented) *presented = {};
   if (!dev_ || !sc_ || lost_ || slots_.empty()) return false;
   if (onlyIfReady && (atlasDirty_ || !atlas_.valid())) return false;
+  if (atlasDirty_ || !atlas_.valid()) composition_.valid = false;
   if (atlasDirty_ && atlasW_ > 0) {
     waitIdle();
     std::string e2;
@@ -2379,7 +2784,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   cornersDirty_ = false;
   if (hud_.size() > kMaxHudVerts) hud_.resize(kMaxHudVerts);
 
-  /* the slot due: the semaphore and the command buffer go with the slot, not with the image */
+  /* the slot due: the acquire semaphore and the command buffer go with the slot, not with the image */
   size_t slotIdx = frameNo_ % slots_.size();
   FrameSlot &s = slots_[slotIdx];
   /* first we wait for this slot's previous frame: that way the semaphore we pass to vkAcquireNextImageKHR is free
@@ -2421,7 +2826,7 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   } else {
     r = vkAcquireNextImageKHR(dev_->device(), sc_, wait, s.sem, VK_NULL_HANDLE, &idx);
   }
-  tiempos_.adquirirMax = std::max(tiempos_.adquirirMax, msDesde(tAdq0));
+  tiempos_.recordAcquire(msDesde(tAdq0));
   if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) {
     lost_ = true;
     return false;
@@ -2543,9 +2948,27 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   const bool showReveal = finoEnUso_ && revealFrame_ && (uploadReveal || revealFrame_ == revealUploaded_.lock());
   const bool clearReveal = !showReveal && revealContainsPixels_;
   if (showReveal) revealParams(uboData_);
+  const SeeUpload seeUpload = finoEnUso_ ? prepareSeeThrough(s) : SeeUpload{};
+  const bool uploadSee = seeUpload.map || seeUpload.videoOffset || seeUpload.glassOffset || seeUpload.to > seeUpload.from;
+  /* shown once the desktop's picture is whole: a later one replaces the rows that changed in place */
+  const bool wholeSee = finoEnUso_ && seeFrame_ && !seeFailed_ && (seeWhole_ || (uploadSee && seeUpload.to >= seeRowEnd_));
+  const bool showSee = finoEnUso_ && seeFrame_ && !seeFailed_ && prepareSeeEffects(effectsShown, wholeSee, std::max(seeRow_, seeUpload.to) >= seeRowEnd_, genConImg ? 0 : efW, efH);
+  const bool split = showSee && effectsShown;
+  const bool liveDesktop = showSee && scene_[0] == 0.0f && videoPicture_ && (seeUpload.videoOffset || videoPicture_ == videoUploaded_.lock());
+  if (effectsShown && (split != effectsSplit_ || (split && (seeUpload.map || seeEffectsRun_ || splitRects_ != seeRects_)))) correrEfectos = true;
+  const float seeParams[4] = {showSee ? seeThroughAmount() : 0.0f, split ? 1.0f : 0.0f, liveDesktop ? 1.0f : 0.0f, showSee ? (float)seeFrame_->h : 0.0f};
+  memcpy(uboData_ + kOffSeeThrough, seeParams, sizeof seeParams);
+  if (showSee) {
+    memcpy(uboData_ + kOffDrag, seeRects_.data(), sizeof seeRects_);
+    memcpy(uboData_ + kOffSlit, seeFrame_->slit.data(), 16);
+    ((float *)(uboData_+kOffGazeTilt))[2] = scene_[0]==0 && glassPicture_ && seeFrame_->tintCount ? 1.0f : 0.0f;
+  }
   writeWeaveSet(s.weave, s.ubo,
                 {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, showReveal ? revealImage_.view : VK_NULL_HANDLE,
-                 externalSource, comparisonSource, comparison && fuenteGenerada_},
+                 externalSource, comparisonSource, comparison && fuenteGenerada_,
+                 showSee ? seeView_ : VK_NULL_HANDLE, showSee ? seeMap_.view : VK_NULL_HANDLE,
+                 split ? seeSplit_.average() : VK_NULL_HANDLE, split, liveDesktop ? seeVideo_.view : VK_NULL_HANDLE,
+                 showSee && scene_[0] == 0.0f && glassPicture_ ? seeGlass_.view : VK_NULL_HANDLE},
                 &s.weaveBindings);
   if (!hud_.empty() && atlas_.valid() && s.hudAtlas != atlas_.view) {
     writeHudSet(s.hud, atlas_.view);
@@ -2557,20 +2980,40 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   if (finoEnUso_) {
     uint8_t pre[kUboBytes];
     uboDelAfinado(pre);
-    std::vector<uint8_t> firma;
+    // Retain both key buffers across frames, including generated video frames.
+    auto &firma = refineScratch_;
+    firma.clear();
+    firma.reserve(kUboBytes);
     firma.insert(firma.end(), pre + kOffRes, pre + kOffRes + 8);
     firma.insert(firma.end(), pre + kOffTun3, pre + kOffTun9);
     firma.insert(firma.end(), pre + kOffTun10, pre + kOffTun10 + 16);
     firma.insert(firma.end(), pre + kOffTun11 + 12, pre + kOffTun11 + 16);   /* (v1.18) the split one's proportion */
     firma.insert(firma.end(), pre + kOffTun14, pre + kOffTun14 + 16);        /* (v1.18) and the player's box */
-    const uint64_t marcas[3] = {(uint64_t)(int64_t)useGen, mapaGen_, (uint64_t)(uintptr_t)fuenteGenerada_};
+    // With exact window depth, afinar() returns before its first source
+    // colour lookup. A new KWin image still redraws stereo, but changes to
+    // RGB alone cannot alter this pass. Video and game maps stay image-keyed.
+    const bool windows = scenes_ && drawsDesktop_ && scene_[0] == 0.0f && !fuenteGenerada_ &&
+                         cantosFinos_ && exactDepth_ == 5.0f;
+    const bool mapOnly = windows && desktopReuseEnabled();
+    const uint64_t marcas[3] = {mapOnly ? 0u : (uint64_t)(int64_t)useGen, mapaGen_, (uint64_t)(uintptr_t)fuenteGenerada_};
     firma.insert(firma.end(), (const uint8_t *)marcas, (const uint8_t *)marcas + sizeof marcas);
     static const bool kSiempre = entornoOdyssey("ODYSSEYVK_AFINAR_SIEMPRE") != nullptr;
-    pintarFino = kSiempre || firma != finoFirma_;
+    // The desktop mask clips the coarse depth cells, including when it appears or goes away.
+    firma.push_back(mapOnly);
+    firma.push_back(exactDepth_ == 5.0f && gazeFront_[2] > 0.0f);
+    firma.push_back(showSee);
+    if (showSee) {
+      // deskCell reads the native mask height and the dragged rectangles.
+      // The wallpaper type controls when a coarse map cell is discarded.
+      firma.push_back(ordinaryVideoWallpaper_);
+      firma.insert(firma.end(), pre + kOffSeeThrough + 12, pre + kUboBytes);
+    }
+    pintarFino = kSiempre || (showSee && seeUpload.map) || firma != finoFirma_;
     if (pintarFino) {
-      finoFirma_ = std::move(firma);
+      finoFirma_.swap(firma);
       writeWeaveSet(s.weavePre, s.uboPre,
-                    {depthNow ? rawView : srcView, VK_NULL_HANDLE, VK_NULL_HANDLE, depthNow ? rawExternal : externalSource},
+                    {depthNow ? rawView : srcView, VK_NULL_HANDLE, VK_NULL_HANDLE, depthNow ? rawExternal : externalSource,
+                     VK_NULL_HANDLE, false, VK_NULL_HANDLE, showSee ? seeMap_.view : VK_NULL_HANDLE},
                     &s.refineBindings);
       memcpy(s.uboPreMapped, pre, kUboBytes);
       finoHechos_++;
@@ -2578,6 +3021,39 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
       finoAhorrados_++;
     }
   }
+
+  /* (v1.18) the effects preview: on top of the weave and under the interface; if it covers the whole screen, the weave is
+     not painted (it is not rendered twice) */
+  /* (v1.18) with a generated frame of the video in front too (not before: with frame generation the view only came out on
+     the real frame, one in four) */
+  const bool conVista = swapCopiable_ && vista_[2] > 0.0f && vista_[3] > 0.0f && (genConImg || (!fuenteGenerada_ && fuenteImg && fuenteImg->valid()));
+  const bool vistaTapa = conVista && !vistaSoloIzq_ && vista_[0] <= 0.001f && vista_[1] <= 0.001f && vista_[0] + vista_[2] >= 0.999f && vista_[1] + vista_[3] >= 0.999f;
+
+  const VkPipeline stereo = vistaTapa ? VK_NULL_HANDLE : stereoPipeline();
+  // Decide only after the final UBO, uploads, effect dependencies and
+  // refinement signature are known. A changed frame seeds the next hit.
+  const bool desktop = scenes_ && drawsDesktop_ && scene_[0] == 0.0f;
+  const bool game = originalGame_ && !(scenes_ && drawsDesktop_) && scene_[0] == 0.0f;
+  const bool keep = (desktop || game) && fuenteImg && fuenteImg->valid() && !conVista && canKeepComposition(stereo, game) &&
+                    !(effectsShown && efectos_.changesWithTime());
+  const bool stable = keep && !pintarFino && !mapaPorCopiar_ && !wallToCopy_ && !saverDepthToCopy_ &&
+                      !uploadReveal && !clearReveal && !uploadSee && !(split && seeEffectsRun_) && !correrEfectos;
+  const auto stamp = keep ? compositionStamp(s.weaveBindings, srcView, showSee ? seeView_ : VK_NULL_HANDLE) : CompositionStamp{};
+  // Only a stable stereo image can be repaired in place. A changed source,
+  // depth, pose, parallax or timed effect always takes the full path.
+  const bool sameScene = stable && stamp.sameScene(composition_);
+  VkRect2D damage{};
+  if (sameScene) {
+    damage = composition_.hudDamage;
+    if (!stamp.sameCursor(composition_)) {
+      damage = mergeDamage(damage, composition_.cursor.bounds(ext_));
+      damage = mergeDamage(damage, stamp.cursor.bounds(ext_));
+    }
+  }
+  const uint64_t patchPixels = uint64_t(damage.extent.width) * damage.extent.height;
+  const bool reuse = sameScene && !patchPixels;
+  const bool patch = patchPixels && patchPixels <= uint64_t(ext_.width) * ext_.height / 4;
+  composition_.valid = false;  // a failed recording or submission cannot make the next draw a hit
 
   // The slot's fence has completed, so the previous draw has finished reading these buffers.
   memcpy(s.uboMapped, uboData_, kUboBytes);
@@ -2595,13 +3071,24 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     return false;
   }
   if (uploadReveal || clearReveal) recordReveal(cb, s, uploadReveal);
+  if (uploadSee) recordSeeThrough(cb, s, seeUpload);
+  if (seeEffectsRun_ && split) {
+    seeSplit_.recordAverage(cb, slotIdx, seeBackdrop_.view, false);
+    seeEffects_.grabar(cb, seeBackdrop_.img, seeBackdrop_.w, seeBackdrop_.h, VK_NULL_HANDLE, 0, 0);
+    seeSplit_.recordAverage(cb, slotIdx, seeView_, true);
+  }
   const bool conMarcas = marcas_ && marca0 + kStamps <= kStampQueries && slotIdx < marcasPuestas_.size();
   if (conMarcas) {
     vkCmdResetQueryPool(cb, marcas_, marca0, kStamps);
     vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, marcas_, marca0);
   }
-  barrier(cb, nativeOut_ ? present_.img : imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
-          VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  if (patch)
+    barrier(cb, present_.img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
+            VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
+  else if (!reuse)
+    barrier(cb, nativeOut_ ? present_.img : imgs_[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+            0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
 
   /* (v1.24) the source's crops that were requested (the upscaling measures with them): their copy, in this same command
      list */
@@ -2636,7 +3123,12 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
        bytes; this frame's with depthNow, the previous frame's otherwise, painted later, below) and the source fills the
        screen (the refining goes at screen size); otherwise, the map. MEASURED on 28 Nov with the map alone: around Cyberpunk's weapon the occlusion
        (qUINT_mxao) left stains on the street, because the map's edge does not fall on the weapon's */
-    const VkImage efEntrada = genConImg ? fuenteGeneradaImg_ : fuenteImg->img;   /* (v1.18) the generated one, or the real one */
+    if (split) {
+      seeSplit_.recordSource(cb, slotIdx, rawView, seeMap_.view, seeBackdrop_.view, seeRects_, seeFrame_->h);
+      splitRects_ = seeRects_;
+    }
+    effectsSplit_ = split;
+    const VkImage efEntrada = split ? seeSplit_.image() : genConImg ? fuenteGeneradaImg_ : fuenteImg->img;   /* (v1.18) the generated one, or the real one */
     const bool conFino = finoEnUso_ && finoPintado_ && fino_.valid() && depthUsable_ && efW == finoW_ && efH == finoH_;
     if (conFino)
       efectos_.grabar(cb, efEntrada, efW, efH, fino_.img, finoW_, finoH_, true);
@@ -2664,54 +3156,82 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   ri.pColorAttachments = &att;
 
   VkViewport vpc{0.0f, 0.0f, (float)ext_.width, (float)ext_.height, 0.0f, 1.0f};
-  VkRect2D scis{{0, 0}, ext_};
+  const VkRect2D whole{{0, 0}, ext_};
+  const VkRect2D scis = patch ? damage : whole;
+  if (patch) {
+    ri.renderArea = damage;
+    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+  }
   vkCmdSetViewport(cb, 0, 1, &vpc);
   vkCmdSetScissor(cb, 0, 1, &scis);
 
-  /* (v1.18) the effects preview: on top of the weave and under the interface; if it covers the whole screen, the weave is
-     not painted (it is not rendered twice) */
-  /* (v1.18) with a generated frame of the video in front too (not before: with frame generation the view only came out on
-     the real frame, one in four) */
-  const bool conVista = swapCopiable_ && vista_[2] > 0.0f && vista_[3] > 0.0f && (genConImg || (!fuenteGenerada_ && fuenteImg && fuenteImg->valid()));
-  const bool vistaTapa = conVista && !vistaSoloIzq_ && vista_[0] <= 0.001f && vista_[1] <= 0.001f && vista_[0] + vista_[2] >= 0.999f && vista_[1] + vista_[3] >= 0.999f;
-
-  /* pass 1: the weave, a full-screen triangle */
-  const VkPipeline stereo = vistaTapa ? VK_NULL_HANDLE : stereoPipeline();
-  vkCmdBeginRendering(cb, &ri);
-  if (stereo) {
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, stereo);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &s.weave, 0, nullptr);
-    vkCmdDraw(cb, 3, 1, 0, 0);
-  }
-  vkCmdEndRendering(cb);
-
-  if (conVista) {
-    VkImg generado;   /* the generated frame, as the view's source: its image and its size */
-    generado.img = fuenteGeneradaImg_, generado.w = fuenteGeneradaW_, generado.h = fuenteGeneradaH_;
-    pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], nativeOut_ ? present_.view : views_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
-  }
-
-  /* pass 2: the interface on top, keeping what was drawn */
-  if (!hud_.empty() && atlas_.valid()) {
-    VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
-    mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-                         VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
-    att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+  // present_ already includes both eyes, text, controls and the cursor.
+  // Never blend those a second time on a repeated frame.
+  if (!reuse) {
     vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
-    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &s.hud, 0, nullptr);
-    const HudPush pc = hudPush(ext_);
-    vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
-    VkDeviceSize off = 0;
-    vkCmdBindVertexBuffers(cb, 0, 1, &s.vbo, &off);
-    vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);
+    if (stereo) {
+      vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &s.weave, 0, nullptr);
+      // Only a few rows can see the detached title. Keep the same full-size
+      // viewport and use disjoint scissor rectangles, including vertical head travel.
+      const bool fast = stereo == desktopPipe_;
+      auto band = fast && showSee ? desk3d::slitBand(seeFrame_->slit, seeRects_, ext_.height,
+          ((const float *)(uboData_+kOffTun18))[3], ((const float *)(uboData_+kOffTun5))[1],
+          ((const float *)(uboData_+kOffTun5))[2]) : std::array<int,2>{};
+      if (fast && showSee && seeFrame_->h != int(ext_.height) && seeFrame_->slit[2] > seeFrame_->slit[0])
+        band = {0, int(ext_.height)};
+      if (band[0] < band[1]) {
+        const auto drawRows = [&](int first, int end, VkPipeline pipe) {
+          if (end <= first) return;
+          VkRect2D sub = intersectArea(scis, {{0, first}, {ext_.width, uint32_t(end-first)}});
+          if (!sub.extent.width) return;
+          vkCmdSetScissor(cb, 0, 1, &sub);
+          vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+          vkCmdDraw(cb, 3, 1, 0, 0);
+        };
+        drawRows(0, band[0], stereo);
+        drawRows(band[1], int(ext_.height), stereo);
+        drawRows(band[0], band[1], generalPipeline());
+        vkCmdSetScissor(cb, 0, 1, &scis);
+      } else {
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, stereo);
+        vkCmdDraw(cb, 3, 1, 0, 0);
+      }
+      if (fast && !desktopTraced_) {
+        std::fprintf(stderr, "[full3d] desktop stereo: fast, native UI, selective glass\n");
+        desktopTraced_ = true;
+      }
+    }
     vkCmdEndRendering(cb);
+
+    if (conVista) {
+      VkImg generado;   /* the generated frame, as the view's source: its image and its size */
+      generado.img = fuenteGeneradaImg_, generado.w = fuenteGeneradaW_, generado.h = fuenteGeneradaH_;
+      pintarVista(cb, nativeOut_ ? present_.img : imgs_[idx], nativeOut_ ? present_.view : views_[idx], ext_, genConImg ? generado : *fuenteImg, efectos_.vistaSalida() ? efectos_.imagenSalida() : VK_NULL_HANDLE);
+    }
+
+    /* pass 2: the interface on top, keeping what was drawn */
+    if (!hud_.empty() && atlas_.valid()) {
+      VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+      mb.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      mb.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                           VK_DEPENDENCY_BY_REGION_BIT, 1, &mb, 0, nullptr, 0, nullptr);
+      att.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+      vkCmdBeginRendering(cb, &ri);
+      vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudPipe_);
+      vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, hudLay_, 0, 1, &s.hud, 0, nullptr);
+      const HudPush pc = hudPush(ext_);
+      vkCmdPushConstants(cb, hudLay_, VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof pc, &pc);
+      VkDeviceSize off = 0;
+      vkCmdBindVertexBuffers(cb, 0, 1, &s.vbo, &off);
+      vkCmdDraw(cb, (uint32_t)hud_.size(), 1, 0, 0);
+      vkCmdEndRendering(cb);
+    }
+    drawCursor(cb, ri, att, s.weave, ext_);   /* (v1.58) */
+    if (patch) vkCmdSetScissor(cb, 0, 1, &whole);
   }
-  drawCursor(cb, ri, att, s.weave, ext_);   /* (v1.58) */
   if (conMarcas) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, marcas_, marca0 + 3);   /* (3.2.36) the weave and the interface end */
-  if (nativeOut_) drawNativeOut(cb, idx);   /* (v1.66) */
+  if (nativeOut_) drawNativeOut(cb, idx, reuse);   /* (v1.66) */
 
   barrier(cb, imgs_[idx], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
           VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0);
@@ -2728,6 +3248,8 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   VkSubmitInfo sub{VK_STRUCTURE_TYPE_SUBMIT_INFO};
   sub.waitSemaphoreCount = acquiredEarly ? 0 : 1;
   sub.pWaitSemaphores = &s.sem;
+  sub.signalSemaphoreCount = 1;
+  sub.pSignalSemaphores = &readyToPresent_[idx];
   sub.pWaitDstStageMask = &waitStage;
   sub.commandBufferCount = 1;
   sub.pCommandBuffers = &cb;
@@ -2736,13 +3258,26 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     if (err) *err = std::string("vkQueueSubmit: ") + vkResultName(r);
     return false;
   }
+  if (keep) composition_ = stamp;
   if (uploadReveal || clearReveal) {
     revealInitialized_ = true;
     revealContainsPixels_ = uploadReveal;
+    for (int i = 0; i < desk3d::kRevealStrips; ++i)
+      revealVersions_[i] = uploadReveal ? revealFrame_->strips[i].version : 0;
     if (uploadReveal) revealUploaded_ = revealFrame_;
     else revealUploaded_.reset();
   }
+  if (seeFrame_ && !seeFailed_ && finoEnUso_) seeUploaded_=seeFrame_;
+  if (uploadSee) {
+    if (seeUpload.map) maskUploaded_=seeFrame_->mapSerial;
+    if (seeUpload.videoOffset) videoUploaded_ = videoPicture_;
+    if (seeUpload.glassOffset) glassUploaded_ = glassPicture_, underUploaded_=seeFrame_->under;
+    seeRow_ = std::max(seeRow_, seeUpload.to);
+    if (seeRow_ >= seeRowEnd_) seeWhole_ = true;
+  }
   VkPresentInfoKHR pi{VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
+  pi.waitSemaphoreCount = 1;
+  pi.pWaitSemaphores = &readyToPresent_[idx];
   pi.swapchainCount = 1;
   pi.pSwapchains = &sc_;
   pi.pImageIndices = &idx;
@@ -2756,6 +3291,17 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
   const auto presentReturned = std::chrono::steady_clock::now();
   tiempos_.presentarMax = std::max(tiempos_.presentarMax, std::chrono::duration<double, std::milli>(presentReturned - tPre0).count());
   tiempos_.n++;
+  if (r != VK_SUCCESS) composition_.valid = false;
+  else if (desktop) {
+    ++tiempos_.desktopFrames;
+    if (stable) ++tiempos_.desktopStable;
+    if (reuse) ++tiempos_.desktopReused;
+    if (patch) ++tiempos_.desktopPatched, tiempos_.desktopPatchPixels += patchPixels;
+  } else if (game) {
+    ++tiempos_.gameFrames;
+    if (reuse) ++tiempos_.gameReused;
+    if (patch) ++tiempos_.gamePatched, tiempos_.gamePatchPixels += patchPixels;
+  }
   if (hazPuesto()) {   /* (v1.18) ShaderBeam: the next refresh, the next strip */
     hazCuenta_++;
     if (haz_.porSiSolo()) hazBeam_.tick();
@@ -2778,12 +3324,34 @@ bool VkWeave::frame(std::string *err, bool onlyIfReady, frame_trace::Presented *
     if (err) *err = std::string("vkQueuePresentKHR: ") + vkResultName(r);
     return false;
   }
+  // The capture staying alive says nothing about whether the viewer used
+  // its local coverage. Count successful Vulkan submissions for each drag.
+  if (scenes_) {
+    struct DragStats { unsigned frames = 0, projected = 0, video = 0, gap = 0; };
+    static thread_local DragStats drag;
+    if (seeRects_[2] > seeRects_[0]) {
+      ++drag.frames;
+      drag.projected += showSee && seeFrame_->localCount != 0;
+      drag.video += liveDesktop;
+      drag.gap += showSee && seeFrame_->gapRows > 0;
+    } else if (drag.frames) {
+      std::printf("[full3d] drag submitted: %u frames, %u with focused alpha, %u live, %u with title gap\n",
+                  drag.frames, drag.projected, drag.video, drag.gap);
+      std::fflush(stdout);
+      drag = {};
+    }
+  }
   frameNo_++;
   selected.at = presentReturned;
   if (neuralContent_ == neuralviewer::Game) {
     originalPresents_.observe(selected);
     lastGamePictureEdited_ = selected.usesGenerated ? selected.generated.previous.neuralEdited && selected.generated.current.neuralEdited
                                                    : selected.capture.neuralEdited;
+  }
+  if (mediaFirst_ && !roleTraced_ && stereo && (drawsDesktop_ || tune_.weave)) {
+    const char *route = stereo == fullSourcePipe_ ? "full-source" : stereo == mediaWeavePipe_ ? "media" : "desktop";
+    std::fprintf(stderr, "[weave] returning viewer: %s, first stereo pipeline %s\n", drawsDesktop_ ? "desktop" : "video", route);
+    roleTraced_ = true;
   }
   if (presented) {
     *presented = selected;
@@ -2853,15 +3421,27 @@ void VkWeave::uboDelAfinado(uint8_t *dst) const {
 }
 
 /* (v1.18) ShaderBeam (haz.h) */
-bool VkWeave::ponerHaz(const haz::Ajustes &settings, double hzPanel) {
+bool VkWeave::ponerHaz(const haz::Ajustes &settings, double hzPanel, int autoScans) {
   haz::Ajustes a = settings;
-  if (a.followsOutput() && std::isfinite(hzPanel) && hzPanel > 0.0) a.hz = (float)hzPanel;
+  // native_out.frag decodes the woven RGB with this exponent before
+  // encoding HDR10. A different beam gamma produces moving light bands.
+  if (nativeOut_ && (a.modo == haz::Crt || a.automaticBfi())) a.gamma = haz::kExactGamma;
+  const double manual = a.modo == haz::Crt ? haz::manualCrt(hzPanel, a.hz) : a.hz;
+  const int scans = a.puesto && a.followsOutput() && hzPanel >= 30.0 && hzPanel <= 1000.0 ?
+      std::clamp(autoScans, 1, std::max(1, haz::ownRefreshes(hzPanel))) : 1;
+  if (a.followsOutput() && std::isfinite(hzPanel) && hzPanel > 0.0) a.hz = (float)(hzPanel / scans);
   /* (v1.25) the BFI, in whole refreshes. (v1.70) By itself, the Hz are the drive's */
-  const float n = a.followsOutput() ? 1.0f : haz::refrescosDe(a.modo, hzPanel, a.hz);
+  // Simple manual BFI always rounds up to at least two refreshes. Automatic
+  // BFI must also represent waiting (n=1), including the capture gate.
+  const float n = a.automaticBfi() ? (a.puesto && autoScans == 2 && hzPanel >= haz::AutoBfi::minPanel && hzPanel <= 1000.0
+                                        ? haz::refrescosDe(haz::BfiSimple, hzPanel, hzPanel / 2) : 1.0f)
+                  : a.followsOutput() ? (scans == 1 ? 1.0f : haz::refrescosPorCrt(hzPanel, hzPanel / scans))
+                                    : haz::refrescosDe(a.modo, hzPanel, manual);
   const bool antes = hazEncendido();
   if (a == haz_ && n == hazN_ && hzPanel == hazHzPanel_) return false;
   /* the slider is followed at once; only going aside and coming back is little by little */
   if (a.porSiSolo() && haz_.porSiSolo() && a.ganancia != haz_.ganancia && !hazDrive_.aside) hazLuz_ = a.ganancia;
+  if (a.automaticBfi() && (n != hazN_ || !haz_.automaticBfi())) hazCuenta_ = 0;
   haz_ = a;
   hazN_ = n;
   hazHzPanel_ = hzPanel;
@@ -2869,6 +3449,9 @@ bool VkWeave::ponerHaz(const haz::Ajustes &settings, double hzPanel) {
   if (hazEncendido() && haz_.porSiSolo())
     std::printf("[shaderbeam] CRT beam by itself: it goes with the frames that come out, on the panel at %.0f Hz · gain %.2f · scan %d\n", hzPanel,
                 (double)haz_.ganancia, haz_.barrido);
+  else if (hazEncendido() && haz_.automaticBfi())
+    std::printf("[shaderbeam] Automatic BFI · %s · %.3f Hz BFI on a %.3f Hz panel\n",
+                n > 1.0f ? "activo" : "en espera", n > 1.0f ? haz::hzReales(hzPanel, n) : 0.0, hzPanel);
   else if (hazEncendido())
     std::printf("[shaderbeam] %s: CRT a %.1f Hz sobre el panel a %.0f Hz = %.3f refrescos por cuadro%s · ganancia %.2f · "
                 "gamma %.2f · barrido %d\n",
@@ -2911,14 +3494,25 @@ void VkWeave::hazAlUbo(uint8_t *dst) const {
   const float n = hazFijo_ >= 0 ? hazRefrescos() : hazN_;   /* (v1.71) the measurement goes with the nominal one, without nudges */
   haz::Fase f = haz::fase(k, n);
   if (haz_.porSiSolo() && hazFijo_ < 0) f.raster = (float)hazBeam_.phase, f.ciclo = (double)hazBeam_.cycle, f.cicloNuevo = hazBeam_.fresh;   /* (v1.70) */
-  t12[0] = haz_.followsOutput() ? kBeamOutputGain : (float)haz_.modo;
+  const float modulation = hazFijo_ < 0 && haz_.modo == haz::Crt && n > 1.0f ? beamModulation_ : 1.0f;
+  const bool flat = (haz_.followsOutput() && n == 1.0f) || modulation <= 0.0f;
+  t12[0] = flat ? kBeamOutputGain : (float)haz_.modo;
   t12[1] = n;
   t12[2] = f.raster;
   t12[3] = haz_.porSiSolo() && hazFijo_ < 0 ? hazLuz_ : haz_.ganancia;
   /* (v1.70) negative: a plain power, the light adds up exactly. (3.1.2) For every gamma: ShaderBeam's sRGB pair crushed the shadows (haz.h) */
   t13[0] = haz_.porSiSolo() ? -haz::kExactGamma : haz::gammaDelShader(haz_.gamma);
   t13[1] = (float)haz_.barrido;
-  t13[2] = f.cicloNuevo ? 1.0f : 0.0f;   /* simple BFI: each frame's first refresh, lit */
+  // At one refresh per scan the gamma-adjusted gain is a uniform. BFI
+  // still uses this slot for the first (lit) refresh in each group.
+  t13[2] = flat ? haz::factorPlano(haz_, n) : haz_.modo == haz::Crt ? modulation - 1.0f : f.cicloNuevo ? 1.0f : 0.0f;
+  if (haz_.automaticBfi() && hazFijo_ < 0) {
+    const float light = haz::automaticBfiLight(k, n, bfiDepth_);
+    // Partial intensity goes through the existing output-gain shader.
+    // Keep the normal BFI early-out for genuinely black refreshes.
+    if (light > 0.0f) t12[0] = kBeamOutputGain;
+    t13[2] = light == 1.0f ? 1.0f : haz::aPanel(light, haz_.gamma);
+  }
   /* the debug view: 1 + where the test bars are at (one step per CRT refresh) */
   t13[3] = haz_.depura ? 1.0f + haz::corrimientoBarras(f.ciclo) : 0.0f;
   /* (v1.25) and where it goes: the line, the band of the bars and from where they are painted (the panel's hole) */
@@ -2952,7 +3546,7 @@ void VkWeave::pasoFino(VkCommandBuffer cb, VkDescriptorSet set) {
   vkCmdSetViewport(cb, 0, 1, &vp);
   vkCmdSetScissor(cb, 0, 1, &sc);
   vkCmdBeginRendering(cb, &ri);
-  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, refinePipe_ ? refinePipe_ : weavePipe_);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, refinePipe_ ? refinePipe_ : generalPipeline());
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &set, 0, nullptr);
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRendering(cb);
@@ -2978,6 +3572,18 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
   finoEnUso_ = !copiaPura && cantosFinos_ && convOn_ && depthUsable_ && asegurarFino(pw_, ph_);
   if (scene_[0] == 13.0f) ensureSaver(pw_, ph_);
   fillUbo(uboData_);
+  const bool withEffects = efectosEnPantalla_ && !keep_.empty() && keep_.back().gen == efectosGen_ && efectos_.vistaSalida();
+  const bool liveDesktop = seeReady() && scene_[0] == 0.0f && videoPicture_ && videoPicture_ == videoUploaded_.lock() &&
+                           steadyNow() - videoPicture_->at <= 0.25;
+  if (seeReady()) {
+    memcpy(uboData_ + kOffDrag, seeRects_.data(), sizeof seeRects_);
+    memcpy(uboData_ + kOffSlit, seeFrame_->slit.data(), 16);
+    ((float *)(uboData_+kOffGazeTilt))[2] = scene_[0]==0 && glassPicture_ && seeFrame_->tintCount &&
+        glassPicture_==glassUploaded_.lock() ? 1.0f : 0.0f;
+    float *params = (float *)(uboData_ + kOffSeeThrough);
+    params[0] = seeThroughAmount(), params[1] = withEffects && effectsSplit_ ? 1.0f : 0.0f, params[2] = liveDesktop ? 1.0f : 0.0f;
+    params[3] = (float)seeFrame_->h;
+  }
   if (copiaPura) {
     /* the shader's copy pass outputs the source as it is, without the lens's field or weave: that way one sees whether a
        flat frame comes from the incoming image or from the weave's computations */
@@ -3005,7 +3611,7 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
 
   VkImageView srcView = keep_.empty() ? black_.view : keep_.back().img.view;
   /* (v1.18) with the effects already run on this source, the capture comes out like the screen: with them */
-  if (efectosEnPantalla_ && !keep_.empty() && keep_.back().gen == efectosGen_ && efectos_.vistaSalida()) srcView = efectos_.vistaSalida();
+  if (withEffects) srcView = efectos_.vistaSalida();
   VkDescriptorSet wset = ok ? newSet(srcSetLay_) : VK_NULL_HANDLE;
   VkDescriptorSet hset = ok ? newSet(hudSetLay_) : VK_NULL_HANDLE;
   if (ok && (!wset || !hset)) {
@@ -3024,12 +3630,18 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
       if (err && err->empty()) *err = "el charco de descriptores no da para el pase de afinado";
       ok = false;
     } else {
-      writeWeaveSet(wsetPre, uboPre, {srcView});
+      writeWeaveSet(wsetPre, uboPre, {srcView, VK_NULL_HANDLE, VK_NULL_HANDLE, false, VK_NULL_HANDLE, false,
+                                      VK_NULL_HANDLE, seeReady() ? seeMap_.view : VK_NULL_HANDLE});
     }
     finoFirma_.clear();   /* what is left in the image belongs to this loose frame: the next real one repaints it */
   }
   if (ok) {
-    writeWeaveSet(wset, ubo, {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, VK_NULL_HANDLE, false, srcView});
+    writeWeaveSet(wset, ubo, {srcView, finoEnUso_ ? fino_.view : VK_NULL_HANDLE, VK_NULL_HANDLE, false, srcView, false,
+                               seeReady() ? seeView_ : VK_NULL_HANDLE, seeReady() ? seeMap_.view : VK_NULL_HANDLE,
+                               seeReady() && withEffects && effectsSplit_ ? seeSplit_.average() : VK_NULL_HANDLE, false,
+                               liveDesktop ? seeVideo_.view : VK_NULL_HANDLE,
+                               seeReady() && scene_[0] == 0.0f && glassPicture_ && glassPicture_ == glassUploaded_.lock()
+                                   ? seeGlass_.view : VK_NULL_HANDLE});
     writeHudSet(hset, atlas_.view);
   }
 
@@ -3062,7 +3674,8 @@ bool VkWeave::grab(std::vector<uint8_t> &out, std::string *err, bool copiaPura) 
     vkCmdSetScissor(cb, 0, 1, &scis);
 
     vkCmdBeginRendering(cb, &ri);
-    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, copiaPura ? weavePipe_ : stereoPipeline());
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, copiaPura || (drawsDesktop_ && seeReady() && seeFrame_->slit[2] > seeFrame_->slit[0])
+                        ? generalPipeline() : stereoPipeline());
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &wset, 0, nullptr);
     vkCmdDraw(cb, 3, 1, 0, 0);
     vkCmdEndRendering(cb);
@@ -3329,7 +3942,7 @@ void VkWeave::grabarPaseChico(VkCommandBuffer cb) {
   vkCmdSetViewport(cb, 0, 1, &vpc);
   vkCmdSetScissor(cb, 0, 1, &scis);
   vkCmdBeginRendering(cb, &ri);
-  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weavePipe_);
+  vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, generalPipeline());
   vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, weaveLay_, 0, 1, &smallSet_, 0, nullptr);
   vkCmdDraw(cb, 3, 1, 0, 0);
   vkCmdEndRendering(cb);
@@ -3712,4 +4325,135 @@ bool VkWeave::setSaliencia(const uint8_t *s, int lado, std::string *err) {
   barrier(cb, sal_.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL, VK_ACCESS_TRANSFER_WRITE_BIT,
           VK_ACCESS_SHADER_READ_BIT);
   return dev_->endOneTime(cb, err);
+}
+
+/* A Guesthouse VM's frame (guesthouse_mirror_vk.h): its slot imported as a udmabuf or from host memory, a staging copy of it,
+   or on the VM's own card the slot's buffer as an image (copied as sourceFromDma copies a compositor's). A picture of another
+   shape than the output is copied into a canvas of the output's shape, centred, with black bars (src/guesthouse_link.h
+   fitCanvas), so the weave, which samples the source over the whole output, shows it whole and unstretched. The images follow
+   sourceFromMemoria's (the next source used again when its size matches, then the spare one), but only images whose view says
+   the same of the fourth byte are taken: an XR24 frame leaves it undefined, and its view reads it as 1 */
+VkWeave::MemoryUpload VkWeave::sourceFromBuffer(const BufferFrame &f, std::string *err) {
+  const auto refuse = [&](const char *why) {
+    if (err) *err = why;
+    return MemoryUpload::Failed;
+  };
+  /* the image is the canvas: the picture, or larger with the picture at (atX, atY) and black around it (the output's shape) */
+  const int cw = f.canvasW ? (int)std::min<uint32_t>(f.canvasW, 32768) : f.w, ch = f.canvasH ? (int)std::min<uint32_t>(f.canvasH, 32768) : f.h;
+  if (!dev_ || (!f.buffer == !f.image) || !f.cmd || !f.done || f.w <= 0 || f.h <= 0 || f.offset % 4 != 0 ||
+      (f.rowPixels != 0 && f.rowPixels < (uint32_t)f.w) || (int64_t)f.atX + f.w > cw || (int64_t)f.atY + f.h > ch)
+    return refuse("Invalid frame in a buffer");
+  const bool padded = cw != f.w || ch != f.h;
+  if (f.format != VK_FORMAT_B8G8R8A8_UNORM && f.format != VK_FORMAT_R8G8B8A8_UNORM)
+    return refuse("A frame in a buffer is not B8G8R8A8_UNORM or R8G8B8A8_UNORM");
+  const auto &extensions = dev_->deviceExtensions();
+  if (f.foreign && std::find(extensions.begin(), extensions.end(), VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME) == extensions.end())
+    return refuse("VK_EXT_queue_family_foreign is disabled");
+  const VkDevice device = dev_->device();
+  const auto same = [&](const VkImg &img, VkFormat tag) { return tag == f.format && img.opaque == f.opaque && img.w == cw && img.h == ch; };
+  const bool reuseNext = same(next_, nextMemoryFormat_);
+  const bool reuseSpare = !reuseNext && same(spareMemorySource_, spareMemoryFormat_);
+  VkImg img{};
+  if (reuseNext) {
+    img = next_;
+  } else if (reuseSpare) {
+    img = spareMemorySource_;
+  } else {
+    if (!dev_->createImage(cw, ch, f.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, img, err)) {
+      dev_->destroyImg(img);
+      return MemoryUpload::Failed;
+    }
+    if (f.opaque) {
+      VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+      vi.image = img.img;
+      vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+      vi.format = f.format;
+      vi.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_ONE};
+      vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+      VkImageView opaque = VK_NULL_HANDLE;
+      const VkResult made = vkCreateImageView(device, &vi, nullptr, &opaque);
+      if (made != VK_SUCCESS) {
+        dev_->destroyImg(img);
+        if (err) *err = std::string("The opaque view of a frame in a buffer: ") + vkResultName(made);
+        return MemoryUpload::Failed;
+      }
+      vkDestroyImageView(device, img.view, nullptr);
+      img.view = opaque, img.opaque = true;
+    }
+  }
+  const auto fail = [&](const char *step, VkResult result) {
+    if (!reuseNext && !reuseSpare) dev_->destroyImg(img);
+    if (err) *err = std::string(step) + ": " + vkResultName(result);
+    return MemoryUpload::Failed;
+  };
+  VkCommandBuffer cb = f.cmd;
+  VkResult result = vkResetCommandBuffer(cb, 0);
+  if (result != VK_SUCCESS) return fail("Resetting a buffer frame's copy", result);
+  VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+  begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+  result = vkBeginCommandBuffer(cb, &begin);
+  if (result != VK_SUCCESS) return fail("Beginning a buffer frame's copy", result);
+  if (reuseNext || reuseSpare)
+    barrier(cb, img.img, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+  else
+    barrier(cb, img.img, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+  if (padded) {   /* the bars: black and opaque, then the picture over them */
+    const VkClearColorValue black{{0.0f, 0.0f, 0.0f, 1.0f}};
+    const VkImageSubresourceRange whole{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    vkCmdClearColorImage(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &whole);
+    barrier(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT);
+  }
+  /* what another card or the VM's own work wrote is taken from outside this device for the copy and given back after it */
+  VkBufferMemoryBarrier own{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+  own.buffer = f.buffer, own.offset = 0, own.size = VK_WHOLE_SIZE;
+  VkImageMemoryBarrier ownImage{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+  ownImage.image = f.image, ownImage.oldLayout = ownImage.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+  ownImage.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  const auto ownership = [&](bool acquire) {
+    const uint32_t from = acquire ? VK_QUEUE_FAMILY_FOREIGN_EXT : dev_->queueFamily();
+    const uint32_t to = acquire ? dev_->queueFamily() : VK_QUEUE_FAMILY_FOREIGN_EXT;
+    const VkAccessFlags srcAccess = acquire ? 0 : VK_ACCESS_TRANSFER_READ_BIT, dstAccess = acquire ? VK_ACCESS_TRANSFER_READ_BIT : 0;
+    own.srcQueueFamilyIndex = ownImage.srcQueueFamilyIndex = from;
+    own.dstQueueFamilyIndex = ownImage.dstQueueFamilyIndex = to;
+    own.srcAccessMask = ownImage.srcAccessMask = srcAccess;
+    own.dstAccessMask = ownImage.dstAccessMask = dstAccess;
+    vkCmdPipelineBarrier(cb, acquire ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         acquire ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr,
+                         f.buffer ? 1 : 0, &own, f.image ? 1 : 0, &ownImage);
+  };
+  if (f.foreign) ownership(true);
+  if (f.image) {
+    VkImageCopy copy{};
+    copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    copy.dstOffset = {(int32_t)f.atX, (int32_t)f.atY, 0};
+    copy.extent = {(uint32_t)f.w, (uint32_t)f.h, 1};
+    vkCmdCopyImage(cb, f.image, VK_IMAGE_LAYOUT_GENERAL, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+  } else {
+    VkBufferImageCopy reg{};
+    reg.bufferOffset = f.offset;
+    reg.bufferRowLength = f.rowPixels;
+    reg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    reg.imageOffset = {(int32_t)f.atX, (int32_t)f.atY, 0};
+    reg.imageExtent = {(uint32_t)f.w, (uint32_t)f.h, 1};
+    vkCmdCopyBufferToImage(cb, f.buffer, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &reg);
+  }
+  if (f.foreign) ownership(false);
+  barrier(cb, img.img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+          VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+  result = vkEndCommandBuffer(cb);
+  if (result != VK_SUCCESS) return fail("Recording a buffer frame's copy", result);
+  VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+  submit.commandBufferCount = 1;
+  submit.pCommandBuffers = &cb;
+  // Drawing and frame generation use this same queue, so their reads follow the copy without a CPU wait.
+  result = vkQueueSubmit(dev_->queue(), 1, &submit, f.done);
+  if (result != VK_SUCCESS) return fail("Submitting a buffer frame's copy", result);
+  if (reuseSpare) {
+    spareMemorySource_ = {};
+    spareMemoryFormat_ = VK_FORMAT_UNDEFINED;
+  }
+  replaceSource(img, f.format);
+  return MemoryUpload::Queued;
 }

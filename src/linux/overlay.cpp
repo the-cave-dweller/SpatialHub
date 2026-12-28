@@ -9,6 +9,8 @@
    (vkui.cpp) are reused, so the card is identical to the one seen inside the viewer. Each square of the interface is an
    aligned rectangle that multiplies its colour by an atlas mask, so the rasteriser needed is four lines. */
 #include "overlay.h"
+#include "game_intro.h"
+#include "headshare.h"
 #include "column_pointer.h"
 #include "attract.h"
 #include "attract_gl.h"
@@ -201,6 +203,7 @@ void paintTrace(const char *fmt, ...) {
 
 struct Overlay::Impl {
   struct Bloque;
+  bool introOnly = false;
   /* protocols */
   wl_display *dpy = nullptr;
   wl_registry *registry = nullptr;
@@ -291,6 +294,7 @@ struct Overlay::Impl {
   wl_surface *surf = nullptr;
   zwlr_layer_surface_v1 *layer = nullptr;
   std::string pendingPadFrameViewer;
+  bool pendingPadGuide = false;
   wl_callback *padFrameMapped = nullptr;
   wl_surface *padWindowAnchor = nullptr;
   wl_subsurface *padWindowSubsurface = nullptr;
@@ -796,16 +800,17 @@ struct Overlay::Impl {
   void restGivesMouse() {
     if (!restMouse) return;
     restMouse = false;
-    if (ratonDentro) hud.setMouse((float)ratonX, (float)ratonY);
+    if (ratonDentro) hud.restoreMouse((float)ratonX, (float)ratonY);
     firmaVista = -1;
     cursorEsquina = cursorBarra = false, cursorShape = 0;
     if (pointerIn && !ratonEnVelo) ponCursor(serialPuntero);
   }
   /* they go back; from now on the mouse is the panel's again */
   void restOut() {
-    touched = clockNow();
+    const double now = clockNow();
+    if (!carousel) touched = now;
     if (rest.phase != attract::Rest::Entering && rest.phase != attract::Rest::On) return;
-    rest.wake(touched);
+    rest.wake(now);
     restGivesMouse();
     if (restLayer && restSurf && comp) {
       wl_region *none = wl_compositor_create_region(comp);
@@ -817,6 +822,12 @@ struct Overlay::Impl {
   /* outside the callbacks: what has gone is taken away */
   void restTick() {
     if (restRules() && elegido && elegido->anchoLog > 0 && (elegido->anchoLog != restW || elegido->altoLog != restH)) restOut();   /* the monitor's scale or mode has changed */
+    // A hidden subsurface can stop getting frame callbacks during the fade. Release it on
+    // the panel clock too, so the next controller visit can create a fresh carousel.
+    if (restSurf && rest.phase == attract::Rest::Leaving) {
+      const double now = clockNow();
+      rest.step(now, now, 0.0, false);
+    }
     if (!restSurf || rest.shown()) return;
     restGivesMouse();
     if (restFrames > 1) {
@@ -837,8 +848,8 @@ struct Overlay::Impl {
     if (restLayer) zwlr_layer_surface_v1_destroy(restLayer);
     if (restSurf) wl_surface_destroy(restSurf);
     restSub = nullptr, restLayer = nullptr, restSurf = nullptr, restHere = false, restDrawn = -1.0;
+    if (!carousel) touched = clockNow();  // Closing a controller view is not mouse input.
     carousel = false, carLabel = AttractGl::Cover{};
-    touched = clockNow();
     if (dpy) wl_display_flush(dpy);
   }
   static const struct zwlr_layer_surface_v1_listener veloListener;
@@ -1191,13 +1202,16 @@ struct Overlay::Impl {
     }
     wl_surface_commit(surf);
     if (padWindowAnchor) wl_surface_commit(padWindowAnchor);
-    if (!pendingPadFrameViewer.empty() && !padFrameMapped) {
+    if ((!pendingPadFrameViewer.empty() || pendingPadGuide) && !padFrameMapped) {
       // KWin can identify the layer window after it processes the first mapped buffer.
       static const wl_callback_listener mapped = {[](void *data, wl_callback *callback, uint32_t) {
         auto &s = *static_cast<Impl *>(data);
         wl_callback_destroy(callback);
         s.padFrameMapped = nullptr;
-        std::thread(WindowMonitor::stackCapturedPadFrame, std::exchange(s.pendingPadFrameViewer, {})).detach();
+        if (std::exchange(s.pendingPadGuide, false))
+          std::thread(WindowMonitor::excludePadGuide, s.supAncho, s.supAlto).detach();
+        else if (!s.pendingPadFrameViewer.empty())
+          std::thread(WindowMonitor::stackCapturedPadFrame, std::exchange(s.pendingPadFrameViewer, {})).detach();
       }};
       padFrameMapped = wl_display_sync(dpy);
       if (padFrameMapped) wl_callback_add_listener(padFrameMapped, &mapped, this);
@@ -1271,7 +1285,12 @@ struct Overlay::Impl {
     const bool passive = !hud.state().passiveNotice.empty() || hud.state().padLauncher.visible || desktopDepth || hud.state().padDeskHints ||
                          hud.state().padGameGuide != pad::GameGuideView::Hidden;
     int caja[4] = {0, 0, 0, 0};
-    if (!passive && tarjetaPuesta && hud.flotanteBounds(&ax, &ay, &aw, &ah)) {
+    if (tarjetaPuesta && hud.state().padLauncher.visible && hud.state().dashboard.console) {
+      caja[2] = supAncho;
+      caja[3] = supAlto;
+    } else if (tarjetaPuesta && ((hud.state().padLauncher.visible && !hud.state().padLauncher.pulse &&
+               hud.state().dashboard.acceptsPointer() && hud.askBounds(&ax, &ay, &aw, &ah)) ||
+               (!passive && hud.flotanteBounds(&ax, &ay, &aw, &ah)))) {
       caja[0] = (int)std::floor((ax - (float)ox) / e);
       caja[1] = (int)std::floor((ay - (float)oy) / e);
       caja[2] = (int)std::ceil(aw / e);
@@ -2113,7 +2132,7 @@ struct Overlay::Impl {
     s->supX = wl_fixed_to_double(sx), s->supY = wl_fixed_to_double(sy);   /* (3.1) a press right after entering takes the window from here */
     s->ratonX = s->ox + wl_fixed_to_double(sx) * s->escala;
     s->ratonY = s->oy + wl_fixed_to_double(sy) * s->escala;
-    s->hud.setMouse((float)s->ratonX, (float)s->ratonY);
+    s->hud.restoreMouse((float)s->ratonX, (float)s->ratonY);
     s->updatePadWindowHover();
   }
   static void ptrLeave(void *data, wl_pointer *, uint32_t, wl_surface *sobre) {
@@ -2288,6 +2307,16 @@ struct Overlay::Impl {
     if (hud.ratonVivo((float)ratonX, (float)ratonY)) sucio = true;
     if (hud.stripSide()) sucio = true;   /* (v1.77) the strip changes side: the margins and the header are all the same hit */
   }
+  void panelContext() {
+    const auto &lib = hud.state().library;
+    if (lib.shelfMenu) {
+      golpes.push_back({Hud::HitPanelItem,lib.row,desktophome::Dismiss,0,true});
+      return;
+    }
+    desktophome::ShelfPoint point;
+    const int row = hud.shelfAt(float(ratonX),float(ratonY),point);
+    if (row >= 0) golpes.push_back({Hud::HitShelfMenu,row,0,0,true,point});
+  }
   void panelBoton(bool apretado) {
     int &arrastrando = hud.state().arrastrando;
     if (!apretado) {
@@ -2433,7 +2462,7 @@ struct Overlay::Impl {
       tilePressed = sub, tileX = ratonX;
       return;
     }
-    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack || h == Hud::HitPanelPage || h == Hud::HitPanelDebugView) {   /* (v1.76, v1.77; 2.2 the pages' buttons; 3.1 the 3D page's debug view) */
+    if (h == Hud::HitPanelEdge || h == Hud::HitPanelBack || h == Hud::HitPanelPage || h == Hud::HitShelfTurn || h == Hud::HitPanelDebugView) {   /* (v1.76, v1.77; 2.2 the pages' buttons; 3.1 the 3D page's debug view) */
       golpes.push_back({(int)h, -1, sub, 0.0f, true});
       sucio = true;
       return;
@@ -2484,8 +2513,8 @@ struct Overlay::Impl {
     }
     /* the header's buttons too (the globe, its list and the update arrow never reached the panel's loop; the pin is from
        the experimental branch), and any other click with the language list open, which closes it */
-    if (h == Hud::HitPanelCerrar || h == Hud::HitPanelPestana || h == Hud::HitPanelItem || h == Hud::HitPanelIdioma ||
-        h == Hud::HitPanelIdiomaOpcion || h == Hud::HitPanelActualizar || h == Hud::HitPanelFijar || h == Hud::HitPanelPinPestana || h == Hud::HitPanelError || h == Hud::HitPanelPantalla || h == Hud::HitPanelFull3d || h == Hud::HitPanelPuerto3D ||
+    if (h == Hud::HitPanelConsole || h == Hud::HitPanelKey || h == Hud::HitPanelCerrar || h == Hud::HitPanelPestana || h == Hud::HitPanelItem || h == Hud::HitPanelIdioma ||
+        h == Hud::HitPanelIdiomaOpcion || h == Hud::HitPanelActualizar || h == Hud::HitPanelFijar || h == Hud::HitPanelPinPestana || h == Hud::HitPanelStore || h == Hud::HitPanelStoreSync || h == Hud::HitPanelError || h == Hud::HitPanelPantalla || h == Hud::HitPanelFull3d || h == Hud::HitPanelPuerto3D ||
         h == Hud::HitPanelModoRed || h == Hud::HitPanelTesela ||   /* (v1.16) the new panel's small tiles */
         h == Hud::HitPanel2D || h == Hud::HitPanelShaderHub || h == Hud::HitPanelUnpin || h == Hud::HitPanelWindowMode ||   /* (3.1) the 2D mode's switch under the monitor's chip; a tab's ✕ */
         (h == Hud::HitPanelEspera && sub < 2) ||   /* (3.1) the covers' wait: its arrows */
@@ -2623,8 +2652,22 @@ struct Overlay::Impl {
       }
       return;
     }
+    if (s->tarjetaPuesta && s->hud.state().padLauncher.visible && !s->hud.state().padLauncher.pulse && s->hud.state().dashboard.acceptsPointer()) {
+      if (estado == WL_POINTER_BUTTON_STATE_RELEASED && s->ratonDentro) {
+        int item = -1;
+        if (boton == BTN_RIGHT)
+          s->golpes.push_back({Hud::HitConsoleKey, pad::B, 0, 0.f, true});
+        else if (boton == BTN_LEFT) {
+          const auto hit = s->hud.hitDetalle(s->ratonX, s->ratonY, &item, nullptr, nullptr);
+          if (hit != Hud::HitNone) s->golpes.push_back({hit, item, 0, 0.f, true});
+        }
+      }
+      return;
+    }
     if (s->tarjetaPuesta && s->hud.state().panel) {
       if (boton == BTN_LEFT) s->panelBoton(estado == WL_POINTER_BUTTON_STATE_PRESSED);
+      else if (boton == BTN_RIGHT && estado == WL_POINTER_BUTTON_STATE_PRESSED && s->ratonDentro)
+        s->panelContext();
       return;
     }
     if (boton != BTN_LEFT || estado != WL_POINTER_BUTTON_STATE_PRESSED || !s->tarjetaPuesta) return;
@@ -2653,7 +2696,21 @@ struct Overlay::Impl {
       s->restOut();
       return;
     }
-    if (!s->tarjetaPuesta || !s->hud.state().panel || eje != 0 || s->ratonEnVelo) return;
+    const auto &board = s->hud.state().dashboard;
+    if (s->tarjetaPuesta && s->hud.state().padLauncher.visible && !s->hud.state().padLauncher.pulse &&
+        board.acceptsPointer() && board.browsing() && !board.confirming && !board.picking() && s->ratonDentro && eje == 0 && v) {
+      const auto key = board.listView ? (v > 0 ? pad::Down : pad::Up) : (v > 0 ? pad::Right : pad::Left);
+      s->golpes.push_back({Hud::HitConsoleKey, key, 0, 0.f, true});
+      return;
+    }
+    // A sideways wheel or two fingers across the favourites row turn it too.
+    if (eje == 1 && s->tarjetaPuesta && s->hud.state().panel && !s->ratonEnVelo && !s->hud.state().library.modal() &&
+        s->hud.shelfWheel((float)wl_fixed_to_double(v) * 2.5f)) {
+      s->firmaVista = -1;
+      s->sucio = true;
+      return;
+    }
+    if (!s->tarjetaPuesta || !s->hud.state().panel || eje != 0 || s->ratonEnVelo || s->hud.state().library.modal()) return;
     {   /* (3.1) the wheel over the covers' wait (Juegos' footer) changes it instead of scrolling the list: up, more */
       int item = -1, sub = 0;
       float fr = 0.0f;
@@ -2741,6 +2798,8 @@ struct Overlay::Impl {
     if (!leeTeclaXkb(s->xkbMapa, s->xkbEstado, s->compose, kc, combo, texto)) return;
     s->ponTecla(combo, texto);
     /* the one held down repeats (as the compositor says) */
+    // A held Enter must not also confirm launching a game.
+    if (s->hud.state().dashboard.console && combo != "Left" && combo != "Right" && combo != "Up" && combo != "Down") return;
     if (s->repRitmo > 0 && xkb_keymap_key_repeats(s->xkbMapa, kc)) {
       s->repTecla = tecla, s->repCombo = combo, s->repTexto = texto;
       s->repSiguiente = ahoraSeg() + (double)s->repEspera / 1000.0;
@@ -2861,7 +2920,7 @@ bool Overlay::open(std::string *err) {
     if (err) *err = "no se conoció el tamaño de ningún monitor";
     return false;
   }
-  if (d->beamAlpha) return true;
+  if (d->beamAlpha || d->introOnly) return true;
   d->surf = wl_compositor_create_surface(d->comp);
 #ifdef HAVE_FRACTIONAL_SCALE
   if (d->escalaMgr) {
@@ -2875,6 +2934,110 @@ bool Overlay::open(std::string *err) {
   d->atlasListo = d->hud.buildAtlas(&e);
   if (!d->atlasListo && err) *err = "la interfaz saldrá sin texto: " + e;
   return true;
+}
+
+bool Overlay::showGameIntro(const std::string &output, const gameintro::Cover &art, const std::string &title,
+                            bool animate, bool track, const std::atomic<bool> &cancelled) {
+  if (output.empty() || cancelled) return false;
+  Overlay overlay;
+  Impl &s = *overlay.d;
+  s.introOnly = true;
+  s.pistaMonitor = output;
+  if (!overlay.open()) return false;
+  Impl::Monitor *monitor = nullptr;
+  for (auto *m : s.monitores)
+    if (m->vivo && m->obj && m->nombre == output) monitor = m;
+  // A disconnected or renamed output must never fall back to the other one.
+  if (!monitor || cancelled) return false;
+  bool scale = false;
+#ifdef HAVE_FRACTIONAL_SCALE
+  scale = s.viewporter != nullptr;
+#endif
+  int width = monitor->anchoLog, height = monitor->altoLog;
+  if (width <= 0 || height <= 0) {
+    const int factor = std::max(1,monitor->escala);
+    width = (monitor->modeW > 0 ? monitor->modeW : monitor->anchoFis) / factor;
+    height = (monitor->modeH > 0 ? monitor->modeH : monitor->altoFis) / factor;
+    if (monitor->transformacion & 1u) std::swap(width,height);
+  }
+  const auto card = gameintro::compose(art, title, width, height, scale);
+  if (card.pixels.empty() || cancelled) return false;
+
+  struct State { bool ready = false, closed = false; } state;
+  static const zwlr_layer_surface_v1_listener listener = {
+    [](void *data, zwlr_layer_surface_v1 *layer, uint32_t serial, uint32_t, uint32_t) {
+      zwlr_layer_surface_v1_ack_configure(layer, serial);
+      static_cast<State *>(data)->ready = true;
+    },
+    [](void *data, zwlr_layer_surface_v1 *) { static_cast<State *>(data)->closed = true; }
+  };
+  auto *surface = wl_compositor_create_surface(s.comp);
+  if (!surface) return false;
+  auto *layer = zwlr_layer_shell_v1_get_layer_surface(s.shell, surface, monitor->obj,
+      ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "spatialhub-game-intro");
+  auto *empty = wl_compositor_create_region(s.comp);
+  if (!layer || !empty) {
+    if (layer) zwlr_layer_surface_v1_destroy(layer);
+    if (empty) wl_region_destroy(empty);
+    wl_surface_destroy(surface);
+    return false;
+  }
+  wl_surface_set_input_region(surface, empty);
+  wl_region_destroy(empty);
+  zwlr_layer_surface_v1_add_listener(layer, &listener, &state);
+  zwlr_layer_surface_v1_set_keyboard_interactivity(layer, 0);
+  zwlr_layer_surface_v1_set_exclusive_zone(layer, -1);
+  zwlr_layer_surface_v1_set_anchor(layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT);
+  zwlr_layer_surface_v1_set_size(layer, card.logicalW, card.logicalH);
+  zwlr_layer_surface_v1_set_margin(layer, 0, 0, 10, 12);
+#ifdef HAVE_FRACTIONAL_SCALE
+  wp_viewport *viewport = scale ? wp_viewporter_get_viewport(s.viewporter, surface) : nullptr;
+  if (viewport) wp_viewport_set_destination(viewport, card.logicalW, card.logicalH);
+#endif
+  wl_surface_commit(surface);
+  std::vector<Impl::Bloque *> buffers;
+  gameintro::Motion motion;
+  const double opened = Impl::ahoraSeg();
+  double start = -1., next = 0.;
+  bool shown = false;
+  while (!cancelled && monitor->vivo && !state.closed) {
+    const double now = Impl::ahoraSeg();
+    if (!state.ready && now-opened > 1.5) break;
+    if (state.ready && start < 0.) start = now;
+    if (start >= 0. && now-start >= gameintro::duration) break;
+    if (state.ready && (!shown || (animate && now >= next))) {
+      Impl::Bloque *buffer = nullptr;
+      for (auto *b : buffers) if (b->libre) { buffer = b; break; }
+      if (!buffer && buffers.size() < 2) {
+        buffer = Impl::nuevoBloque(s.shm,card.w,card.h,nullptr);
+        if (!buffer) break;
+        buffers.push_back(buffer);
+      }
+      if (buffer) {
+        headshare::Pose pose;
+        const bool seen = animate && track && headshare::read(pose, .22) && pose.seen &&
+            std::isfinite(pose.cm[0]) && std::isfinite(pose.cm[1]) && std::isfinite(pose.cm[2]) && pose.cm[2]>0;
+        motion.update(now-start,animate,seen,pose.cm);
+        gameintro::render(card, reinterpret_cast<uint32_t *>(buffer->mapa), motion);
+        buffer->libre = false;
+        wl_surface_attach(surface,buffer->buf,0,0);
+        wl_surface_damage(surface,0,0,card.logicalW,card.logicalH);
+        wl_surface_commit(surface);
+        shown = true;
+      }
+      next = now + 1./40.;
+    }
+    const int wait = !shown || !animate ? 40 : std::clamp(int(std::ceil(1000.*(next-Impl::ahoraSeg()))),1,26);
+    if (overlay.waitAndDispatch(wait) < 0) break;
+  }
+#ifdef HAVE_FRACTIONAL_SCALE
+  if (viewport) wp_viewport_destroy(viewport);
+#endif
+  zwlr_layer_surface_v1_destroy(layer);
+  wl_surface_destroy(surface);
+  for (auto *buffer : buffers) Impl::freeBlock(buffer);
+  wl_display_flush(s.dpy);
+  return shown;
 }
 
 void Overlay::setPantalla(const std::string &pista) {
@@ -3009,7 +3172,7 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   zwlr_layer_surface_v1_set_anchor(s.layer, anchor);
   zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
   /* Let KWin place the launcher above any reserved space, like the controller hints. */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !fullDepth && !sideGuide &&
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !s.hud.state().dashboard.console && !fullDepth && !sideGuide &&
       (passive || s.hud.state().compactDepthCard) ? 0 : -1);
   if (passive) zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);
@@ -3125,8 +3288,9 @@ bool Overlay::showPadWindowFrame(const padframe::Layout &frame, bool flat, const
   return true;
 }
 
-void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed) {
+void Overlay::showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed, bool capturedOutput) {
   if (!d) return;
+  if (!d->layer && capturedOutput) d->pendingPadGuide = true;
   const bool sameRows = askVisible() && d->hud.state().padDeskHints && d->hud.state().padDeskKeyboard == keyboard &&
                         d->hud.state().padDeskVideo == video && d->hud.state().padDeskYoutube == youtube;
   d->hud.state().padDeskHints = true;
@@ -3565,7 +3729,8 @@ void Overlay::ratonPrueba(int que, float x, float y) {
     d->ratonY = y * d->hud.scale();
     d->hud.setMouse((float)d->ratonX, (float)d->ratonY);
   }
-  if (que == 1) d->panelBoton(true);
+  if (que == 2) d->panelContext();
+  else if (que == 1) d->panelBoton(true);
   else if (que == 0) d->panelMovimiento();
   else d->panelBoton(false);
 }
@@ -3813,6 +3978,18 @@ bool Overlay::dumpPng(const std::string &ruta, std::string *err) {
     return false;
   }
   return true;
+}
+
+std::vector<std::pair<std::string, std::string>> Overlay::namedOutputs() const {
+  std::vector<std::pair<std::string, std::string>> result;
+  if (d) for (const auto *m : d->monitores) {
+    if (!m->vivo || !m->obj || m->nombre.empty()) continue;
+    std::string label = m->modelo;
+    if (m->modeW > 0 && m->modeH > 0)
+      label += (label.empty() ? "" : "   ·   ") + std::to_string(m->modeW) + " × " + std::to_string(m->modeH);
+    result.emplace_back(m->nombre, label);
+  }
+  return result;
 }
 
 std::vector<std::string> Overlay::pantallas() const {

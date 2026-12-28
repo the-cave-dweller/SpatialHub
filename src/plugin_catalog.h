@@ -37,6 +37,7 @@
 
 #include "../include/spatialhub/plugin.h"
 #include "config_dir.h"
+#include "forge_presence.h"
 
 namespace plugins {
 
@@ -152,6 +153,8 @@ inline Manifest parseManifest(const std::string &text) {
       for (const std::string &w : words(v)) m.commands.push_back(w);
     else m.other[k] = v;
   }
+  // Desktop control and access to the depth map require an explicit choice.
+  if (m.other.count("desktop_adapter") || m.other.count("depth_observer")) m.enabledByDefault = false;
   if (m.stage.empty() && !m.viewer.empty()) m.stage = "frame";   /* the neural plugin's viewer module, which says no stage */
   return m;
 }
@@ -254,6 +257,20 @@ inline bool setChoice(const std::string &id, const Choice &c) {
 }
 
 /* ---------------------------------------------------------------- where the host runs: does a plugin apply here? */
+// Keep the actual desktop identity. Distribution prefixes may precede it.
+inline std::string desktopId() {
+  std::string value = envOr("XDG_CURRENT_DESKTOP", "");
+  std::transform(value.begin(), value.end(), value.begin(), [](unsigned char c) { return std::tolower(c); });
+  std::string first, item;
+  std::istringstream names(value);
+  while (std::getline(names, item, ':')) {
+    item = trim(item);
+    if (item == "kde" || item == "plasma") return "kde";
+    if (item == "gnome") return "gnome";
+    if (first.empty()) first = item;
+  }
+  return first;
+}
 struct Facts {
   bool monitor3d = false;        /* a 3D monitor is connected */
   bool monitor2d = true;         /* an ordinary one */
@@ -288,12 +305,20 @@ inline bool neuralCardHere() {
   return found;
 }
 
+inline bool inPath(const std::string &name);
+inline bool hasTool(const std::string &name) {
+  return !name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-") == std::string::npos &&
+         name != "." && name != ".." && inPath(name);
+}
 /* the first requirement that is not met, or "" (all are) */
 inline std::string unmet(const Manifest &m, const Facts &f) {
+  if (m.other.count("desktop_adapter") && m.other.count("desktop_target") && m.other.at("desktop_target") != f.desktop)
+    return "desktop:" + m.other.at("desktop_target");
   if (m.display == "3d" && !f.monitor3d) return "display:3d";
   if (m.display == "2d" && !f.monitor2d) return "display:2d";
   for (const std::string &r : m.requires_) {
-    const bool ok = r == "desktop:kde"       ? f.desktop == "kde"
+    const bool ok = r.rfind("desktop:", 0) == 0 ? !f.desktop.empty() && f.desktop == r.substr(8)
+                    : r.rfind("tool:", 0) == 0 ? hasTool(r.substr(5))
                     : r == "session:wayland" ? f.wayland
                     : r == "layer"           ? f.layer
                     : r == "viewer"          ? f.viewer
@@ -410,12 +435,11 @@ inline std::vector<Entry> builtinEntries() {
     n.homepage = "https://github.com/the-cave-dweller/spatialhub-neural", n.package = "spatialhub-neural";
     n.requires_ = {"gpu:rtx40"}, n.enabledByDefault = false;   /* (3.0.12) RTX 40 or newer (neuralCardHere), not only NVIDIA */
     n.releaseRepo = "the-cave-dweller/spatialhub-neural";
-    n.downloadHow = "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh";   /* neuralown::kInstallCommand */
+    n.downloadHow = "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | SPATIALHUB_PLUGIN_HOST_QUERY=1 sh";   /* neuralown::kInstallCommand */
   }
   {
     Entry &m = theirs("mako", "MAKO (MAKO Renderer)", "MAKO FG (generación de cuadros de MAKO Renderer), escalado y shaders dentro del juego, con su capa de Vulkan.", SHP_CATEGORY_FRAMEGEN,
-                      Install::Download, "https://github.com/eugeniosegala/MAKO");
-    m.downloadHow = "spatialhub mako install-layer";   /* tools/install-mako.sh: pinned release asset and SHA-256 */
+                      Install::DetectOnly, "");
     m.detect.layerEnv = {"ENABLE_MAKO"};
     m.alsoIn = {SHP_CATEGORY_UPSCALING};
     m.releaseRepo = "eugeniosegala/MAKO", m.tagPrefix = "render-v";   /* the renderer's releases (plugin-v… are another piece) */
@@ -436,20 +460,15 @@ inline std::vector<Entry> builtinEntries() {
     g.uninstallHint = "Se quita con el paquete de tu distribución (gamescope).";
   }
   {
-    /* (3.0.34) its project is labj1987/neural-forge on GitHub (releases v4.x with the AppImage; its test builds are pre-releases, which the
-       look skips). The installed version is in the AppImage's launcher; «Quitar» is its own `neural-forge-cli uninstall` */
+    // This provider only exists in the catalogue when installed locally.
     Entry &f = theirs("neural-forge", "Neural Forge", "Renderizado neuronal y su propia generación de cuadros, de otro autor.", SHP_CATEGORY_NEURAL,
-                      Install::DetectOnly, "https://github.com/labj1987/neural-forge");
-    f.detect.layerEnv = {"NEURAL_FORGE_ENABLE"};
-    f.detect.binaries = {"neural-forge"};
-    f.detect.paths = {".local/share/neural-forge/bin/neural-forge"};
-    f.releaseRepo = "labj1987/neural-forge", f.tagPrefix = "v";
+                      Install::DetectOnly, "");
     f.appImage = "neural-forge", f.flatpakId = "io.github.labj1987.NeuralForge";
     f.ownUninstaller = ".local/share/neural-forge/bin/neural-forge-cli uninstall";
   }
   {
     Entry &l = theirs("lsfg", "LSFG (Lossless Scaling Frame Generation) · lsfg-vk", "La generación de cuadros de Lossless Scaling en Linux; necesita el juego de Steam.",
-                      SHP_CATEGORY_FRAMEGEN, Install::DetectOnly, "https://github.com/PancakeTAS/lsfg-vk");
+                      SHP_CATEGORY_FRAMEGEN, Install::DetectOnly, "");
     l.detect.layerEnv = {"ENABLE_LSFG"};
     l.releaseRepo = "PancakeTAS/lsfg-vk";
     l.uninstallHint = "Se quita con el paquete de tu distribución o con su script de instalación.";
@@ -528,6 +547,9 @@ struct Item {
   bool hidden = false;
   std::string unmet;                      /* a requirement this machine does not meet ("" all are) */
   bool applies() const { return unmet.empty(); }
+  // This is a label only. Keep the user's explicit choices, even when
+  // an alternative ships with the viewer.
+  bool recommended() const { return applies() && entry.origin == Origin::Ours && !hidden; }
   /* whether its sections show in the hub: installed (or integrated, or detected), applies here and is enabled */
   bool shown() const { return state != State::NotInstalled && applies() && enabled; }
 };
@@ -547,9 +569,15 @@ inline std::vector<Item> catalogue(const std::vector<Installed> &inst, const Fac
     Item it;
     it.entry = e;
     it.installed = find(inst, e.id);
-    if (it.installed) it.state = it.installed->user ? State::InstalledUser : State::InstalledSystem;   /* also one built in that moved out */
+    if (e.id == "neural-forge") {
+      if (!forgepresence::available()) continue;
+      it.state = State::Detected;
+      it.installed = nullptr;
+    } else if (it.installed) it.state = it.installed->user ? State::InstalledUser : State::InstalledSystem;   /* also one built in that moved out */
     else if (e.install == Install::Integrated) it.state = State::Integrated;
     else if (detected(e.detect)) it.state = e.origin == Origin::Ours ? State::InstalledSystem : State::Detected;
+    // A saved preference is not evidence that an external provider is present.
+    if ((e.id == "mako" || e.id == "lsfg") && it.state == State::NotInstalled) continue;
     Manifest m;
     if (it.installed) m = it.installed->manifest;
     else m.display = e.display, m.requires_ = e.requires_;

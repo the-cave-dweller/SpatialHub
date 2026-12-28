@@ -41,6 +41,40 @@ int main() {
   check(G::ownColumnSide(3, 1000.0f) == 0 && G::ownColumnSide(2, 1000.0f) == 1, "tabs on the right: the column on the left, and the reverse");
   check(G::ownColumnSide(0, 1000.0f) == -1 && G::ownColumnSide(1, 1000.0f) == -1, "a row of tabs: the group stays under the categories");
   check(G::ownColumnSide(3, 600.0f) == -1 && G::ownColumnSide(3, 1000.0f, 1.5f) == -1, "too narrow a body (or a high scale): the group stays under");
+  // Eight categories and a shortcut fit the same three rows on a desktop.
+  const auto desktop = G::home(1134, 800, 8, 1, 1, 3, 150);
+  check(desktop.joined && desktop.main.columns == 3 && desktop.height <= 800, "use the last cell without reserving an empty column");
+  const auto window = G::home(664, 386, 8, 1, 1, 3, 150);
+  check(window.main.columns == 2 && window.height <= 386 && window.main.h >= 72, "window: all categories plus the shortcut in the space left");
+  check(G::move(9, 3, 5, 0, 1, 8) == 9 && G::move(9, 3, 9, 0, -1, 8) == 5, "the pad moves vertically past the non-interactive heading");
+  check(G::move(9, 3, 7, 1, 0, 8) == 9 && G::move(9, 3, 9, -1, 0, 8) == 7, "the pad can cross the heading in either direction");
+  const auto scaled = G::home(1134, 830, 8, 1, 1.5f, 3, 140);
+  check(scaled.main.columns == 2 && scaled.pages.h >= G::kShortHeight && scaled.height <= 830, "large text: use spare room for the page state");
+  check(G::home(664, 386, 8, 2, 1, 3, 132).height <= 386, "fit two shortcuts under four rows when Games is unpinned");
+  bool bounds = true, sized = true;
+  for (int w : {230, 404, 551, 552, 664, 779, 780, 835, 900, 1116, 1134, 1440, 1724, 2500})
+    for (int h : {-50, 208, 386, 532, 800, 1050})
+      for (float scale : {1.0f, 1.25f, 1.5f, 2.0f})
+        for (int main = 1; main <= 12; main++)
+          for (int links = 0; links <= 3; links++)
+            for (int side = 0; side < 4; side++) {
+              auto plan = G::home((float)w, (float)h, main, links, scale, side, 156);
+              sized &= plan.main.h >= 72 && plan.main.h <= 192 && plan.main.columns <= G::widest((float)w, scale);
+              std::vector<panellayout::Cell> placed;
+              auto add = [&](panellayout::Cell a) {
+                bounds &= a.x >= -0.01f && a.y >= -0.01f && a.w > 0 && a.h > 0 &&
+                          a.x + a.w <= (float)w + 0.01f && a.y + a.h <= plan.height + 0.01f;
+                for (const auto &b : placed)
+                  bounds &= a.x + a.w <= b.x + 0.01f || b.x + b.w <= a.x + 0.01f ||
+                            a.y + a.h <= b.y + 0.01f || b.y + b.h <= a.y + 0.01f;
+                placed.push_back(a);
+              };
+              for (int i = 0; i < main; i++) add(plan.category(i));
+              if (links) add(plan.heading);
+              for (int i = 0; i < links; i++) add(plan.page(i));
+            }
+  check(bounds, "category tiles, heading and page hit areas stay in bounds without overlap");
+  check(sized, "keep scale, room for the second line and the state on short screens");
   // (3.0.56) Ajustes' one list and its index: anchors, where the reader is, and the way back from the strip
   namespace I = settingsindex;
   const std::vector<float> starts = {120.0f, 900.0f, 1500.0f, 2600.0f, 2900.0f, 3050.0f};   // the last three never reach the top

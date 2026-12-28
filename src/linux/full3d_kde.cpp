@@ -23,7 +23,9 @@ struct Setting {
   bool notify;
 };
 constexpr Setting settings[] = {{"slideback", "kwinrc", "Plugins", "slidebackEnabled", "true", false},
-    {"animation", "kdeglobals", "KDE", "AnimationDurationFactor", "2", true}};
+    // Plasma 6.8 Animation Speed ends with duration factors 0.75, 0.5,
+    // 0 (Instant). Apply the last animated step only during Full 3D.
+    {"animation", "kdeglobals", "KDE", "AnimationDurationFactor", "0.5", true}};
 using Values = std::map<std::string, std::string>;
 
 std::string trimmed(std::string s) {

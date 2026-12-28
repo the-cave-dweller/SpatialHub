@@ -1,17 +1,5 @@
 #pragma once
-/* mako_offer.h — (1.98) the offer of MAKO's pieces the first time the interface opens. Rodolfo: «La primera vez que se abra
-   la interfaz pon un popup que ofrezca instalar los componentes de mako para las funciones de framegen y reescalado, solo un
-   popup de una vez con un boton de saltar, comenta que si se salta la opción estará en las settings».
-
-   What installs from here is MAKO FG (mako.h): the same `spatialhub mako install` the FG tab's button starts, under HOME and
-   without asking for the password. MAKO's layer (games' frame generation and upscaling) is a system package that asks for
-   it, so the card only says so when it is missing: MAKO FG alone already generates frames in the videos.
-
-   Once: the mark `mako-oferta` in the state folder is written as soon as the card comes out, whatever is answered. It does
-   not come out with MAKO FG already there (MAKO's, OdysseyVK's or $MAKO_FG_HOST) or being installed, nor over a game or a 3D
-   session: only on opening the interface on the desktop, the new panel (State::marco). If skipped, the same install stays
-   in Ajustes → En los juegos → MAKO FG (the FG tab is grey on the desktop) and in the FG tab.
-   ODYSSEYVK_MAKO_OFERTA=1 brings it out whatever there is (the tests), =0 never. */
+// MAKO FG is an optional download. Only a user action can open this dialog.
 #include "mako.h"
 #include "util.h"
 #include "vkui.h"
@@ -23,25 +11,6 @@
 namespace makooffer {
 
 using Offer = Hud::State::MakoOffer;
-
-inline std::string markPath() { return rutaEstadoOdyssey("mako-oferta"); }
-
-/* not shown yet and there is something to install */
-inline bool due() {
-  if (const char *f = entornoOdyssey("ODYSSEYVK_MAKO_OFERTA"); f && *f) return f[0] != '0';
-  if (fileExists(markPath())) return false;
-  if (mako::generadorInstalado()) return false;
-  return !mako::leerInstalacion().enMarcha;
-}
-
-inline void markShown() {
-  const std::string path = markPath();
-  if (FILE *f = std::fopen(path.c_str(), "we")) {
-    std::fprintf(f, "# the offer of MAKO FG came out the first time the interface opened (mako_offer.h): it is not shown again\nhora = %ld\n",
-                 (long)std::time(nullptr));
-    std::fclose(f);
-  }
-}
 
 /* the card as it comes out: the offer */
 inline void start(Offer &o) {

@@ -3,7 +3,7 @@
    prints how much free memory each card announces BEFORE and AFTER, to see where the space goes and whether the 450 MB
    cushion we ask for is really needed.
    g++ -O2 -DHAVE_ORT -Isrc -I/usr/include/onnxruntime tools/prueba_idayvuelta.cpp src/depth.cpp \
-       src/util.cpp -lonnxruntime -ldl -o /tmp/idayvuelta && \
+       src/util.cpp -ldl -o /tmp/idayvuelta && \
    /tmp/idayvuelta SAMSUNG_PATH NATIVE_PATH [gpu]                                          */
 #include "depth.h"
 

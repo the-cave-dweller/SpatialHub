@@ -23,7 +23,11 @@
 #include <cstdlib>
 #include <string>
 
+#include <fstream>
+#include <iterator>
+
 #include "../capa/direct_upload.h"
+#include "direct_arm.h"   /* (4.0) what a running game's environment says of the path */
 
 namespace directframes {
 
@@ -282,5 +286,42 @@ inline const char *reasonText(uint32_t why) {
 inline const char *surfaceText(uint32_t kind) {
   return kind == SH_DIRECT_SURFACE_X11 ? "X11 (Xwayland)" : kind == SH_DIRECT_SURFACE_WAYLAND ? "Wayland" : "other";
 }
+
+/* ---- (4.0) a game armed for the direct frames whose region never appears ----
+   MEASURED on 23 Dec 2026: a launcher armed a game drawn on the other card whose line did not load the layer; the viewer's
+   state said `direct_frames = -`, the same as for a game nobody armed, while the window crossed cards on the CPU. The viewer
+   now looks at the game itself: its environment (was it armed, was the layer asked for) and its mapped files (is the layer
+   there), and says which it is (directarm::withoutRegion). Only text is read from /proc, a few seconds after the game is first
+   shown and then now and again: a game makes its device, and with it the region, a while after its first window */
+inline std::string environmentOf(long pid, const std::string &proc = "/proc") {
+  std::ifstream f(proc + "/" + std::to_string(pid) + "/environ", std::ios::binary);
+  return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+}
+/* SpatialHub's layer is among the files that process has mapped: VkLayer_odysseyvk_capa.so, or its 32-bit one */
+inline bool layerMappedIn(long pid, const std::string &proc = "/proc") {
+  std::ifstream f(proc + "/" + std::to_string(pid) + "/maps");
+  std::string line;
+  while (std::getline(f, line))
+    if (line.find("VkLayer_odysseyvk_capa") != std::string::npos) return true;
+  return false;
+}
+struct NoRegion {
+  static constexpr double kGrace = 8.0, kAgain = 30.0;
+  long pid = 0;
+  double since = 0.0, lookedAt = -1000.0;
+  std::string state;   /* for the state file; empty = nothing to say (not armed, or too soon) */
+  bool said = false;
+  /* on each turn the viewer shows the game with process `gamePid` and finds no region for it. True the first time there is
+     something to say about that process, for the log */
+  bool step(long gamePid, double now, const std::string &proc = "/proc") {
+    if (gamePid != pid) pid = gamePid, since = now, lookedAt = -1000.0, state.clear(), said = false;
+    if (pid <= 0 || now - since < kGrace || (now >= lookedAt && now - lookedAt < kAgain)) return false;
+    lookedAt = now;
+    const directarm::InGame g = directarm::inGame(environmentOf(pid, proc));
+    state = directarm::withoutRegion(g, g.armed && layerMappedIn(pid, proc));
+    if (state.empty() || said) return false;
+    return said = true;
+  }
+};
 
 }  // namespace directframes

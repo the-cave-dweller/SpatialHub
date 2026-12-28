@@ -58,7 +58,10 @@ inline std::vector<Guardada> lista() {
    come out of 1.18, and one of them working says nothing about the next. The last 20 lines are kept */
 inline void apuntarFuncionaba(const std::string &ruta) {
   std::string suma;
-  runCapture("cksum < " + comillas(prefijo() + "/bin/odysseyvk") + " 2>/dev/null", suma);
+  const std::string bin = prefijo() + "/bin/";
+  const std::string current = bin + "spatialhub";
+  const std::string executable = ::access(current.c_str(), R_OK) == 0 ? current : bin + "odysseyvk";
+  runCapture("cksum < " + comillas(executable) + " 2>/dev/null", suma);
   while (!suma.empty() && (suma.back() == '\n' || suma.back() == ' ')) suma.pop_back();
   if (suma.empty()) return;
   std::string t;

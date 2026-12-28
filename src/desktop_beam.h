@@ -2,7 +2,6 @@
 #include "efectos.h"
 #include "overlay.h"
 #include "panel.h"
-#include "pantallas.h"
 #include "wm.h"
 
 #include <algorithm>
@@ -22,9 +21,8 @@
 // Manual CRT and BFI require the real shader. Never substitute a flashing desktop overlay.
 class DesktopBeamLayers {
   using Outputs = std::set<std::string>;
-  using Defaults = std::map<std::string, bool>;
-  Defaults eligible;
-  std::future<std::optional<Defaults>> inventory;
+  Outputs eligible;
+  std::future<std::optional<Outputs>> inventory;
   std::vector<std::string> connectors;
   std::filesystem::file_time_type configTime{};
   long long profileStamp = -1;
@@ -37,17 +35,15 @@ class DesktopBeamLayers {
   };
   std::map<std::string, Layer> layers;
   double nextProbe = 0, nextCheck = 0;
-  static std::optional<Defaults> flatOutputs() {
-    Defaults result;
+  static std::optional<Outputs> fixedSdrOutputs() {
+    Outputs result;
     std::vector<PanelState> states;
     if (!Panel::allOutputs(states) || states.empty()) return std::nullopt;
-    const auto monitors = pantallas::lista();
     for (const auto &s : states) {
       if (!s.connected || s.modeRes.empty() || !s.hdrReported || s.hdr ||
           beamRefreshPolicy(s.vrr) != BeamRefreshPolicy::Fixed) continue;
-      result[s.name] = std::any_of(monitors.begin(), monitors.end(), [&](const auto &m) {
-        return m.conector == s.name && pantallas::digitalFlatPanelForBeam(m);
-      });
+      // Explicit desktop opt-in also covers supported fixed-refresh CRTs.
+      result.insert(s.name);
     }
     return result;
   }
@@ -59,6 +55,17 @@ public:
   void step(double now, WindowMonitor &wm, pid_t viewer, const std::string &desktopOutput) {
     if (now < nextCheck) return;
     nextCheck = now + 0.25;
+    const auto signature = efectos::firma(efectos::kDesktop);
+    if (signature != profileStamp) {
+      profile = efectos::cargar(efectos::kDesktop).haz;
+      profileStamp = signature;
+    }
+    // No display probes or dimming layers for profiles that did not opt in.
+    const auto beam = profile.forOutput(false);
+    if (!beam.puesto || !beam.followsOutput() || beam.depura) {
+      layers.clear();
+      return;
+    }
     // KWin replaces this file on output configuration changes, including HDR and VRR.
     // Also invalidate on hotplug. Never keep using the old policy during a refresh.
     static const auto config = [] {
@@ -88,15 +95,10 @@ public:
     }
     if (!inventory.valid() && (dirty || now >= nextProbe)) {
       dirty = false;
-      inventory = std::async(std::launch::async, flatOutputs);
+      inventory = std::async(std::launch::async, fixedSdrOutputs);
       nextProbe = ec ? now + 30 : std::numeric_limits<double>::infinity();
     }
     if (eligible.empty() && layers.empty()) return;
-    const auto signature = efectos::firma(efectos::kDesktop);
-    if (signature != profileStamp) {
-      profile = efectos::cargar(efectos::kDesktop).haz;
-      profileStamp = signature;
-    }
     const int alpha = std::lround(255 * (1 - std::pow(profile.ganancia, 1.0f / profile.gamma)));
     Outputs wanted;
     if (alpha > 0) {
@@ -104,8 +106,6 @@ public:
       for (const auto &o : wm.outputs()) {
         const auto found = eligible.find(o.name);
         if (found == eligible.end() || (viewer > 0 && (desktopOutput.empty() || desktopOutput == o.name))) continue;
-        const auto beam = profile.forOutput(found->second, false);
-        if (!beam.puesto || !beam.followsOutput() || beam.depura) continue;
         const bool covered = std::any_of(windows.begin(), windows.end(), [&](const WindowInfo &w) {
           if (!w.mapped || w.minimized()) return false;
           if (!w.fullscreen() && !(viewer > 0 && w.pid == (uint32_t)viewer) &&

@@ -198,6 +198,15 @@ static void fileReloads() {
 #endif
 
 int main() {
+  CHECK(!pauseBackgrounds(false, false, false, false), "idle desktop keeps its video wallpaper");
+  CHECK(!pauseBackgrounds(false, true, true, true) && !pauseBackgrounds(false, true, false, true),
+        "neither the Full 3D wallpaper nor a forced desktop is a foreground video");
+  CHECK(pauseBackgrounds(false, true, false, false) && !pauseBackgrounds(false, true, true, true),
+        "foreground playback suspends background work until the same viewer returns to Full 3D");
+  CHECK(pauseBackgrounds(true, true, true, true) && pauseBackgrounds(true, false, false, false),
+        "even a windowed game on another display takes priority until it leaves");
+  CHECK(pauseBackgrounds(true, true, false, false) && pauseBackgrounds(false, true, false, false) &&
+        !pauseBackgrounds(false, false, false, false), "last client leaving resumes backgrounds");
   CHECK(!Choice{}.on && Choice{}.loop, "off as it comes, and in a loop");
   {
     const std::string legacy = "DP-1\t1\tvideo\t/v.mp4\t1\t2\torg.kde.image";

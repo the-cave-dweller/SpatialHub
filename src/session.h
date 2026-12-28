@@ -4,6 +4,7 @@
 #define ODYSSEY_SESSION_H
 
 #include "lens.h"
+#include "lens_owner.h"
 #include "panel.h"
 #include "scaler.h"
 #include "viewer.h"
@@ -20,6 +21,9 @@
 // Exit status used by a managed video viewer that leaves the hardware active.
 inline constexpr int kPanelHeldForFull3D = 42;
 inline constexpr int kPanelTakeoverFailed = 43;
+/* (3.5.10) the viewer refused or left because the monitor's lens board is not Linux's (lens_owner.h): not a crash. The service
+   neither counts it as a death nor doubles Full 3D's wait, and offers the window again when the board is back */
+inline constexpr int kLensAway = 44;
 
 /* Lens + scaler + panel mode. bringUp() stores the previous state and shutDown() restores it. */
 struct Rig {
@@ -51,8 +55,12 @@ struct Rig {
   /* (v1.16, from Noa3's PR #2) the scaler's 3D was ordered on and was not confirmed: the viewer does not go on (it would
      weave on a 2D panel) and on leaving it is ordered off anyway, in case the monitor did get it. It is checked without
      waiting */
-  bool fallo() const { return blocked() || scalerIncierto_.load(); }
-  bool blocked() const { return ambiguousDevices_ || panelSetupFailed_; }
+  bool fallo() const { return blocked() || scalerIncierto_.load() || lensLost_.load(); }
+  bool blocked() const { return ambiguousDevices_ || panelSetupFailed_ || lensAway_; }
+  /* (3.5.10) the monitor's lens board is not Linux's (lens_owner.h): seen before anything was touched (blocked), or its port
+     could not be used while the session was starting (lensLost). Either way nothing is woven */
+  bool lensLost() const { return lensLost_.load(); }
+  bool lensAway() const { return lensAway_; }
   Rig() = default;
   Rig(const Rig &) = delete;
   Rig &operator=(const Rig &) = delete;
@@ -66,7 +74,14 @@ private:
   bool opticsPending_ = false;
   bool ambiguousDevices_ = false;
   bool panelSetupFailed_ = false;
+  bool lensAway_ = false;
+  std::atomic<bool> lensLost_{false};
 };
+
+/* (3.5.10) The card that says why the 3D does not come out on a monitor whose lens board Linux does not hold, in the user's
+   language; `holder` names the process that has the board, when it is known. And the card for when it is back */
+void lensAwayNotice(const lensowner::Report &r, const std::string &holder, std::string &title, std::vector<std::string> &lines);
+void lensBackNotice(std::string &title, std::vector<std::string> &lines);
 
 /* Chooses the panel's output by name (DP-4) or by looking for the 4K mode. */
 GLFWmonitor *pickMonitor(const std::string &output, bool requireMatch = false);

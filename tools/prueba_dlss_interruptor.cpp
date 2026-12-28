@@ -4,7 +4,7 @@
    «el visor lee» / «el visor dejo de leer».
      g++ -O2 -std=gnu++17 -fopenmp -DHAVE_ORT=1 -DHAVE_OPENCV=1 -Isrc -Icapa -I/usr/include/onnxruntime \
          -isystem /usr/include/opencv5 tools/prueba_dlss_interruptor.cpp
-         build/CMakeFiles/odysseyvk.dir/src/{depth,profjuego,util}.cpp.o \ /usr/lib/libonnxruntime.so -lopencv_dnn
+         build/CMakeFiles/odysseyvk.dir/src/{depth,profjuego,util}.cpp.o \ -lopencv_dnn
          -lopencv_imgproc -lopencv_core -lopencv_photo -ldl -lpthread -o /tmp/interruptor
      export ODYSSEYVK_PROFUNDIDAD_SHM=/odysseyvk-profundidad-prueba
      python3 tools/simula-capa.py profundidad.r32f 1920 1080 --seconds 30 &

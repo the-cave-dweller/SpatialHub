@@ -95,7 +95,7 @@ inline Link readLink(const std::string &pci, const std::string &root = "/sys/bus
   return l;
 }
 
-/* x4 or narrower: every crossing is slow there, whatever the generation. Rodolfo's own second card is on one */
+/* Warn about four-lane round trips. Automatic also checks generation, traffic and observed load. */
 inline bool narrow(const Card &c) { return c.width > 0 && c.width <= 4; }
 
 /* «PCIe 4.0 x4», «PCIe x4» without the generation, empty without either */
@@ -264,6 +264,48 @@ struct Choice {
     return false;
   }
 };
+// Temporary policy only. Do not persist the shield over a monitor's preferences.
+inline Choice viewerOnly() {
+  Choice choice;
+  for (auto &stage : choice.at) stage = kOutput;
+  return choice;
+}
+/* Keep a mixed advanced choice visible until the user explicitly moves Weft.
+   The live switch must not alter the placement of the viewer or the neural model. */
+inline int weftPlacement(const Choice &choice) {
+  if (choice[kCompose] == kOther) return kOther;
+  return choice[kAnalysis] == choice[kCompose] ? int(choice[kAnalysis]) : -1;
+}
+inline Choice withWeft(Choice choice, Where where) {
+  choice.set(kAnalysis, where).set(kCompose, where);
+  return choice;
+}
+
+// Two boards can have the same marketing name. Keep them distinguishable.
+inline std::string cardLabel(const std::vector<Card> &cards, const Card &card) {
+  if (card.name.empty()) return card.pci;
+  for (const auto &peer : cards)
+    if (peer.dedicated && peer.pci != card.pci && peer.name == card.name)
+      return card.name + " · " + card.pci;
+  return card.name;
+}
+
+/* The game plugin reports an actual device. The outer window may be Gamescope
+   and can name a different device. Never guess from a partial GPU name. */
+inline std::string gameDevice(const std::vector<Card> &cards, const std::string &live, const std::string &configured,
+                              const std::string &named, const std::string &fallback) {
+  for (const auto *pci : {&live, &configured})
+    if (const auto *card = byPci(cards, *pci); card && card->dedicated) return card->pci;
+  const Card *match = nullptr;
+  for (const auto &card : cards) {
+    if (!card.dedicated || card.name.empty() || named.empty()) continue;
+    if (card.name == named || (named.size() > card.name.size() && named.compare(named.size() - card.name.size(), card.name.size(), card.name) == 0)) {
+      if (match) return fallback;
+      match = &card;
+    }
+  }
+  return match ? match->pci : fallback;
+}
 inline std::string path() { return confdir::ofHome() + "/offload"; }
 /* The neural settings merge needs to distinguish a missing neural= from an explicit auto. */
 inline std::map<std::string, Choice> told(const std::string &inheritedNeural = "auto") {
@@ -372,7 +414,7 @@ enum Reason {
   kOneCard,           /* there is no other card */
   kOneWay,            /* render ≠ output: everything on the output card, nothing comes back */
   kPicturePerRefresh, /* the viewer stays: elsewhere a picture per refresh would cross */
-  kNarrowLink,        /* a link on the way is x4 or narrower */
+  kNarrowLink,        /* insufficient link capacity or missing telemetry on a narrow link */
   kLinkFull,          /* what it carries would take too much of a link */
   kRenderIdle,        /* the card that draws is not saturated: nothing to win */
   kOtherBusy,         /* the other card is busy itself */
@@ -439,6 +481,33 @@ inline Traffic trafficOf(const Layout &l, const Decision &d, const Load &load) {
   return t;
 }
 
+// A 4.0 x4 (or equivalent) link is enough to try offloading work. On
+// narrow links require actual load readings on both cards. The split layout
+// needs no round trip and should always keep the work on the display GPU.
+inline bool helperLink(const Card &card) {
+  return card.width >= 4 && bytesPerSecond(card.gen, card.width) >= bytesPerSecond(4, 4);
+}
+inline bool helperReady(const Layout &l) {
+  return helperLink(l.output) && helperLink(l.other) && (!(narrow(l.output) || narrow(l.other)) ||
+      (l.output.busy >= 0 && l.other.busy >= 0));
+}
+inline bool flowFits(const Layout &l, const Load &load) {
+  if (load.w <= 0 || load.h <= 0 || !(load.fps > 0)) return false;
+  const double ms = weftCrossingMs(load.w, load.h, l.output, l.other);
+  return ms > 0.0 && ms * load.fps < 250.0;
+}
+
+// The same transfer budget applies when starting and when retaining a
+// batch on another GPU. A change in frame rate can exhaust it mid-game.
+inline bool wholeFits(const Layout &l, const Load &load) {
+  Decision remote;
+  remote.at[kCompose] = remote.at[kAnalysis] = kOther;
+  const Traffic whole = trafficOf(l, remote, load);
+  const double refreshMs = load.hz > 0.0 ? 1000.0 / load.hz : 16.7;
+  return whole.outputShare > 0.0 && whole.outputShare <= 0.6 && whole.otherShare > 0.0 && whole.otherShare <= 0.6 &&
+         whole.pictureMs <= refreshMs * 0.5 && 2.0 * whole.pictureMs + 3.0 <= 900.0 / std::max(1.0, load.fps);
+}
+
 /* Which card runs each stage. ShaderBeam chosen on the other card moves the viewer there only while it is on and for this screen
    (load.beam, load.beamApplies), as since 2.6.20 */
 inline Decision decide(const Layout &l, const Choice &c, const Load &load) {
@@ -461,12 +530,6 @@ inline Decision decide(const Layout &l, const Choice &c, const Load &load) {
   d.at[kBeam] = kOutput, d.why[kBeam] = c[kBeam] == kOther ? (load.beam && load.beamApplies ? kWithViewer : kOff) : c[kBeam] == kOutput ? kChosen : kWithViewer;
   d.at[kEffects] = kOutput, d.why[kEffects] = c[kEffects] == kOther ? kNeedsViewer : c[kEffects] == kOutput ? kChosen : kWithViewer;
   /* Weft whole, and its analysis */
-  const Traffic whole = [&] {
-    Decision w = d;
-    w.at[kCompose] = w.at[kAnalysis] = kOther;
-    return trafficOf(l, w, load);
-  }();
-  const double refreshMs = load.hz > 0.0 ? 1000.0 / load.hz : 16.7;
   if (c[kCompose] == kOther) {
     d.at[kCompose] = kOther, d.why[kCompose] = kChosen;
   } else if (c[kCompose] == kOutput) {
@@ -475,17 +538,16 @@ inline Decision decide(const Layout &l, const Choice &c, const Load &load) {
     d.at[kCompose] = kOutput, d.why[kCompose] = kOneWay;
   } else if (!load.weft) {
     d.at[kCompose] = kOutput, d.why[kCompose] = kOff;
-  } else if (narrow(l.other) || narrow(l.output)) {
+  } else if (!helperReady(l)) {
     d.at[kCompose] = kOutput, d.why[kCompose] = kNarrowLink;
-  } else if (whole.outputShare > 0.6 || whole.otherShare > 0.6 || whole.outputShare == 0.0 || whole.pictureMs > refreshMs * 0.5 ||
-             2.0 * whole.pictureMs + 3.0 > 900.0 / std::max(1.0, load.fps)) {
+  } else if (load.mult < 2 || !flowFits(l, load) || !wholeFits(l, load)) {
     /* the link would be too full, a picture would take half a refresh, or a batch's first picture (the frame there and a picture
        back, and the work: MEASURED 11 ms at 2560x1440 on today's x4 link) would not be back within the real frame's interval,
        which is as late as FgVideo can show a batch (fg_pacing.h carry keeps one batch before) */
     d.at[kCompose] = kOutput, d.why[kCompose] = kLinkFull;
   } else if (l.other.busy >= 60) {
     d.at[kCompose] = kOutput, d.why[kCompose] = kOtherBusy;
-  } else if (l.output.busy < 85) {   /* not known (-1) counts as not saturated: nothing is sent on a guess */
+  } else if (l.output.busy < 75) {   /* not known (-1) counts as not saturated: nothing is sent on a guess */
     d.at[kCompose] = kOutput, d.why[kCompose] = kRenderIdle;
   } else {
     d.at[kCompose] = kOther, d.why[kCompose] = kFits;
@@ -498,8 +560,10 @@ inline Decision decide(const Layout &l, const Choice &c, const Load &load) {
     d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kOneWay;
   } else if (!load.weft) {
     d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kOff;
-  } else if (narrow(l.other) || narrow(l.output)) {
+  } else if (!helperReady(l)) {
     d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kNarrowLink;
+  } else if (!flowFits(l, load)) {
+    d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kLinkFull;
   } else if (l.other.busy >= 60) {
     d.at[kAnalysis] = kOutput, d.why[kAnalysis] = kOtherBusy;
   } else if (l.output.busy >= 0 && l.output.busy < 70) {

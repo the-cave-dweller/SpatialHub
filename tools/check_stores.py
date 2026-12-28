@@ -64,6 +64,41 @@ class Stores(unittest.TestCase):
         return {"heroic:legendary:A+B": ("heroic", heroic / "GamesConfig/A+B.json"),
                 "lutris:42": ("lutris", yml), "faugus:demo": ("faugus-launcher", faugus)}
 
+    def test_local_catalogues_and_clients(self):
+        for flat in (False, True):
+            with self.subTest(flatpak=flat):
+                profiles = self.profiles(flat)
+                folder = profiles["heroic:legendary:A+B"][1].parents[1]
+                for name, key in (("legendary", "library"), ("gog", "games"), ("nile", "library")):
+                    put(folder / "store_cache" / (name + "_library.json"), {key: [
+                        {"app_name": "new", "title": "Available"}, {"app_name": "new", "title": "Duplicate"},
+                        {"app_name": "dlc", "title": "Extra", "is_dlc": True},
+                        {"app_name": "A+B" if name == "legendary" else "", "title": "Installed"}]})
+                dbfile = (self.home / ".var/app" / APPS["lutris"] / "data" if flat else self.data) / "lutris/pga.db"
+                with sqlite3.connect(dbfile) as db:
+                    db.execute("insert into games values (56, 'Available', 'new', 'wine', 'new', 0, 0)")
+                    db.execute("insert into games values (57, 'Steam', 'steam', 'steam', 'steam', 0, 0)")
+                path = profiles["faugus:demo"][1]
+                initial = self.call("list")["revision"]
+                put(path, [{"gameid": "demo", "title": "Demo", "runner": "Linux-Native"},
+                           {"gameid": "gone", "title": "Other", "runner": "Wine", "installed": False}])
+                actual = self.call("list")
+                self.assertNotEqual(actual["revision"], initial)
+                self.assertCountEqual(profiles, [g["id"] for g in actual["games"]])
+                self.assertTrue(all(g.get("installed", True) for g in actual["games"]))
+                available = self.call("available")["games"]
+                self.assertFalse(any(g["installed"] for g in available))
+                self.assertCountEqual([g["id"] for g in available],
+                    ["heroic:legendary:new", "heroic:gog:new", "heroic:nile:new", "lutris:56", "faugus:gone"])
+                for game, (program, _) in profiles.items():
+                    self.assertEqual(self.call("client", game)["command"],
+                                     ["flatpak", "run", APPS[program]] if flat else [program])
+                if not flat:
+                    import shutil
+                    shutil.rmtree(self.config)
+                    shutil.rmtree(self.data)
+        self.assertEqual(self.call("client", "epic:unknown")["command"], [])
+
     def test_flatpak_with_native_commands_and_empty_native_directories(self):
         for folder in [self.config / "heroic", self.data / "lutris", self.data / "faugus-launcher"]:
             folder.mkdir(parents=True)
@@ -93,6 +128,44 @@ class Stores(unittest.TestCase):
             (self.data / "flatpak/app" / APPS[program]).mkdir(parents=True)
             (self.bin / program).unlink()
             self.assertEqual(self.call("route", game)["command"], [])
+
+    def test_guesthouse_shortcuts_are_read_only_and_rechecked_at_launch(self):
+        launcher = put(self.home / ".local/bin/guesthouse", "#!/bin/sh\nexit 91\n")
+        launcher.chmod(0o700)
+        put(self.bin / "guesthouse", "#!/bin/sh\nexit 92\n").chmod(0o700)
+        self.data = self.home / "data elsewhere"
+        self.env.update(XDG_DATA_HOME=str(self.data))
+        for machine, program, flags in [
+                ("Alpha", r"C:\Games\Ice Valley\play.exe", []),
+                ("Beta", "Games/Ice Valley", ["--start-menu"])]:
+            with self.subTest(machine=machine):
+                app = "guesthouse-" + machine.lower() + "-ice-valley"
+                game = "guesthouse:" + app
+                put(self.data / "guesthouse/machines" / machine / "machine.json", {})
+                icon = put(self.data / "icons/hicolor/64x64/apps" / (app + ".png"), "fixture")
+                text = ("[Desktop Entry]\nType=Application\nName=Ice Valley\nCategories=Game;\n"
+                        "Exec=unexpected --extra %u\nTryExec=unexpected\n"
+                        f"StartupWMClass={app}\nIcon={icon}\nX-Guesthouse-Machine={machine}\n"
+                        "X-Guesthouse-Program=" + program.replace("\\", "\\\\") + "\n")
+                if flags:
+                    text += "X-Guesthouse-Start-Menu=true\n"
+                shortcut = put(self.data / "applications" / (app + ".desktop"), text)
+                self.assertEqual(self.call("list")["games"], [
+                    {"id": game, "name": f"Ice Valley ({machine})", "cover": str(icon)}])
+                expected = [str(launcher), "--app", machine, *flags, program]
+                route = self.call("route", game)
+                self.assertEqual(route["command"], expected)
+                self.assertEqual(route["file"], "")
+                self.assertFalse(self.call("settings", game, "native", "")["ok"])
+                result = self.call("prepare", game)
+                self.assertTrue(result["ok"])
+                self.assertEqual(result["command"], expected)
+                self.assertEqual(shortcut.read_text(), text)
+                put(shortcut, text + "Hidden=true\n")
+                self.assertEqual(self.call("list")["games"], [])
+                self.assertFalse(self.call("prepare", game)["ok"])
+                shortcut.unlink()
+                self.assertEqual(self.call("route", game)["command"], [])
 
     def test_offline_inventory_and_warm_metadata(self):
         root = self.config / "heroic"
@@ -240,7 +313,17 @@ class Stores(unittest.TestCase):
         self.assertIn("user-wrapper gamescope -f --force-grab-cursor -r 60 -- env ENABLE_MAKO=1 "
                       "NEURAL_FORGE_ENABLE=1 ODYSSEYVK_GAME_ID=faugus:demo spatialhub game", f["launch_arguments"])
 
+    def test_steam_flatpak_user_install(self):
+        base = self.home / "custom-flatpak"
+        (base / "app/com.valvesoftware.Steam").mkdir(parents=True)
+        self.assertTrue(self.call("steam-flatpak", FLATPAK_USER_DIR=str(base))["installed"])
+
     def test_direct_account_id_from_offline_cache(self):
+        # Keep the identity-only assertion independent of the physical output.
+        # A display on another GPU legitimately adds Vulkan and DXVK selectors.
+        pci = self.call("default-card").get("pci")
+        if pci:
+            put(self.config / "spatialhub/integraciones.conf", f"[todos]\ntarjeta_render = {pci}\n")
         for store in ("epic", "gog", "amazon"):
             game = store + ":chosen"
             put(self.home / "cache/spatialhub/stores" / (store + ".json"),

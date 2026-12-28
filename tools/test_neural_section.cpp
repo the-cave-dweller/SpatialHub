@@ -170,6 +170,31 @@ int main() {
   check(!has("efx:donde:") && !has("efx:pagina") && !has("efx:puestos") && has("efx:nf:donde:") && has("efx:nf:enabled:"),
         "and it has nothing of the shader effects");
   check(header().nota == std::string("Neural Forge · ") + idioma::tr("Antes de DLSS"), "its header says who renders and where: " + header().nota);
+  {
+    const std::string cli = std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI");
+    const auto hidden = [&]() {
+      for (const auto &r : st.items) {
+        auto namesForge = [](const std::string &s) {
+          return s.find("Neural Forge") != std::string::npos || s.find("NEURAL_FORGE") != std::string::npos ||
+                 s.find("neural-forge") != std::string::npos;
+        };
+        if (namesForge(r.rotulo) || namesForge(r.valorTexto) || namesForge(r.ayuda) || namesForge(r.nota)) return false;
+        for (const auto &s : r.opciones) if (namesForge(s)) return false;
+        for (const auto &s : r.ayudas) if (namesForge(s)) return false;
+      }
+      return true;
+    };
+    setenv("ODYSSEYVK_NEURAL_FORGE_CLI", "-", 1);
+    fill();
+    check(hidden() && has("efx:nf:donde_local:") && !has("efx:nf:enabled:") &&
+          row("efx:nf:donde_local:").opciones.size() == 2, "local renderer only, no provider prompts");
+    check(!apply("efx:nf:donde:", 0, 0, true) && !apply("efx:nf:donde_local:", 2, 0, true),
+          "stale or out-of-bounds selection cannot select a missing provider");
+    setenv("ODYSSEYVK_NEURAL_FORGE_CLI", cli.c_str(), 1);
+    fill();
+    check(has("efx:nf:donde:") && row("efx:nf:donde:").opciones.size() == 3 &&
+          !apply("efx:nf:donde_local:", 0, 0, true), "reinstalled tool returns without remapping a queued local click");
+  }
   check(apply("efx:tab_step", 1, 0, true) && row("efx:tab").elegido == 0 && apply("efx:tab_step", -1, 0, true) && row("efx:tab").elegido == 1,
         "the controller's LB and RB go round the two");
   // (3.1.2) Rodolfo: «que todo lo innecesario vaya al dropdown». Neural Forge's page in sight: where, on or off, the profiles, the look and
@@ -208,11 +233,17 @@ int main() {
     check(has(id), std::string("row: ") + id);
   // (2.7.0) Rodolfo: «no veo ninguna opción que no sea Neural Forge, no veo nuestro modelo». SpatialHub's own renderer is always
   // among the places: in grey while its plugin is not installed, with how to install it under the row
-  check(row("efx:nf:donde:").opciones.size() == 3 && row("efx:nf:donde:").opciones[1] == idioma::tr("En el juego · SpatialHub") &&
+  // A detected card adds its name and, for a planned route, the profile marker.
+  const auto routeLabel = [&](size_t index, const std::string &label) {
+    const auto &options = row("efx:nf:donde:").opciones;
+    const std::string prefix = label + " · ";
+    return index < options.size() && (options[index] == label || (options[index].size() > prefix.size() && options[index].rfind(prefix, 0) == 0));
+  };
+  check(row("efx:nf:donde:").opciones.size() == 3 && routeLabel(0, idioma::tr("En el juego · Neural Forge")) && routeLabel(1, idioma::tr("En el juego · SpatialHub")) &&
             row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 2, 2}) && row("efx:nf:donde:").elegido == 0,
         "three places to run: SpatialHub's in grey without its plugin, and the viewer's in grey");
   check(has("efx:nf:copy_install:") && row("efx:nf:copy_install:").tipo == Hud::ItemPanel::Linea &&
-            row("efx:nf:copy_install:").valorTexto.find("spatialhub-neural/main/install.sh | sh") != std::string::npos &&
+            row("efx:nf:copy_install:").valorTexto.find("spatialhub-neural/main/install.sh | SPATIALHUB_PLUGIN_HOST_QUERY=1 sh") != std::string::npos &&
             row("efx:nf:copy_install:").valorTexto.find("sudo") == std::string::npos,
         "and how to install it: its repository's one-line installer, for one user");
   check(!apply("efx:nf:donde:", 1, 0, true) && error == idioma::tr("Falta el complemento de SpatialHub: instálalo con la orden de abajo") && asked().empty() &&
@@ -221,8 +252,12 @@ int main() {
   // (2.7.5) «En el visor» is the plugin's viewer module: in grey while that is not installed, and choosing it says so
   check(!apply("efx:nf:donde:", 2, 0, true) && asked().empty() && error == idioma::trf("No se puede encender en el visor: {}", {idioma::tr("sin el módulo")}),
         "the viewer's place without its module says what is missing and changes nothing: " + error);
-  check(row("efx:nf:donde:").opciones[2] == idioma::tr("En el visor") && row("efx:nf:donde:").ayudas[2].find("DLSS") != std::string::npos,
-        "the viewer's help says what it is for");
+  {
+    const auto &where = row("efx:nf:donde:");
+    check(routeLabel(2, idioma::tr("En el visor")) && where.ayudas.size() == 3 &&
+              (where.tipo == Hud::ItemPanel::Desplegable ? where.ayudas[2] == idioma::tr("sin el módulo") : where.ayudas[2].find("DLSS") != std::string::npos),
+          "the viewer's drop-down explains the missing module and the full row explains the viewer's role");
+  }
   check(row("efx:nf:placement:").opciones.size() == 4 && row("efx:nf:placement:").ayudas.size() == 4 && row("efx:nf:placement:").elegido == 1,
         "four placements with their help, the saved one chosen");
   check(row("efx:nf:strength:").elegido == 3 && row("efx:nf:enabled:").valor && row("efx:nf:network:").estadosOpc == std::vector<int>({0, 2}),
@@ -524,7 +559,7 @@ int main() {
     setenv("SPATIALHUB_NEURAL_PLUGIN", std::getenv("ODYSSEYVK_NEURAL_FORGE_CLI"), 1);   // any readable file stands in for the library
     fill();
     check(row("efx:nf:donde:").opciones.size() == 3 && row("efx:nf:donde:").estadosOpc == std::vector<int>({0, 0, 2}) && row("efx:nf:donde:").elegido == 0 &&
-              row("efx:nf:donde:").opciones[1] == idioma::tr("En el juego · SpatialHub") && row("efx:nf:donde:").ayudas.size() == 3 && !has("efx:nf:copy_install:"),
+              routeLabel(1, idioma::tr("En el juego · SpatialHub")) && row("efx:nf:donde:").ayudas.size() == 3 && !has("efx:nf:copy_install:"),
           "with the plugin: its place can be chosen, and the install line is gone");
     check(!apply("efx:nf:donde:", 2, 0, true), "«En el visor» is still grey");
     const std::string before = asked();
@@ -591,11 +626,16 @@ int main() {
                 row("efx:nf:own_local_tone:").fracDefecto == 0.5f,
             "the local tone and structure, with Neural Forge's names and help, at Overdrive's values");
       const auto rowAt = [&](const std::string &id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
-      // (3.1.2) the intensity and the style in sight; the local tone and structure under «Más». (3.2) The grade in sight, last before «Más»
+      // Before the catalog loads, the comparison switch alone follows the color controls.
+      const auto compareAfter = [&](const std::string &lastColor) {
+        return has("efx:nf:line:") && row("efx:nf:line:").startsGroup && row("efx:nf:line:").tipo == Hud::ItemPanel::Interruptor &&
+               row("efx:nf:line:").rotulo == idioma::tr("Comparar modelos") &&
+               rowAt(lastColor) + 1 == rowAt("efx:nf:line:") && rowAt("efx:nf:line:") + 1 == rowAt("plegar:efx-nf-more");
+      };
       check(rowAt("efx:nf:own_intensity:") + 1 == rowAt("efx:nf:own_style:") && rowAt("plegar:efx-nf-more") < rowAt("efx:nf:own_local_tone:") &&
-                rowAt("efx:nf:own_local_tone:") + 1 == rowAt("efx:nf:own_local_structure:") && rowAt("plegar:efx-own-grade") + 1 == rowAt("plegar:efx-nf-more") &&
+                rowAt("efx:nf:own_local_tone:") + 1 == rowAt("efx:nf:own_local_structure:") && compareAfter("plegar:efx-own-grade") &&
                 rowAt("efx:nf:own_style:") < rowAt("plegar:efx-nf-more"),
-            "the intensity, then the style in sight; the grade fold right above «Más»; the tone and structure under it");
+            "the intensity and style in sight, the grade fold and comparison above «Más», the tone and structure under it");
       check(row("efx:nf:own_preset:").elegido == -1, "the intensity moved on its own: no preset is marked");
       check(!apply("efx:nf:own_local_tone:", 0, 0.3f, false) && std::fabs(neuralown::read("").tone - 1.25f) < 1e-4f, "a slider waits for the release");
       check(apply("efx:nf:own_local_tone:", 0, 0.3f, true) && std::fabs(neuralown::read("").tone - 0.6f) < 1e-4f && neuralown::read("").preset == 3 &&
@@ -617,8 +657,8 @@ int main() {
             "TONO Y COLOR comes folded, none of the five moved");
       check(apply("plegar:efx-own-grade", 0, 0, true) && row("plegar:efx-own-grade").valor && has("efx:nf:own_grade_shadows:") && has("efx:nf:own_grade_contrast:") &&
                 has("efx:nf:own_grade_saturation:") && has("efx:nf:own_grade_warmth:") && rowAt("efx:nf:own_grade_warmth:") + 1 == rowAt("efx:nf:own_color_strength:") &&
-                rowAt("efx:nf:own_color_strength:") + 1 == rowAt("plegar:efx-nf-more"),
-            "opened, its four grade sliders and the model's colour after them, right before «Más»");
+                compareAfter("efx:nf:own_color_strength:"),
+            "opened, the four grade sliders and the model's colour precede comparison and «Más»");
       check(row("efx:nf:own_color_strength:").rotulo == idioma::tr("Color del modelo") && row("efx:nf:own_color_strength:").tipo == Hud::ItemPanel::Deslizador &&
                 row("efx:nf:own_color_strength:").ayuda == idioma::tr("Cuánto del color que pone el modelo llega a la imagen. En 0 queda el color del juego y solo cambia la luz.") &&
                 row("efx:nf:own_color_strength:").frac == 1.0f && row("efx:nf:own_color_strength:").fracDefecto == 1.0f && row("efx:nf:own_color_strength:").valorTexto == "1",
@@ -785,13 +825,13 @@ int main() {
         return nullptr;
       };
       const auto rowAt = [&](const std::string &id) { return std::find(ids.begin(), ids.end(), id) - ids.begin(); };
-      // (3.1.2) Rodolfo: «quita los de la comunidad de la parte de abajo, o escóndelos en un dropdown». The plugin's looks are under «Más», after
-      // the user's own; the picker in sight has the user's alone
+      // The main picker offers user and plugin profiles. Advanced controls stay under More.
       const std::string fiel = "efx:nf:perfil||builtin|Fiel", shipped = "efx:nf:perfil||builtin|SpatialHub", mine = "efx:nf:perfil_ren||default|SpatialHub";
       check(has(fiel) && has(shipped) && has("efx:nf:perfil_ren||default|Cine") && rowAt("efx:nf:perfil_ren||default|Cine") < rowAt(fiel) && rowAt(fiel) < rowAt(shipped) &&
                 rowAt("integ:perfil_neural:") < rowAt("plegar:efx-nf-more") && rowAt("plegar:efx-nf-more") < rowAt(fiel) &&
-                row("efx:nf:perfil_elegir|").opciones == std::vector<std::string>({"Cine"}),
-            "the plugin's under «Más», after the user's own, in their order; the picker has the user's alone");
+                row("efx:nf:perfil_elegir|").opciones.size() == 3 && row("efx:nf:perfil_elegir|").opciones[0] == "Cine" &&
+                row("efx:nf:perfil_elegir|").opciones[1].find(idioma::tr("Fiel")) == 0,
+            "the picker shows personal profiles first, then the plugin's in their order");
       check(row(fiel).tipo == Hud::ItemPanel::Boton && row(fiel).rotulo == idioma::tr("Fiel") && row(shipped).rotulo == "SpatialHub" &&
                 row(fiel).nota == idioma::tr("Incluido con el complemento") && !row(fiel).borrable && row("efx:nf:perfil_ren||default|Cine").borrable,
             "named in the interface's language, said to come with the plugin, without a cross");
@@ -859,8 +899,8 @@ int main() {
       check(remove(kOurs, kEveryone, "SpatialHub") && remove(kOurs, kEveryone, "Cine") && list(kOurs, kEveryone).empty(), "the user's general profiles out");
       fill();
       check(header("Perfiles del complemento") && header("Perfiles del complemento")->nota == "2" && has(fiel) && has(shipped) && !header("Tus perfiles") &&
-                !has("efx:nf:perfil_elegir|") && row("integ:perfil_neural:").tipo == Hud::ItemPanel::Texto,
-            "all games' page: the plugin's alone, no picker, the field");
+                row("efx:nf:perfil_elegir|").opciones.size() == 2 && row("integ:perfil_neural:").tipo == Hud::ItemPanel::Texto,
+            "all games' page: the picker works with only the included profiles");
       prefs::efectosDe("730390");
       fill();
       check(header("Perfiles del complemento") && header("Perfiles del complemento")->nota == "2" &&
@@ -1363,6 +1403,7 @@ int main() {
           "two passes: the second one's line, clickable, and a separate first pass editor even without the area");
     check(apply("efx:nf:own_pass_page2:", 0, 0, true) && has("efx:tab") && has("efx:nf:own_passes:") && itemIndex("efx:nf:own_resolution:", true) < 0 && !has("efx:nf:own_history:") &&
               has("efx:nf:own_pass_page0:") && row("efx:nf:own_pass_page0:").valor && has("efx:nf:own_pass2_follow:") &&
+              row("efx:nf:own_shared_model:").opciones == row("efx:nf:own_model:").opciones &&
               row("efx:nf:own_pass2_follow:").elegido == 0 && !has("efx:nf:own_pass2_scale:"),
           "the second pass editor opens beside the pass list with its own back action");
     snap("-ours-pass2-page-follows", 0.0f, true);
@@ -1774,7 +1815,10 @@ int main() {
       check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + suffix);
     };
     auto &ss = shell.state();
-    ss.overlayOn = true, ss.weaveOn = true, ss.depthSource = 1, ss.dlssLive = true;
+    // Match the viewer's expanded row with both mode keys and settings visible.
+    shell.showOverlay(Hud::PillEntry::Direct);
+    ss.modoVisible = ss.engranaje = true;
+    ss.weaveOn = true, ss.depthSource = 1, ss.dlssLive = true;
     const auto pillWidth = [&](int source, int at) {
       ss.depthSource = source, ss.neuralAt = at;
       shell.begin(width, height);
@@ -2093,10 +2137,12 @@ int main() {
       const auto at = [&](const std::string &id) { return (int)(std::find(ids.begin(), ids.end(), id) - ids.begin()); };
       check(has("efx:nf:perfil_elegir|@desktop") && row("efx:nf:perfil_elegir|@desktop").opciones == std::vector<std::string>({"Suave de día"}) &&
                 row("efx:nf:perfil_elegir|@desktop").elegido == 0 && at("efx:nf:perfil_elegir|@desktop") < at("plegar:efx-nf-more") &&
-                at("efx:nf:nv_model:desktop") < at("plegar:efx-nf-more") && (!has("efx:nf:nv_passes:desktop") || at("efx:nf:nv_passes:desktop") < at("plegar:efx-nf-more")) &&
+                has("efx:nf:nv_model_tabs:desktop") && row("efx:nf:nv_model_tabs:desktop").tabs && at("efx:nf:nv_model_tabs:desktop") < at("plegar:efx-nf-more") &&
+                has("efx:nf:nv_model:desktop") && at("plegar:efx-nf-more") < at("efx:nf:nv_model:desktop") &&
+                (!has("efx:nf:nv_passes:desktop") || at("efx:nf:nv_passes:desktop") < at("plegar:efx-nf-more")) &&
                 at("efx:nf:fov_on:sec:desktop") < at("plegar:efx-nf-more") && at("plegar:efx-nf-more") < at("efx:nf:nv_local_tone:desktop") &&
                 at("plegar:efx-nf-more") < at("efx:nf:nv_resolution:desktop") && at("plegar:efx-nf-more") < at("efx:nf:perfil_ren|@desktop|desktop|Suave de día"),
-            "the desktop's page: picker, model, passes and the area's switch in sight; the fine sliders, the cost and renaming under «Más»");
+            "the desktop shows the picker, model tabs, passes and area switch, with the model catalog, fine sliders, cost and renaming under «Más»");
       check(apply("efx:nf:nv_style:desktop", 2, 0, true) && row("efx:nf:perfil_elegir|@desktop").elegido == -1 &&
                 apply("efx:nf:perfil_elegir|@desktop", 0, 0, true) && neuralviewer::read("desktop").style == 1 && row("efx:nf:perfil_elegir|@desktop").elegido == 0,
             "picked from the drop-down: " + error);
@@ -2309,9 +2355,13 @@ esac
     check(!has("plegar:efx-models") && !info(idioma::tr("El modelo es de NVIDIA")) && !info(idioma::tr("Bajo tu responsabilidad")) &&
               !std::any_of(ids.begin(), ids.end(), [](const std::string &id) { return id.rfind("efx:nf:model_", 0) == 0; }),
           "no MODELOS list, no import, download or delete rows, no NVIDIA notices, «Más» open or not");
-    check(row("efx:nf:own_model:").rotulo == idioma::tr("Modelo por defecto") && row("efx:nf:own_model:").elegido == optionIndex("efx:nf:own_model:", "neural-re-detailer") &&
-              note(idioma::tr("Modelo no instalado · elige otro")),
-          "«Modelo por defecto» (3.1.2): the factory Re-Detailer chosen; not installed yet, one line says so");
+    check(has("efx:nf:own_model_tabs:") && row("efx:nf:own_model_tabs:").tabs &&
+              row("efx:nf:own_model_tabs:").opciones == std::vector<std::string>{"Neural Re-Detailer",idioma::tr("Oficial (NVIDIA)")} &&
+              row("efx:nf:own_model_tabs:").elegido == 0, "model tabs have a stable order before catalog discovery");
+    if (!row("plegar:efx-nf-more").valor) apply("plegar:efx-nf-more",0,0,true);
+    check(row("efx:nf:own_model:").rotulo == idioma::tr("Modelo por defecto") && row("efx:nf:own_model:").prominentChoice &&
+              row("efx:nf:own_model:").elegido == optionIndex("efx:nf:own_model:", std::string(idioma::tr("Automático")) + " · Neural Re-Detailer"),
+          "the factory selector shows the current automatic fallback before loading the model catalog");
     settle(false);
     const std::string once = logged();
     check(once.find("list\n") == 0 && neuralmodels::state().loaded, "on the neural tab the list was read (and the curated index, for the models' names): " + once);
@@ -2329,9 +2379,18 @@ esac
       check(!apply("efx:nf:own_model:", broken, 0, true) && neuralown::read("").model == "alpha" && error.find("no model.conf") != std::string::npos, "one the plugin refuses is not chosen: " + error);
       check(apply("efx:abrir:730390", 0, 0, true) && apply("efx:nf:own_model:730390", alpha, 0, true) && neuralown::read("730390").model == "alpha" && neuralown::read("730390").own,
             "a game's page");
-      check(apply("efx:nf:own_model:730390", 0, 0, true) && neuralown::read("730390").model == "official" && neuralown::read("").model == "alpha", "the game's own, the default untouched");
+      check(has("efx:nf:own_model_tabs:730390") && row("efx:nf:own_model_tabs:730390").estadosOpc[0]==2 &&
+                !apply("efx:nf:own_model_tabs:730390",0,0,true) && neuralown::read("730390").model=="alpha",
+            "a missing left tab cannot replace the custom model");
+      check(apply("efx:nf:own_model_tabs:730390", 1, 0, true) && row("efx:nf:own_model_tabs:730390").elegido==1 &&
+            neuralown::read("730390").model == "official" && neuralown::read("").model == "alpha", "the game's own, the default untouched");
       apply("efx:abrir:*", 0, 0, true);
-      // (2.7.11) «Comparar con», in «Diagnóstico» (3.2): «Original» and the other installed models, and the sides swapped
+      // Compare is available without entering diagnostics.
+      if (row("plegar:efx-nf-more").valor) apply("plegar:efx-nf-more",0,0,true);
+      check(has("efx:nf:own_compare_with:") && has("efx:nf:own_compare_swap:") && !has("plegar:efx-nf-diag"),
+            "compare and swap remain accessible while advanced options are folded");
+      check(has("efx:nf:line:") && row("efx:nf:line:").startsGroup, "the comparison switch starts outside the color fold");
+      paint("-models-compare-column", true, 280.0f);
       if (!row("plegar:efx-nf-more").valor) apply("plegar:efx-nf-more", 0, 0, true);
       if (!row("plegar:efx-nf-diag").valor) apply("plegar:efx-nf-diag", 0, 0, true);
       check(has("efx:nf:own_compare_with:") && has("efx:nf:own_compare_swap:") && row("efx:nf:own_compare_with:").opciones[0] == idioma::tr("Original") &&

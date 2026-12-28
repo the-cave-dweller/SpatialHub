@@ -1,0 +1,9 @@
+[Unit]
+Description=SpatialHub notice: its service stopped after too many failed starts
+Documentation=https://github.com/the-cave-dweller/SpatialHub
+# (3.6.28) Started by odysseyvk-serve.service's OnFailure=. The script speaks only when that unit's result is
+# start-limit-hit, and says why and how (lib/odysseyvk/service-notice.sh).
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh @BINDIR@/../lib/odysseyvk/service-notice.sh @BINDIR@/spatialhub

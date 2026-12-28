@@ -1,4 +1,5 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 /* The Odyssey 3D's weave, a port of the hub's pixel shader (validated in GL).
    A uniform block carries the values of the lens's field at the four corners (TL, TR, BL, BR) and the field is rebuilt per
    pixel: the field is affine, so the corners' bilinear interpolation is exact.
@@ -25,6 +26,9 @@ layout(set = 0, binding = 7) uniform sampler2D uPack;     /* (2.0) a screen save
 layout(set = 0, binding = 8) uniform sampler2D uPackNear; /* and how near what is seen of it is */
 layout(set = 0, binding = 9) uniform sampler2D uRearWindow;
 layout(set = 0, binding = 10) uniform sampler2D uComparisonSource;
+layout(set = 0, binding = 11) uniform sampler2D uBackdrop;   /* (3.6.32) Full 3D: the desktop's own window, wallpaper and icons */
+layout(set = 0, binding = 12) uniform sampler2D uSeeThrough; /* .r how much of it is seen through the window over it · .g its depth there */
+layout(set = 0, binding = 13) uniform sampler2D uBackdropAverage;   /* that desktop without its detail (src/see_split.h) */
 
 layout(set = 0, binding = 3) uniform WeaveParams {
     vec2 v2c[4];   /* v2 field at TL, TR, BL, BR */
@@ -52,7 +56,7 @@ layout(set = 0, binding = 3) uniform WeaveParams {
                       y = 1 fine edges (v0.89): the map comes exactly as the network gives it (without
                       spreading per eye) and each eye's view is SEARCHED point by point, see buscaVista ·
                       z = 1 the refined depth is already done in uFino (see profFuente) ·
-                      w = 1 the map brings in .gba the colour of the image that gave it · w = 2 (v1.45) and the depth is the
+                      w = 1 the map brings in .gba the colour of the image that gave it (1.5 for a game) · w = 2 (v1.45) and the depth is the
                       game's own, exact: where the colour cannot decide, the map does · w = 3 the game's, as before 1.43 · w = 4
                       (v1.47) the game's, with each point's colour read from the image of NOW */
     vec4 tun11;    /* x = 1: the player bar's rows are shown whole and as they are, as from v0.81 to v0.89
@@ -65,7 +69,7 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 tun12;    /* ShaderBeam: x shader mode (-1 output-rate gain, 0 off, 1 CRT beam, 2 simple BFI)
                       · y panel refreshes per CRT refresh (165/60 = 2.75) · z raster phase from 0 to 1 · w gain */
     vec4 tun13;    /* x panel gamma (2.2; (v1.70) negative = a plain power, see hazALineal) · y scan direction (0 none, 1 from top to bottom, 2 from bottom to top, 3
-                      from left to right, 4 from right to left) · z = 1 in simple BFI: this refresh is lit · w the
+                      from left to right, 4 from right to left) · z: BFI lit flag, CRT modulation minus one, or flat gain · w the
                       debug view: 0 no, 1 + where the bars are at (from 0 to 1) */
     vec4 tun14;    /* (v1.18) the box the player painted over the split video (the thumbnail when hovering the time
                       bar; src/recuadro.h): x0, y0, x1, y1 in the window, from 0 to 1 and with y from the top.
@@ -85,7 +89,10 @@ layout(set = 0, binding = 3) uniform WeaveParams {
     vec4 rearFront;  /* the window that occludes it: left, top, right, bottom */
     vec4 rearSample[4]; /* strip width, height and row offset in texture UV, plus the rear window's depth */
     vec4 gazeFront;     /* focused desktop window's bounds, or zero */
-    vec4 gazeTilt;      /* calibrated direction, with Y down */
+    vec4 gazeTilt;      /* xy direction, z tinted share, w glass atlas: 1 desktop, 2 also rear app */
+    vec4 seeThrough;    /* x correction, y effects split, z low-resolution live video on binding 7, w native desktop height */
+    vec4 dragFrom, dragTo;
+    vec4 slit;
 } P;
 
 layout(location = 0) in vec2 fuv;
@@ -173,9 +180,30 @@ vec3 sourceImage(sampler2D image, vec2 q)
     return texture(image, q).rgb;
 }
 
+// Same RG8 encoding as paintSeeThrough. Filtering coverage turns a single pixel of
+// wallpaper into a translucent frame. G's top bit marks a changing wallpaper pixel.
+#include "see_drag.glsl"
+vec2 deskCell(vec2 uv) {
+    return seeCellAt(uv, P.dragFrom, P.dragTo, int(P.seeThrough.w));
+}
+bool bareDesk(vec2 m) { return m.r > 0.5 / 255.0 && m.r < 1.5 / 255.0; }
+float deskDepth(vec2 m) { return m.g > 0.5 ? m.g - 128.0 / 255.0 : m.g; }
+float deskShare(vec2 m) { return m.r >= 2.5 / 255.0 && !glassCode(m.r) ? m.r : 0.0; }
+
+/* (3.6.32) With effects on, the source comes without the detail of the desktop that is seen through the windows
+   (src/see_split.h): here it is put back, in its place. surfaceColour puts it at its depth */
+vec3 withDesktop(vec3 c, vec2 q)
+{
+    if (!kScenes || P.seeThrough.y == 0.0) return c;
+    if (P.tun3.z == 1.0) q.y = 1.0 - q.y;
+    vec2 m = deskCell(q);
+    float part = m.g > 0.5 ? 0.0 : deskShare(m);
+    if (part < 0.006) return c;
+    return clamp(c + part * (textureLod(uBackdrop, q, 0.0).rgb - textureLod(uBackdropAverage, q, 0.0).rgb), 0.0, 1.0);
+}
 vec3 fuente(vec2 q)
 {
-    return sourceImage(uSrc, q);
+    return withDesktop(sourceImage(uSrc, q), q);
 }
 
 vec3 depthComparisonSource(vec2 q)
@@ -346,15 +374,34 @@ vec2 afinar(vec2 uv, float gF, float gN) {
     D[8] = g01.w;  D[9] = g01.z;  D[10] = g11.w; D[11] = g11.z;
     D[12] = g01.x; D[13] = g01.y; D[14] = g11.x; D[15] = g11.y;
     float bil = mix(mix(D[5], D[6], f.x), mix(D[9], D[10], f.x), f.y);
+    // A shallow step between desktop windows is still a hard boundary.
+    // Mixing it can pull a pixel of a neighbouring icon into the frame.
+    // Keep smooth sampling within a window, including embedded videos.
+    if (P.tun10.w == 5.0 && P.gazeFront.z > 0.0 &&
+        (D[5] != D[6] || D[5] != D[9] || D[5] != D[10])) {
+        vec4 owners = textureGather(uDepth, uv, 1);
+        if (any(notEqual(owners, owners.xxxx))) {
+            float own = D[(f.y < 0.5 ? 4 : 8) + (f.x < 0.5 ? 1 : 2)];
+            float lo = min(min(D[5], D[6]), min(D[9], D[10]));
+            float hi = max(max(D[5], D[6]), max(D[9], D[10]));
+            return vec2(own, step(0.5 * (lo + hi), own));
+        }
+    }
 #ifdef SPATIALHUB_REFINE_PASS
-    // The map is UNORM8. With at most two consecutive levels present, its two actual
-    // endpoints cover every possible shift, even when layer pushes are nonmonotonic.
+    // For positive gains and ordered pushes, the piecewise linear shift, layer
+    // blend, compression s/(1+k*abs(s)) and clamp are all monotone. The two
+    // endpoints then bound all 16 shifts. With reversed pushes only use this
+    // shortcut for at most two consecutive UNORM8 levels (no interior sample).
     vec4 low = min(min(g00, g10), min(g01, g11)), high = max(max(g00, g10), max(g01, g11));
     float dMin = min(min(low.x, low.y), min(low.z, low.w));
     float dMax = max(max(high.x, high.y), max(high.z, high.w));
-    if (dMax - dMin < 1.5 / 255.0 &&
-        abs(desplazTotal(dMax, gF, gN) * P.res.x - desplazTotal(dMin, gF, gN) * P.res.x) <= 2.0)
-        return vec2(bil, 0.0);
+    if (dMin == dMax) return vec2(bil, 0.0);
+    bool adjacent = dMax - dMin < 1.5 / 255.0;
+    if (adjacent || (P.tun4.y >= 0.0 && P.tun7.w >= P.tun7.z)) {
+        float span = abs(desplazTotal(dMax, gF, gN) * P.res.x - desplazTotal(dMin, gF, gN) * P.res.x);
+        // Keep the full calculation close to the threshold for interior values.
+        if (span <= (adjacent ? 2.0 : 1.999)) return vec2(bil, 0.0);
+    }
 #endif
     float H[16];
     float lo = 1e9, hi = -1e9, dlo = 1.0, dhi = 0.0;
@@ -567,8 +614,17 @@ float profFuente(vec2 uv, float gF, float gN) {
         ivec2 tam = textureSize(uFino, 0);
         vec4 e = texelFetch(uFino, clamp(ivec2(floor(uv * vec2(tam))), ivec2(0), tam - 1), 0);
         float depth = e.r + e.g / 255.0;
-        if (kScenes && P.gazeFront.z > 0.0 && e.a > 0.5) {
-            vec2 pos = clamp((uv - P.gazeFront.xy) / P.gazeFront.zw, vec2(0.0), vec2(1.0)) - 0.5;
+        if (kScenes && P.gazeFront.z > 0.0 && e.a > 0.0) {
+            // One plane per window. Bring the corner in the direction of the head forward.
+            vec2 pos;
+            if (e.a > 0.99) {
+                pos = (uv - P.gazeFront.xy - 0.5 * P.gazeFront.zw) / max(P.gazeFront.zw, vec2(0.35));
+            } else {
+                // Unpack the background pivot from desk3d::windowTilt.
+                uint key = uint(e.a * 255.0 + 0.5) - 1u;
+                vec2 centre = (vec2(key & 15u, key >> 4u) + 0.5) / vec2(16.0, 15.0);
+                pos = 0.60 * (uv - centre);
+            }
             depth = clamp(depth + 0.033 * dot(pos, P.gazeTilt.xy), 0.0, 1.0);
         }
         return depth;
@@ -617,6 +673,24 @@ vec4 buscaVista(vec2 uv, vec2 view, float gF, float gN) {
     for (int k = 1; k <= n && !dado; k++) {
         sB = sHi - float(k) * paso;
         hB = desplazTotal(profFuente(uv + dir * sB, gF, gN), gF, gN);
+        // A diagonal ray can cross a single corner between samples. Include the
+        // screen plane explicitly, even when both neighbouring samples are far.
+        if (kScenes && P.tun10.w == 5.0 && sA > 0.0 && sB < 0.0 && hB < 0.0 && hA < 0.0) {
+            float contact = desplazTotal(profFuente(uv, gF, gN), gF, gN);
+            if (contact >= 0.0) {
+                sB = 0.0;
+                hB = contact;
+            }
+        }
+        // A coarse step can jump past the last visible pixel of a desktop window.
+        // Check the previous plane at its projected position before accepting the fall.
+        if (kScenes && P.tun10.w == 5.0 && hA >= sB && hA - hB > 0.5 / P.res.x) {
+            float contact = desplazTotal(profFuente(uv + dir * hA, gF, gN), gF, gN);
+            if (contact >= hA) {
+                sB = hA;
+                hB = contact;
+            }
+        }
         if (hB >= sB) {
             dado = true;
         } else {
@@ -666,8 +740,71 @@ vec3 colorVisto(vec2 uvPantalla, float s, bool izq) {
         q.y = 1.0 - q.y;
     return fuente(q + vec2((izq ? vistaIzq() : vistaDer()) * s + P.tun1.w, (P.tun3.z == 1.0 ? -1.0 : 1.0) * vistaV(P.tun18.w) * s));
 }
+/* (3.6.32) What is seen through a translucent window. The colour read at `at`, on the window's plane, carries the desktop
+   of that same point: that share (`part`) is changed for the desktop's point this eye would see there, at the depth it has
+   outside the window (`behind`). KWin blends encoded values, so a difference is enough: nothing is divided and no noise
+   grows. src/desk_see_through.h makes the map, which is 0 where this does not hold (blur, another window in between). */
+struct Seen { float part; vec2 at, behind; };
+// A translucent pixel and the adjacent newly exposed strip must project the same
+// point for this eye, including tilt-independent vertical translation and relief.
+vec2 projectDesktop(vec2 uv, vec2 view, float start, float gF, float gN) {
+    vec2 dir = vec2(view.x, vistaV(view.y));
+    vec2 q = uv + dir * desplazTotal(start, gF, gN);
+    vec2 probe = deskCell(q);
+    // In a verified overlap G encodes opacity, never wallpaper depth.
+    bool overlap = probe.r < 0.5/255.0 && probe.g > 92.5/255.0 && probe.g < 127.5/255.0;
+    return uv + dir * desplazTotal(overlap ? start : deskDepth(probe), gF, gN);
+}
+vec4 glassTone(vec2 uv, float layer) {
+    if (P.gazeTilt.w>0.0) {
+        float halfTexel=1.0/float(textureSize(uPackNear,0).y);
+        uv.y=(clamp(uv.y,halfTexel,1.0-halfTexel)+layer)*0.5;
+    }
+    return textureLod(uPackNear,uv,0.0);
+}
+Seen seenThrough(vec2 at, vec2 view, float gF, float gN, out vec3 soft) {
+    soft = vec3(0.0);
+    if (!kScenes || P.seeThrough.x + P.seeThrough.y <= 0.0) return Seen(0.0, at, at);
+    vec2 m = deskCell(at);
+    if (P.gazeTilt.w>1.5 && m.r<0.5/255.0 && m.g>92.5/255.0 && m.g<127.5/255.0) {
+        vec4 base=glassTone(at,1.0);
+        vec2 dst=fuv+vec2(view.x,vistaV(view.y))*desplazTotal(base.a,gF,gN);
+        vec2 mask=deskCell(dst);
+        // Never cross into an unverified layer, a control or a menu.
+        if (mask.r<0.5/255.0 && mask.g>92.5/255.0 && mask.g<127.5/255.0) {
+            vec4 target=glassTone(dst,1.0);
+            if (base.a>0.0 && abs(target.a-base.a)<0.002) {
+                soft=clamp(target.rgb-base.rgb,-0.12,0.12);
+                return Seen(-2.0-(m.g-93.0/255.0)*7.0,at,dst);
+            }
+        }
+        return Seen(0.0,at,at);
+    }
+    // Negative shares move the blurred background only. Skip sharpening
+    // compensation for these pixels and keep the floating gap on the full path.
+    float share = glassCode(m.r) ? -float(1 + (int(round(m.r*255.0)) >> 4)) * (8.0/255.0) : deskShare(m);
+    if (share == 0.0 || (m.g > 0.5 && P.seeThrough.z == 0.0)) return Seen(0.0, at, at);
+    if (share < 0.0) {
+        // Skip the reprojection, target checks and second tap on flat glass.
+        vec4 tone = glassTone(at,0.0);
+        if (tone.a < 0.5/255.0) return Seen(0.0, at, at);
+        soft = tone.rgb;
+        share *= tone.a;
+    }
+    vec2 behind = projectDesktop(fuv, view, deskDepth(m), gF, gN);
+    vec2 target = deskCell(behind);
+    // Restore the pre-effects detail in place if the other end is not safe to move.
+    if ((target.g > 0.5 && P.seeThrough.z == 0.0) || target.r < 0.5 / 255.0) behind = at;
+    return Seen(share, at, behind);
+}
+vec3 desktopAt(vec2 q) { return textureLod(uBackdrop, q, 0.0).rgb; }
+// The desktop stream contains both Plasma icons and video. Only the changing
+// fragments use the smaller image, with normalized coordinates in both axes.
+vec3 desktopColour(vec2 q, vec2 m) {
+    return m.g > 0.5 && P.seeThrough.z > 0.0 ? textureLod(uPack, q, 0.0).rgb : desktopAt(q);
+}
 bool videoWallpaperBorder(vec2 uv, vec4 hit) {
-    if (hit.z > 0.0 || hit.y <= 0.030) return false;
+    if (hit.z > 0.0 || (P.seeThrough.x <= 0.0 && hit.y <= 0.030)) return false;
     vec2 q = uv + hit.xw;
     // At 4K the desktop map is coarser than the captured color. Include its outward-rounded edge.
     vec2 t = 1.5 / vec2(min(textureSize(uSrc, 0), textureSize(uDepth, 0)));
@@ -685,8 +822,10 @@ bool videoWallpaperBorder(vec2 uv, vec4 hit) {
    0.3, distance to the focus). A subject sharper than the background stands out from it: it is one of the photographic
    depth cues (selective focus), not one of those of two eyes. Here there are no mips of the source: the blur is four
    bilinear reads at +-1.5 points, which together cover a 5 x 5 square without the centre's cross. `c` is the colour already
-   read at `q` (THAT eye's coordinate) and `d` its depth in the map. */
-vec3 realceSujeto(vec3 c, vec2 q, float d) {
+   read at `q` (THAT eye's coordinate) and `d` its depth in the map.
+   (3.6.32) `seen` is the desktop seen through that point: only the window's own share is enhanced, because the desktop is
+   not outside it either, and what is changed for another point of it has to be what was there. */
+vec3 enhanceSubject(vec3 c, vec2 q, float d, Seen seen) {
     float fuerza = P.tun9.z;
     if (fuerza <= 0.0)
         return c;
@@ -697,13 +836,143 @@ vec3 realceSujeto(vec3 c, vec2 q, float d) {
     vec2 t = 1.5 / vec2(textureSize(uSrc, 0));
     if (PLAYER_FEATURE(P.tun10.x == 1.0))
         t.x *= 2.0;                    /* the half image is stretched to double: its points measure double */
-    vec3 borroso = 0.25 * (fuente(q + vec2(-t.x, -t.y)) + fuente(q + vec2(t.x, -t.y)) +
-                           fuente(q + vec2(-t.x, t.y)) + fuente(q + vec2(t.x, t.y)));
+    vec3 borroso = 0.25 * (sourceImage(uSrc, q + vec2(-t.x, -t.y)) + sourceImage(uSrc, q + vec2(t.x, -t.y)) +
+                           sourceImage(uSrc, q + vec2(-t.x, t.y)) + sourceImage(uSrc, q + vec2(t.x, t.y)));
     vec3 det = c - borroso;
+    if (seen.part > 0.0 && P.seeThrough.y == 0.0 && deskCell(seen.at).g < 0.5)
+        det -= P.seeThrough.x * seen.part * (desktopAt(seen.at) - 0.25 * (desktopAt(seen.at - t) + desktopAt(seen.at + t) +
+                                                         desktopAt(seen.at + vec2(t.x, -t.y)) + desktopAt(seen.at + vec2(-t.x, t.y))));
     float umbral = 0.05 * (1.0 + dot(c, vec3(0.1495, 0.2935, 0.057)));
     float puerta = smoothstep(0.5 * umbral, umbral, length(det));
+    // A floating title's clear slit can be much brighter than its glass.
+    // A sharpening tap across it would draw a dark copy of the wallpaper
+    // in the two adjacent rows. Keep the native edge and the motion delta.
+    if (kScenes && P.seeThrough.x > 0.0 && puerta > 0.0 && glassCode(deskCell(seen.at).r)) {
+        vec2 row = vec2(0.0, 1.0 / float(textureSize(uSrc, 0).y));
+        float upper = max(deskCell(seen.at - row).r, deskCell(seen.at - 2.0 * row).r);
+        float lower = max(deskCell(seen.at + row).r, deskCell(seen.at + 2.0 * row).r);
+        if (max(upper, lower) >= 254.5 / 255.0) return c;
+    }
     vec3 realzado = clamp(c + det * puerta * fuerza, 0.0, 1.0);
     return mix(realzado, c, lejos);
+}
+vec3 realceSujeto(vec3 c, vec2 q, float d) { return enhanceSubject(c, q, d, Seen(0.0, q, q)); }
+// A slit over an application has no desktop share. Its rear plane comes
+// from the stack, never from the depth of the active frame around the slit.
+// The last row of uSeeThrough holds the z-ordered rectangles (prepareSlit).
+vec4 recoverRear(vec2 hidden, vec2 probe, int side);
+int slitCoord(int x, int row) {
+    ivec2 b = ivec2(round(texelFetch(uSeeThrough, ivec2(x,row), 0).rg*255.0));
+    return b.x + b.y*256;
+}
+int slitLayer(ivec2 p, int row, int count) {
+    for (int i=0; i<count; i++) {
+        int k = 1 + 5*i;
+        ivec4 rect = ivec4(slitCoord(k,row), slitCoord(k+1,row), slitCoord(k+2,row), slitCoord(k+3,row));
+        if (seeInside(p,rect)) return k+4;
+    }
+    return -1;
+}
+float slitShare(ivec2 pos, int width) {
+    int index = pos.y*width + pos.x;
+    ivec2 ij = ivec2((index/2)%width, int(P.seeThrough.w) + index/(2*width));
+    vec2 pair = texelFetch(uSeeThrough,ij,0).rg;
+    return (index & 1)==0 ? pair.r : pair.g;
+}
+vec3 slitColour(vec3 current, vec2 at, vec2 view, float gF, float gN) {
+    bool drag = P.dragFrom.z > P.dragFrom.x;
+    ivec2 shift = drag ? ivec2(P.dragTo.xy-P.dragFrom.xy) : ivec2(0);
+    ivec4 gap = ivec4(P.slit) + shift.xyxy;
+    ivec2 size = textureSize(uSeeThrough,0);
+    int row = size.y-1;
+    size.y = int(P.seeThrough.w);
+    ivec2 p = ivec2(floor(at*vec2(size)));
+    if (!seeInside(p,gap) || !seeInside(p,ivec4(0,0,size)) ||
+        (drag && !seeInside(p,ivec4(P.dragTo))) || deskCell(at).r > 0.5/255.0) return current;
+    ivec2 info = ivec2(round(texelFetch(uSeeThrough,ivec2(0,row),0).rg*255.0));
+    ivec2 origin = gap.xy - ivec2(0,info.y);
+    float share = slitShare(p-origin,size.x);
+    if (share < 54.5/255.0) return current;
+    int layer = slitLayer(p,row,info.x);
+    if (layer < 0) return current;
+    float depth = texelFetch(uSeeThrough,ivec2(layer,row),0).r;
+    if (depth == 0.0) return current;
+    vec2 hidden = fuv + vec2(view.x, vistaV(view.y))*desplazTotal(depth,gF,gN);
+    ivec2 dst = ivec2(floor(hidden*vec2(size)));
+    if (!seeInside(dst,ivec4(0,0,size)) || slitLayer(dst,row,info.x)!=layer) return current;
+    // Moving windows may not have a current capture. Always prefer the
+    // visible native rows. Never borrow a row from text above or below.
+    ivec2 q = ivec2(dst.x,clamp(dst.y,gap.y,gap.w-1));
+    if (!seeInside(q,gap) || slitLayer(q,row,info.x)!=layer ||
+        (drag && !seeInside(q,ivec4(P.dragTo)))) return current;
+    float other = slitShare(q-origin,size.x);
+    if (abs(other-share)>0.04) return current;
+    vec2 here = (vec2(p)+0.5)/vec2(size);
+    vec3 target = colorFuente((vec2(q)+0.5)/vec2(size));
+    if (dst.y!=q.y && !drag && abs(P.rearSample[2].w-depth)<0.0021 &&
+        all(lessThanEqual(abs(P.rearFront.xy*vec2(size)-vec2(origin)),vec2(1.0)))) {
+        vec4 patchColour = recoverRear(hidden,here,2);
+        target = mix(target,patchColour.rgb,patchColour.a);
+    }
+    return mix(current,target,P.seeThrough.x*share);
+}
+/* what an eye sees of a surface */
+vec3 surfaceColour(vec2 q, vec4 hit, bool plain, vec2 view, float gF, float gN) {
+    vec2 at = fuv + hit.xw;
+    if (plain && P.seeThrough.x > 0.0) {
+        // Near a cut, constrain bilinear filtering to the same side of the frame.
+        vec2 px = at * P.res.xy, centre = floor(px) + 0.5;
+        vec2 next = (centre + sign(px - centre)) / P.res.xy;
+        vec2 here = deskCell(at);
+        bool bare = bareDesk(here);
+        bool cutX = bareDesk(deskCell(vec2(next.x, at.y))) != bare;
+        bool cutY = bareDesk(deskCell(vec2(at.x, next.y))) != bare;
+        bool corner = bareDesk(deskCell(next)) != bare;
+        // The desktop texture has the intact footprint even when one tap is under the window.
+        if (bare && (here.g < 0.5 || P.seeThrough.z > 0.0) && (cutX || cutY || corner)) return desktopColour(at, here);
+        if (cutX) at.x = centre.x / P.res.x;
+        if (cutY) at.y = centre.y / P.res.y;
+        if (corner && !cutX && !cutY) at = centre / P.res.xy;
+        q = vec2(at.x, P.tun3.z == 1.0 ? 1.0 - at.y : at.y);
+    }
+    vec3 c = sourceImage(uSrc, q);
+#ifndef SPATIALHUB_DESKTOP_WEAVE
+    if (kScenes && P.seeThrough.x > 0.0 && P.slit.z > P.slit.x)
+        c = slitColour(c, at, view, gF, gN);
+#endif
+    vec3 soft;
+    Seen seen = seenThrough(at, view, gF, gN, soft);
+    if (!plain) c = enhanceSubject(c, q, hit.y, seen);
+    if (seen.part < -1.0)
+        return clamp(c-(seen.part+2.0)*P.seeThrough.x*soft,0.0,1.0);
+    if (seen.part < 0.0) {
+        // Binding 8 is spare on the live desktop. Two linear taps on the
+        // tiny shared image, no per-pixel blur kernel or extra render pass.
+        vec3 delta = glassTone(seen.behind,0.0).rgb - soft;
+        return clamp(c - seen.part * P.seeThrough.x * clamp(delta, -0.22, 0.22), 0.0, 1.0);
+    }
+    if (seen.part == 0.0) return c;
+    vec2 a = deskCell(seen.at), b = deskCell(seen.behind);
+    // A clear decoration gap contains only the background. A second
+    // subtraction using a different video frame would leave a moving echo.
+    if (seen.part >= 254.5/255.0 && P.seeThrough.x >= 1.0 && b.r > 0.5/255.0)
+        return desktopColour(seen.behind, b);
+    vec3 here = desktopColour(seen.at, a);
+    vec3 projected = desktopColour(seen.behind, b);
+    // Only the projected rear share of a verified tinted window. Never
+    // convolve the composed image. Fully clear strips, shadows and open
+    // desktop stay native, as does a layer with no relative displacement.
+    if (P.gazeTilt.z > 0.0 && seen.part <= 231.5/255.0) {
+        vec2 dp = (seen.behind-seen.at)*P.res.xy;
+        float weight = smoothstep(0.25,4.0,dot(dp,dp));
+        if (weight > 0.0) {
+            vec3 low = glassTone(seen.behind,0.0).rgb;
+            projected = mix(projected,low,0.52*weight);
+        }
+    }
+    vec3 change = P.seeThrough.x * (projected - here);
+    if (P.seeThrough.y > 0.0 && a.g < 0.5) change += here - textureLod(uBackdropAverage, seen.at, 0.0).rgb;
+    return clamp(c + seen.part * change, 0.0, 1.0);
 }
 
 vec2 mapaGuiado(vec2 uv, vec2 d0, float gF, float gN) {
@@ -761,6 +1030,31 @@ vec3 rellenoHueco(vec2 uv, vec2 view, float parteYAncho, float hFondo, float gF,
     /* buscaVista sends in the same number what part of the hole has been covered and its width in pixels */
     float anchoK = floor((parteYAncho - 1e-5) / 4.0);
     float parte = parteYAncho - 4.0 * anchoK;
+    // When a game silhouette misses its depth edge by a few texels, copying the
+    // first background texel across the whole gap draws a horizontal streak.
+    // Look past that uncertainty along the same scanline. Refuse other depths
+    // and keep the normal fill for narrow gaps and unsupported backgrounds.
+    if (HAS_REFINED_DEPTH && !kScenes && P.tun10.w >= 1.5 && P.tun10.w < 5.0 && anchoK >= 4.0) {
+        float reach = clamp(anchoK * 0.55, 6.0, 9.0);
+        vec3 sum = vec3(0.0);
+        float weight = 0.0;
+        for (int i = 0; i < 3; ++i) {
+            vec2 tap = c + forward * (reach - 2.0 + float(i) * 2.0);
+            float delta = abs(desplazTotal(profFuente(tap, gF, gN), gF, gN) - hFondo) * P.res.x;
+            float w = (i == 1 ? 2.0 : 1.0) * (1.0 - smoothstep(0.75, 2.0, delta));
+            sum += w * colorFuente(tap);
+            weight += w;
+        }
+        if (weight >= 1.0) {
+            vec3 clean = sum / weight;
+            vec3 nearEdge = colorFuente(c);
+            vec3 inside = colorFuente(c - forward * 2.0);
+            float contrast = length(inside - clean);
+            float match = length(nearEdge - clean) / max(contrast, 0.06);
+            float contamination = smoothstep(0.14, 0.72, match) * smoothstep(0.04, 0.16, contrast);
+            return mix(nearEdge, clean, contamination);
+        }
+    }
     /* With the "relief reach" (experimental branch, 26 Nov) the hole is up to 2.88 times wider and what is below stretched
        it whole: on an out-of-focus edge (a violin's peg against a window) the background pixel next to the cut still
        carries up to 3 parts in 10 of the object, and a streaked grey strip of ~20 pixels, jagged from one row to another,
@@ -829,6 +1123,77 @@ vec4 rearSampleAt(vec2 uv, int side) {
     return textureLod(uRearWindow, clamp(q * sampleRect.xy, pad, sampleRect.xy - pad) + vec2(0.0, sampleRect.z), 0.0);
 }
 
+// KWin composites the shadow into the captured background. Estimate only
+// neutral attenuation against a clean reference. Reject coloured overlays,
+// transparent samples and pixels too dark for a useful ratio.
+float shadowTransmission(vec3 screen, vec4 clean) {
+    float power = dot(clean.rgb, clean.rgb);
+    if (clean.a < 0.98 || power < 0.008) return -1.0;
+    float gain = dot(screen, clean.rgb) / power;
+    vec3 error = abs(screen - clean.rgb * gain);
+    if (gain < 0.45 || gain > 1.035 || max(error.r, max(error.g, error.b)) > 0.025) return -1.0;
+    return min(gain, 1.0);
+}
+
+float basePlane(vec2 q) {
+    ivec2 size = textureSize(uFino, 0);
+    vec2 z = texelFetch(uFino, clamp(ivec2(q * vec2(size)), ivec2(0), size - 1), 0).rg;
+    return z.r + z.g / 255.0;
+}
+
+// Move the shadow with the casting edge. Keep the receiving surface at its
+// own coordinates, even where a head turn reveals a new strip of text.
+vec3 windowShadow(vec3 colour, vec4 hit, vec2 view, float gF, float gN) {
+    bool strips = P.rearSample[0].w > 0.0;
+    vec4 front = strips ? P.rearFront : vec4(P.gazeFront.xy, P.gazeFront.xy + P.gazeFront.zw);
+    if (!strips && (P.seeThrough.x < 0.99 || P.gazeFront.z <= 0.0)) return colour;
+    bool hole = hit.z > 0.0;
+    vec2 dir = vec2(view.x, vistaV(view.y));
+    vec2 rear = fuv + (hole ? dir * hit.y : hit.xw);
+    vec2 outer = max(front.xy - rear, rear - front.zw) * P.res.xy;
+    if ((!hole && max(outer.x,outer.y) < 0.0) || max(outer.x,outer.y) > 84.0 ||
+        !within(rear, vec2(0.0), vec2(1.0))) return colour;
+    // Sample inside the border, beyond fractional-scale coverage texels.
+    vec2 inset = 2.0 / vec2(textureSize(uDepth,0));
+    if (any(lessThanEqual(front.zw - front.xy, 2.0 * inset))) return colour;
+    vec2 edge = clamp(fuv, front.xy + inset, front.zw - inset);
+    float depth = profFuente(edge, gF, gN);
+    vec2 projected = fuv + dir * desplazTotal(depth, gF, gN);
+    vec2 gap = max(front.xy - projected, projected - front.zw) * P.res.xy;
+    if (max(gap.x,gap.y) < 0.45 || max(gap.x,gap.y) > 84.0 ||
+        !within(projected, vec2(0.0), vec2(1.0)) || length((projected-rear)*P.res.xy) < 0.1) return colour;
+
+    vec4 original, reference;
+    vec2 visible = hole ? projected : rear;
+    vec2 cell = P.seeThrough.x > 0.0 ? deskCell(visible) : vec2(0.0);
+    if (P.seeThrough.x >= 0.99 && bareDesk(cell)) {
+        vec2 a = deskCell(rear), b = deskCell(projected);
+        if (!bareDesk(b) || !(bareDesk(a) || (hole && abs(a.r - 2.0/255.0) < 0.5/255.0)) ||
+            max(a.g,b.g) > 0.5) return colour;
+        original = vec4(desktopAt(rear),1.0);
+        reference = vec4(desktopAt(projected),1.0);
+    } else {
+        if (!strips || abs(basePlane(projected) - P.rearSample[0].w) > 0.012 ||
+            (!hole && abs(basePlane(rear) - P.rearSample[0].w) > 0.012)) return colour;
+        int side = gap.x > gap.y ? (projected.x < front.x ? 0 : 1) : (projected.y < front.y ? 2 : 3);
+        vec4 rect = P.rearRect[side];
+        if (!within(projected,rect.xy,rect.xy+rect.zw) || !within(rear,rect.xy,rect.xy+rect.zw)) return colour;
+        original = rearSampleAt(rear,side);
+        reference = rearSampleAt(projected,side);
+    }
+    float moved = shadowTransmission(colorFuente(projected), reference);
+    if (moved < 0.0 || original.a < 0.98) return colour;
+    if (hole) {
+        // Never replace an unrelated disocclusion or an already clean fill.
+        if (moved >= 0.995 || abs(hit.y - desplazTotal(profFuente(projected,gF,gN),gF,gN)) * P.res.x > 1.0)
+            return colour;
+        return original.rgb * moved;
+    }
+    float old = shadowTransmission(colorFuente(rear), original);
+    if (old < 0.0 || abs(moved - old) < 0.004) return colour;
+    return colour * (moved / old);
+}
+
 vec4 recoverRear(vec2 hidden, vec2 probe, int side) {
     if (side < 0) return vec4(0.0);
     vec2 lo = P.rearRect[side].xy, hi = lo + P.rearRect[side].zw;
@@ -840,27 +1205,80 @@ vec4 recoverRear(vec2 hidden, vec2 probe, int side) {
     return vec4(original.rgb, 1.0 - smoothstep(0.04, 0.13, max(delta.r, max(delta.g, delta.b))));
 }
 
+// The cut is on the front plane. Only its normal coordinate locates the
+// last visible column. Its row would pin the fill to the foreground during
+// head motion. Preserve the rear plane's continuous row across the whole gap.
+vec4 rearColumn(vec2 edge, vec2 hidden, float direction, float shift, float gF, float gN) {
+    vec2 size = P.res.xy;
+    vec2 column = floor(edge * size) + 0.5;
+    vec2 stepX = vec2(sign(direction), 0.0);
+    // A top or bottom edge has no foreground immediately across X.
+    float inside = desplazTotal(profFuente((column - stepX) / size, gF, gN), gF, gN);
+    if (inside - shift < 2.0 / size.x) return vec4(0.0);
+    // Keep the bilinear footprint on the same rear surface. Skip a column
+    // at the seam, where rounding of the half-size depth map can leave a rim.
+    vec2 at = vec2((column.x + stepX.x) / size.x, hidden.y);
+    if (!within(at, vec2(0.0), vec2(1.0))) return vec4(0.0);
+    vec2 tap = vec2(at.x, (floor(at.y * size.y - 0.5) + 0.5) / size.y);
+    float a = desplazTotal(profFuente(tap, gF, gN), gF, gN);
+    tap.y += 1.0 / size.y;
+    float b = desplazTotal(profFuente(tap, gF, gN), gF, gN);
+    if (max(abs(a - shift), abs(b - shift)) > 0.75 / size.x) return vec4(0.0);
+    return vec4(colorFuente(at), 1.0);
+}
+
 vec3 holeColour(vec2 uv, vec4 hit, vec2 view, float gF, float gN) {
     vec2 edge = uv + hit.xw;
     vec4 recovered = vec4(0.0);
+    vec2 hidden = uv + vec2(view.x, vistaV(view.y)) * hit.y;
+    bool desktop = kScenes && P.tun10.w == 5.0;
     if (kScenes && P.rearSample[0].w > 0.0) {
-        // Project the rear surface at its real depth, past the foreground silhouette where the ray found a gap.
-        vec2 hidden = uv + vec2(view.x, vistaV(view.y)) * hit.y;
         vec2 probe = edge + 2.5 * normalize(view) / P.res.xy;
         float expected = desplazTotal(P.rearSample[0].w, gF, gN);
-        if (abs(hit.y - expected) <= 0.009 * P.tun4.y * gF &&
+        float actual = hit.y;
+        if (desktop && HAS_REFINED_DEPTH && P.gazeFront.z > 0.0) {
+            // The atlas identifies the untilted plane. Only projection uses
+            // the tilted displacement returned by the view search.
+            actual = desplazTotal(basePlane(edge), gF, gN);
+        }
+        if (abs(actual - expected) <= 0.009 * P.tun4.y * gF &&
             within(hidden, P.rearFront.xy, P.rearFront.zw)) {
             int sideX = probe.x < P.rearFront.x ? 0 : probe.x >= P.rearFront.z ? 1 : -1;
             int sideY = probe.y < P.rearFront.y ? 2 : probe.y >= P.rearFront.w ? 3 : -1;
+            // Verify a side at the projected rear row, perpendicular to the
+            // frame. A slanted probe can hit a different row or the front rim.
+            vec2 lateral = probe;
+            if (desktop && sideX >= 0)
+                lateral = vec2((floor(edge.x * P.res.x) + 0.5 + (sideX == 0 ? -2.0 : 2.0)) / P.res.x, hidden.y);
             bool mostlyVertical = abs(view.y) > abs(view.x);
-            recovered = recoverRear(hidden, probe, mostlyVertical ? sideY : sideX);
+            recovered = recoverRear(hidden, mostlyVertical ? probe : lateral, mostlyVertical ? sideY : sideX);
             if (recovered.a < 0.999) {
-                vec4 other = recoverRear(hidden, probe, mostlyVertical ? sideX : sideY);
+                vec4 other = recoverRear(hidden, mostlyVertical ? lateral : probe, mostlyVertical ? sideX : sideY);
                 if (other.a > recovered.a) recovered = other;
             }
         }
     }
     if (recovered.a >= 0.999) return recovered.rgb;
+    // Only a gap from bare desktop to a single ordinary window can reveal an icon.
+    // Keep the rear-window path above and never punch through an overlap, panel or menu.
+    if (kScenes && P.tun10.w == 5.0 && P.seeThrough.x > 0.0 && recovered.a == 0.0) {
+        vec2 outside = deskCell((floor(edge * P.res.xy) + 0.5) / P.res.xy);
+        if (bareDesk(outside) && abs(hit.y - desplazTotal(deskDepth(outside), gF, gN)) * P.res.x < 0.75) {
+            vec2 hidden = projectDesktop(uv, view, deskDepth(outside), gF, gN);
+            vec2 m = deskCell(hidden);
+            // A diagonal ray can enter one side of a corner and exit through the other.
+            // At an already visible moving endpoint, use the live source.
+            if (within(hidden, vec2(0.0), vec2(1.0)) && (bareDesk(m) || (m.r >= 1.5 / 255.0 && (m.g < 0.5 || P.seeThrough.z > 0.0)))) {
+                vec3 real = m.g > 0.5 && bareDesk(m) ? colorFuente(hidden) : desktopColour(hidden, m);
+                if (P.seeThrough.x >= 1.0) return real;
+                recovered = vec4(real, P.seeThrough.x);
+            }
+        }
+    }
+    if (desktop && view.x != 0.0 && (P.seeThrough.x <= 0.0 || !bareDesk(deskCell(edge)))) {
+        vec4 visible = rearColumn(edge, hidden, view.x, hit.y, gF, gN);
+        if (visible.a > 0.0) return mix(visible.rgb, recovered.rgb, recovered.a);
+    }
     return mix(rellenoHueco(edge, view, hit.z, hit.y, gF, gN), recovered.rgb, recovered.a);
 }
 
@@ -1048,6 +1466,18 @@ void tramar()
        split in two 8-bit channels (high and low) so as not to lose fineness: with 8 bits alone the shift would go in jumps
        of 0.18 pixels. */
     if (DRAW_MODE == 3.0) {
+        // The window map is usually 1920 wide. A partially occupied cell can
+        // include a whole extra row/column at 4K. Discard its depth AND its tilt.
+        if (P.tun10.w == 5.0 && P.seeThrough.x > 0.0) {
+            vec2 cell = deskCell(vec2(u, v));
+            // Leave the current, smoothly filtered wallpaper relief alone away
+            // from the frame. Its live depth may be newer than the coverage map.
+            if (bareDesk(cell) && any(greaterThan(textureGather(uDepth, vec2(u, v), 0),
+                                                  vec4(P.tun19.y > 0.0 || deskDepth(cell) > 0.0 ? 0.37 : 0.0)))) {
+                o = vec4(deskDepth(cell), 0.0, 0.0, 0.0);
+                return;
+            }
+        }
         vec2 af = afinar(vec2(u, v), P.tun7.x > 0.0 ? P.tun7.x : 1.0, P.tun7.y > 0.0 ? P.tun7.y : 1.0);
         float d = clamp(af.x, 0.0, 1.0);
         float alto = floor(d * 255.0);
@@ -1118,7 +1548,7 @@ void tramar()
         /* with the softened split video, flat 2D is the left image alone (a real 2D, not the two halves); in the player
            bar's rows, the strip with its controls. (In the 2D of the split video as it is the whole frame is seen, and
            there the bar already comes out in one piece.) */
-        vec3 plano = P.tun10.x == 1.0 ? fuente(q2) : texture(uSrc, q2).rgb;
+        vec3 plano = P.tun10.x == 1.0 ? fuente(q2) : withDesktop(texture(uSrc, q2).rgb, q2);
         if (franja && P.tun10.x == 1.0)
             plano = P.tun11.x == 1.0 ? cuadroEntero(fuv) : mix(plano, franjaBarra(fuv, fundidoFranja), fundidoFranja);
         if (P.tun10.x == 1.0 && enRecuadro(fuv)) plano = cuadroEntero(fuv);   /* (v1.18) the box, as it is and in its place */
@@ -1201,8 +1631,8 @@ void tramar()
             return;
         }
         // Sharpness and jitter can pull moving wallpaper color into a stationary border.
-        bool guardBorder = kScenes && P.tun19.y > 0.0 && P.tun10.w == 5.0 &&
-                           (P.tun5.x != 0.0 || P.tun9.z > 0.0);
+        bool guardBorder = kScenes && P.tun10.w == 5.0 &&
+                           (P.seeThrough.x > 0.0 || (P.tun19.y > 0.0 && (P.tun5.x != 0.0 || P.tun9.z > 0.0)));
         bool leftBorder = guardBorder && videoWallpaperBorder(fuv, bI);
         bool rightBorder = guardBorder && videoWallpaperBorder(fuv, bD);
         if (P.tun5.x != 0.0) {
@@ -1221,16 +1651,37 @@ void tramar()
         float sentidoY = P.tun3.z == 1.0 ? -1.0 : 1.0;   /* (2.4.1) the up and down, in the source's rows */
         vec2 qI = q6 + vec2(bI.x, sentidoY * bI.w);
         vec2 qD = q6 + vec2(bD.x, sentidoY * bD.w);
-        L = bI.z > 0.0 ? holeColour(fuv, bI, leftView, gFn, gNn)
-                       : leftBorder ? fuente(qI) : realceSujeto(fuente(qI), qI, bI.y);
-        R = bD.z > 0.0 ? holeColour(fuv, bD, rightView, gFn, gNn)
-                       : rightBorder ? fuente(qD) : realceSujeto(fuente(qD), qD, bD.y);
+#ifdef SPATIALHUB_DESKTOP_WEAVE
+        // Independent eyes on the native desktop. The title-only rows use
+        // the general pipeline, so no per-fragment stack walk is compiled here.
+        L = bI.z > 0.0 ? holeColour(fuv,bI,leftView,gFn,gNn)
+                       : surfaceColour(qI,bI,leftBorder,leftView,gFn,gNn);
+        R = bD.z > 0.0 ? holeColour(fuv,bD,rightView,gFn,gNn)
+                       : surfaceColour(qD,bD,rightBorder,rightView,gFn,gNn);
+        if (kScenes && P.tun10.w == 5.0 && HAS_REFINED_DEPTH) {
+            L = windowShadow(L,bI,leftView,gFn,gNn);
+            R = windowShadow(R,bD,rightView,gFn,gNn);
+        }
+#else
+        // Keep one copy of the rear-window and compositing paths. Inlining
+        // them twice can fail during shader execution on software Vulkan.
+        L = R = vec3(0.0);
+        for (int eye = 0; eye < 2; ++eye) {
+            vec4 hit = eye == 0 ? bI : bD;
+            vec2 ray = eye == 0 ? leftView : rightView;
+            vec3 col = hit.z > 0.0 ? holeColour(fuv, hit, ray, gFn, gNn)
+                : surfaceColour(eye == 0 ? qI : qD, hit, eye == 0 ? leftBorder : rightBorder, ray, gFn, gNn);
+            if (kScenes && P.tun10.w == 5.0 && HAS_REFINED_DEPTH)
+                col = windowShadow(col,hit,ray,gFn,gNn);
+            if (eye == 0) L = col; else R = col;
+        }
         if (kScenes && P.tun19.x > 0.0) {
             /* what each eye sees there; in an uncovered hole, the depth of what is behind, out of its shift */
             float dI = bI.z > 0.0 && P.tun4.y > 1e-6 ? bI.y / P.tun4.y + P.tun4.z : bI.y, dD = bD.z > 0.0 && P.tun4.y > 1e-6 ? bD.y / P.tun4.y + P.tun4.z : bD.y;
             L = scene(L, fuv, leftView, dI, gFn, gNn, 0.5);   /* which half of a video is whose, as in the side by side ones (lx, rx) */
             R = scene(R, fuv, rightView, dD, gFn, gNn, 0.0);
         }
+#endif
         /* probes 16 and 17 (workshop, experimental branch): the whole view of the left or right eye, before weaving it; to
            look at the edges by eye */
         if (P.tun6.w == 16.0) { o = vec4(L, 1.0); return; }
@@ -1405,7 +1856,7 @@ void tramar()
     float rampa = (P.tun6.y != 0.0 || P.tun6.z != 0.0)
                 ? fract(P.tun6.y * px.x + P.tun6.z * px.y) : 0.0;
     /* workshop probe 18 (v1.63): thirteen columns, each with its phase, 0.04 cycles apart and the seventh as it is. It says which
-       phase lets the least light into the other eye (odysseyvk screentest phase) */
+       phase lets the least light into the other eye (spatialhub screentest phase) */
     float escalon = P.tun6.w == 18.0 || P.tun6.w == 20.0 ? (floor(u * 13.0) - 6.0) * 0.04 : 0.0;
     /* probe 19: the same ladder in each third of the width, to measure the phase place by place */
     if (P.tun6.w == 19.0) escalon = (floor(fract(u * 3.0) * 13.0) - 6.0) * 0.04;
@@ -1417,7 +1868,7 @@ void tramar()
         outc[c] = mix(Rp[c], Lp[c], w);
     }
     /* probe 20 (v1.65): the ladder of 18 with one colour in each third of the height, red, green and blue, to see whether the three
-       leak at the same phase (odysseyvk screentest colours) */
+       leak at the same phase (spatialhub screentest colours) */
     if (P.tun6.w == 20.0) outc *= v < 1.0 / 3.0 ? vec3(1.0, 0.0, 0.0) : v < 2.0 / 3.0 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     o = vec4(outc, 1.0);
 }
@@ -1462,7 +1913,8 @@ float hazTubo()
 /* (v1.70) not even a white is lit here on this refresh: there is nothing to weave */
 bool hazOscuro()
 {
-    if (P.tun12.x == 2.0) return P.tun13.z == 0.0;   /* simple BFI */
+    if (P.tun12.x == 2.0) return P.tun13.z == 0.0;
+    if (P.tun13.z < 0.0) return false;   /* simple BFI */
     const float N = P.tun12.y, L = N * P.tun12.w, t = hazTubo() * N, a = P.tun12.z * N, b = a + 1.0;
     for (int k = -1; k <= 1; k++) {
         const float ini = t + float(k) * N;
@@ -1475,9 +1927,10 @@ vec3 haz(vec3 c)
     const float g = P.tun13.x;
     const float N = P.tun12.y;                  /* panel refreshes per CRT refresh */
     c = clamp(c, 0.0, 1.0);                     /* with a lot of ghost reduction it goes over: there is no more light than a white's */
+    // One full scan per refresh: pow(pow(c, gamma) * gain, 1/gamma)
+    // is c times one uniform. Preserve the clamp for overbright ghost correction.
+    if (P.tun12.x < 0.0) return c * P.tun13.z;
     const vec3 L = vec3(hazALineal(c.r, g), hazALineal(c.g, g), hazALineal(c.b, g)) * (N * P.tun12.w);
-    // At N = 1 and phase = 0, the window covers a full period. The pieces of each channel's
-    // light interval that fall in [0, 1] sum to L for every scan position, including a wrap.
     vec3 r = L;
     if (P.tun12.x > 0.0) {
         const float tuboCuadro = hazTubo() * N;
@@ -1490,6 +1943,8 @@ vec3 haz(vec3 c)
             r += max(vec3(0.0), min(vec3(ini) + L, vec3(fFin)) - max(vec3(ini), vec3(fIni)));
         }
         r = mix(r, vec3(0.0), lessThanEqual(L, vec3(0.0)));
+        // Lost scan protection mixes with constant light before gamma.
+        if (P.tun13.z < 0.0) r = mix(r, L / N, -P.tun13.z);
     }
     return clamp(vec3(hazASrgb(r.r, g), hazASrgb(r.g, g), hazASrgb(r.b, g)), 0.0, 1.0);
 }

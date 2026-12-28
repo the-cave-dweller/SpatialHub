@@ -44,6 +44,7 @@
 #include <vector>
 
 #include "launch_decision.h"
+#include "forge_presence.h"
 #include "option_conflicts.h"
 #include "util.h"
 #include "weft_profile.h"
@@ -98,6 +99,8 @@ inline Verdict whenForGame(launchdecision::Generator wanted, int bits, bool mako
 
 /* why, in one line for the user (Spanish source, for idioma::tr) */
 inline const char *reason(Why w) {
+  // A pending launch reason can outlive an optional component.
+  if (w == Why::WsiNeuralForge && !forgepresence::available()) w = Why::Wsi;
   switch (w) {
     case Why::MakoNotLoaded: return OC_TR("Espera al siguiente inicio: este juego se abrió sin MAKO, y MAKO solo entra al abrir el juego.");
     case Why::WsiHdr:

@@ -131,6 +131,10 @@ WRAPPER
     for layer in "$source"/lib/odysseyvk/*.so; do
       [ ! -f "$layer" ] || copy_file "$layer" "$libs/"
     done
+    # A snapshot made before the optional multilib layer must not inherit it.
+    if [ ! -f "$libs/VkLayer_odysseyvk_capa32.so" ]; then
+      rm -f -- "$prefix/lib/odysseyvk/VkLayer_odysseyvk_capa32.so"
+    fi
     for layer in "$libs"/*.so; do
       [ ! -f "$layer" ] || mv -fT -- "$layer" "$prefix/lib/odysseyvk/${layer##*/}"
     done

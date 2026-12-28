@@ -102,7 +102,7 @@ int runViewer(const ViewerOpts &opts, SourceKind kind) {
   if (rig.fallo()) {   /* (v1.16, from Noa3's PR #2) the scaler did not confirm 3D: do not go on */
     rig.shutDown();
     glfwTerminate();
-    return 1;
+    return rig.lensAway() || rig.lensLost() ? kLensAway : 1;   /* (3.5.10) the lens board is not Linux's: not a crash */
   }
   glfwPollEvents(); /* so that GLFW sees the panel's mode change */
 

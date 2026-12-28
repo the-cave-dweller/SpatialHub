@@ -1,35 +1,58 @@
-<p align="center">
-  <img src="docs/img/readme/v3/es/hero.jpg" width="960" alt="Un escritorio pintado con ventanas a distintas profundidades: un editor, una terminal, un gestor de archivos y un juego, con los mosaicos de Ajustes de SpatialHub flotando delante, y el mapa de profundidad que hace el visor de la misma escena">
-</p>
+<p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="Apoya SpatialHub en PayPal"></a></p>
 
-<p align="center"><a href="README.md">English</a> · <b>Español</b></p>
+# SpatialHub 4.0
 
-**SpatialHub es un runtime de 3D y profundidad para Linux.** Toma la profundidad del propio juego (o de una red neuronal
-cuando no la hay), arma las dos vistas y las trama para la lente del **Samsung Odyssey 3D** (G90XF): tu escritorio, tus
-vídeos y tus juegos en 3D, sin gafas. En cualquier otra pantalla, el mismo runtime, como **ShaderHub**, da a tus juegos
-generación de cuadros, efectos y renderizado neuronal. Hecho desde cero en C++ y Vulkan para KDE Plasma con Wayland.
+**[Instalar](#instalar) · [Actualizar](#actualizar) · [Guía del mando](docs/CONSOLA.md) · [Todas las funciones](docs/FUNCIONES.md) · [English](README.md)**
 
-<p align="center">
-  <a href="#instalar"><b>Instalar</b></a> ·
-  <a href="#lo-que-tienes">Lo que tienes</a> ·
-  <a href="#medido">Medido</a> ·
-  <a href="#sin-monitor-3d">¿Sin monitor 3D?</a> ·
-  <a href="docs/FUNCIONES.md">Todas las funciones</a> ·
-  <a href="CAMBIOS.md">Cambios</a>
-</p>
+Elige un juego con el mando, ajusta la imagen mientras juegas y vuelve a tus ventanas abiertas.
+**Escritorio** y **Consola** comparten la misma sesión de KDE Plasma en Wayland.
 
-<p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="♥ Dar las gracias: paypal.me/thecavedweller (opcional)"></a></p>
+![Consola de SpatialHub con cinco portadas y los accesos del mando](docs/img/readme/v4/games-es.png)
 
-## Lo nuevo en la 3.5
+En una pantalla convencional, **ShaderHub** ofrece perfiles por juego, efectos de ReShade y generación de cuadros con **Weft**.
+En el **Samsung Odyssey 3D G90XF**, SpatialHub también muestra juegos, vídeos y el escritorio en 3D sin gafas.
+Usa la profundidad del propio juego cuando está disponible o la estima con un modelo compatible.
 
-<img src="docs/img/readme/v3/es/bridge-3.5.png" alt="Diagrama: antes, el juego en la RTX 4090 presenta a su ventana y cada cuadro cruza a la RTX 5080 píxel a píxel, 9 fps cortados en franjas; en la 3.5, la capa de SpatialHub dentro del juego copia cada cuadro terminado y su profundidad a una memoria que leen las dos tarjetas, y el visor en la RTX 5080 muestra cuadros enteros, 60 fps">
+## Del escritorio al sofá
 
-- **El puente propio entre tarjetas gráficas.** Con el juego en una tarjeta y el monitor en otra, la capa que va dentro del juego lleva cada cuadro terminado y su profundidad directamente al visor en la tarjeta del monitor, en vez de la ruta de la ventana, que cruzaba de tarjeta píxel a píxel. NINJA GAIDEN 2 en una RTX 4090 con el monitor 3D en una RTX 5080: de 9 a 60 fps.
-- **Dos tarjetas, de punta a punta.** Los juegos van de verdad a la tarjeta de render, Gamescope se queda con el juego, y el renderizado neuronal, Weft y los efectos de ReShade pueden trabajar en la tarjeta del monitor. Ajustes › Offload dice la ruta del próximo juego.
-- **Profundidad y renderizado neuronal más finos.** La profundidad de Cyberpunk 2077 sigue los giros de cámara, «Detalle donde miras» empieza con profundidad y caras, y con SpatialHub Neural 0.5.29 la entrada de Ray Reconstruction ya no deja estela en movimiento.
-- **Un panel a la derecha.** Categorías más grandes y animadas, pestañas que se arrastran a cualquier borde, y ShaderHub pregunta una vez en cada monitor sin 3D.
+| [Escritorio](docs/GUIA.md) | [Consola](docs/CONSOLA.md) |
+| --- | --- |
+| ![Biblioteca de escritorio con portadas locales](docs/img/readme/v4/desktop-es.png) | ![Inicio de Consola con la última partida y accesos a Steam](docs/img/readme/v4/console-es.png) |
+| Busca por título, filtra por tienda y marca tus favoritos. Para quitar uno, haz clic derecho en su portada de la fila móvil y elige **Quitar de favoritos**. | Elige **Consola** en la barra superior o ejecuta `spatialhub settings --console`. Entra a tu última partida, a la biblioteca o a Steam. Pulsa **B** desde Inicio para volver a Plasma. |
 
-## Lo que tienes
+### Novedades de la biblioteca
+
+- **Tus tiendas en una sola vista.** Explora los títulos de Steam y los juegos instalados con Heroic, Lutris o Faugus. Con **Sincronizar bibliotecas** puedes actualizar todas las cuentas vinculadas o una sola tienda. Las cuentas disponibles se revisan en segundo plano cada seis horas. Steam gestiona el inicio de sesión y las compras.
+- **Menos espera al volver.** El panel carga el catálogo y las imágenes en segundo plano y reutiliza las entradas y miniaturas que siguen iguales. Si el juego solo tiene un icono pequeño o le falta la imagen, genera una portada local con su título. Cuando encuentra la portada original, le da prioridad.
+- **Accesos a tu gusto.** Arrastra una categoría de Ajustes a la barra de pestañas. Usa la chincheta de la esquina para elegir dónde abre el panel. En Juegos puedes cambiar entre mando y ratón sin perder la selección.
+
+<details>
+<summary><b>Imagen, rendimiento e integraciones</b></summary>
+
+![Categorías de Ajustes de SpatialHub](docs/img/readme/v4/settings-es.png)
+
+- Elige **Weft** de ×2 a ×6 en juegos compatibles. En **Ajustes → Distribuidor de carga entre tarjetas** puedes consultar qué tarjeta dibuja el juego y cuál presenta la imagen. El puente directo puede pasar cuadros de una a otra incluso con los efectos y la profundidad desactivados. Los juegos protegidos conservan la captura de ventana.
+- Calibra el seguimiento de la cabeza desde el mando. El visor se adapta a tu postura, se centra cuando te alejas y libera los recursos de captura al cerrar cada sesión.
+- Instala archivos ZIP de confianza en **Ajustes → Complementos**. Cada complemento puede buscar actualizaciones en GitHub y volver a su versión anterior. Consulta la [API](docs/PLUGIN-API.md), los [ejemplos](examples/hello/) y las [funciones de imagen](docs/FUNCIONES.md).
+- [Soporte de Windows](docs/WINDOWS-SUPPORT.md) conecta la biblioteca de Linux con los accesos de Guesthouse. El visor nativo de Windows sigue en pruebas.
+
+</details>
+
+[Notas de la versión 4.0 en inglés](docs/releases/v4.0.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
+
+## Actualizar
+
+Cierra el panel anterior y ejecuta `spatialhub update` en una terminal. En la 2.5 usa `odysseyvk actualizar`.
+Vuelve a abrir el panel y comprueba la versión con `spatialhub --version`. Se conservan la calibración, los perfiles de juego y los accesos.
+
+- **Los paquetes nativos** usan el gestor de tu distribución. Hasta la 2.6.29, el actualizador puede instalar solo el programa principal. Recupera el editor Qt opcional con `spatialhub plugin install-workshop`.
+- **Las instalaciones desde código** usan el archivo precompilado correspondiente cuando está disponible. Con `spatialhub rollback` puedes consultar las versiones guardadas.
+- **Si todavía aparece el menú anterior**, cierra el panel viejo. En una instalación nativa ejecuta `bash /usr/lib/odysseyvk/desktop-migration.sh --prepare` con tu usuario de escritorio y repite el comando con `--verify`. El asistente respalda los accesos originales y avisa si encuentra comandos personalizados. [Migración y recuperación](docs/DESKTOP-MIGRATION.md)
+
+<details>
+<summary><b>Más funciones y mediciones de versiones anteriores</b></summary>
+
+## Funciones de imagen
 
 <table>
 <tr>
@@ -40,7 +63,7 @@ generación de cuadros, efectos y renderizado neuronal. Hecho desde cero en C++ 
 </td>
 <td width="50%" valign="top">
 <img src="docs/img/readme/v3/es/chart-weft.svg" alt="Gráfico: a 60 cuadros reales y 165 Hz, FIFO y Justo a tiempo paran en 165 imágenes por segundo, Mailbox muestra de 120 a 360 de x2 a x6">
-<b>Generación de cuadros Weft, de x2 a x6.</b> La nuestra, en todos los juegos: FIFO, Justo a tiempo o Mailbox con cada cuadro generado.
+<b>Weft incluido, de ×2 a ×6.</b> Elige FIFO, Justo a tiempo o Mailbox para presentar los cuadros generados en juegos compatibles.
 <a href="docs/FUNCIONES.md#vídeos-y-generación-de-cuadros">Más</a>
 </td>
 </tr>
@@ -119,7 +142,7 @@ método está en [CAMBIOS.md](CAMBIOS.md).
 
 **ShaderHub te sigue dando mucho.** En cualquier monitor, el mismo runtime se vuelve ShaderHub:
 
-- **Weft**, generación de cuadros de x2 a x6, en todos los juegos.
+- **Weft** genera cuadros intermedios con factores de ×2 a ×6 en juegos compatibles.
 - **Efectos**: sombreadores de ReShade sobre cualquier juego, en el visor o dentro del juego.
 - **Renderizado neuronal** con el complemento [SpatialHub Neural](https://github.com/the-cave-dweller/spatialhub-neural) (NVIDIA RTX 40 o más nueva).
 - **Una segunda tarjeta** que le quita la red, Weft o ShaderBeam a la que dibuja el juego.
@@ -128,6 +151,8 @@ método está en [CAMBIOS.md](CAMBIOS.md).
 Ajustes empieza con **Primeros pasos**, que dicen qué funciona en tu monitor.
 
 <br clear="right">
+
+</details>
 
 ## Instalar
 
@@ -161,7 +186,7 @@ archivo lleva la versión y el commit, y tiene su `.sha256` al lado (`sha256sum 
 | --- | --- |
 | **Taller de Qt** (opcional) | `spatialhub-workshop-…` al lado de cada paquete; los patrones de arriba instalan los dos |
 | **Archivos precompilados** para instalar desde el código y para el actualizador | la versión continua [`paquetes`](https://github.com/the-cave-dweller/SpatialHub/releases/tag/paquetes) (`spatialhub-<versión>-<commit>-<distribución>-x86_64.tar.zst`) |
-| **Complemento de renderizado neuronal** | [`spatialhub-neural-<versión>-x86_64.tar.zst`](https://github.com/the-cave-dweller/spatialhub-neural/releases/latest) y su `.sha256`, o `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh \| sh`, o márcalo en la ventana del primer inicio |
+| **Complemento de renderizado neuronal** | [`spatialhub-neural-<versión>-x86_64.tar.zst`](https://github.com/the-cave-dweller/spatialhub-neural/releases/latest) y su `.sha256`, o `curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh \| SPATIALHUB_PLUGIN_HOST_QUERY=1 sh`, o márcalo en la ventana del primer inicio |
 
 **Primer inicio.** Desde tu sesión KDE Plasma con Wayland: `spatialhub service enable && spatialhub service start` y
 abre **SpatialHub** en el menú de aplicaciones. Una ventana ofrece lo esencial y los complementos; **Ahora no** la salta.
@@ -169,14 +194,13 @@ abre **SpatialHub** en el menú de aplicaciones. Una ventana ofrece lo esencial 
 **Actualizar.** Ajustes › Programa, o `spatialhub update`: la instalación nativa recibe el paquete de tu distribución de
 la nueva versión (con su suma comprobada, instalado con pacman, apt, dnf o zypper); la instalación desde el código usa el
 archivo de `paquetes` y solo compila si no lo hay. Los complementos se actualizan solos (Ajustes › Complementos ›
-Actualizaciones). `spatialhub rollback` vuelve una versión atrás.
+Actualizaciones). En instalaciones desde el código, `spatialhub rollback` muestra las versiones guardadas. Para volver atrás con paquetes nativos, usa el gestor de la distribución.
 
 **Desinstalar.** Cierra Steam antes y ejecuta `spatialhub uninstall` (`spatialhub uninstall all` quita también MAKO y
 los efectos descargados; `--dry` solo dice lo que haría). También sirve tu gestor de paquetes, por ejemplo
 `sudo pacman -R spatialhub-workshop spatialhub`.
 
-<details>
-<summary><b>Desde el código</b></summary>
+### Desde el código
 
 ```bash
 git clone https://github.com/the-cave-dweller/SpatialHub.git
@@ -188,25 +212,26 @@ cd SpatialHub
 con las herramientas de tu distribución. [Requisitos](docs/GUIA.md#compilar-e-instalar) ·
 [Si vienes de la 2.6.x](docs/FUNCIONES.md#si-vienes-de-la-26x)
 
-</details>
-
 ## Qué funciona y dónde
 
 | | |
 |---|---|
-| **Escritorio** | KDE Plasma con Wayland: todo. En los demás, `spatialhub environment` dice qué funciona. [Detalles](docs/ESCRITORIOS.md) (en inglés) |
+| **Escritorio** | Consola está diseñada para KDE Plasma sobre Wayland. En otros escritorios, consulta `spatialhub environment`. [Detalles](docs/ESCRITORIOS.md) (en inglés) |
 | **Tarjeta gráfica** | Vulkan 1.3. Hecho y probado en NVIDIA; el renderizado neuronal pide una RTX 40 o más nueva. En AMD, la profundidad del juego está probada en una escena de prueba, aún no en juegos de verdad |
 | **Monitor 3D** | Samsung Odyssey 3D G90XF; conecta su cable USB-B para la cámara y la lente. `spatialhub doctor` dice lo que encuentra |
 | **Si un juego va lento** | Smoke vigila el trabajo de SpatialHub dentro de cada juego. Si leer la profundidad lo frena mucho, primero la copia menos veces y después pasa a la red de profundidad: el 3D sigue. `spatialhub smoke list` dice qué hizo; `spatialhub smoke on APPID` lo devuelve |
-| **Windows y macOS** | Todavía no: [Windows](docs/PORT-WINDOWS.md), [macOS](docs/PORT-MAC.md), en inglés · [cómo se gestionan las variantes](docs/PLATFORMS.md) |
+| **macOS** | [Propuesta de adaptación](docs/PORT-MAC.md) · [Plataformas](docs/PLATFORMS.md) |
 
 ## Más
 
 - [Todas las funciones](docs/FUNCIONES.md) · [cada ajuste y atajo](docs/REFERENCIA.md) · [manual completo](docs/GUIA.md) · [guía corta en inglés](docs/GUIDE.md) · [cambios](CAMBIOS.md)
 - [Contribuir](CONTRIBUTING.md) · [pautas de runtime e interfaz](docs/RUNTIME-UI.md) · [de rendimiento](docs/RUNTIME-PERFORMANCE.md#rules) · [la profundidad del juego sin DLSS](docs/PROFUNDIDAD-FSR.md) (en inglés)
-- Las imágenes de esta página se pintan en la CPU con `python3 tools/readme_visuals.py` (sin escritorio real ni datos personales); las cifras de los gráficos son las medidas de CAMBIOS.md.
+- El propio programa dibuja las vistas de la 4.0 con una biblioteca ficticia. [Cómo reproducirlas](tools/render-release-gallery.sh)
 
 ## Créditos
+
+Gracias a [Noa3](https://github.com/Noa3) por sus aportes al seguimiento de la cámara, la selección de pantalla,
+el menú de la bandeja y los controles del panel. Consulta [quiénes han contribuido y sus aportes](CONTRIBUTORS.md).
 
 Hecho sobre el trabajo de [macdissey-3d](https://github.com/Fulviuus/macdissey-3d) y
 [Linux_3D_SBS_Player](https://github.com/m-j-tilley/Linux_3D_SBS_Player), con
@@ -214,9 +239,17 @@ Hecho sobre el trabajo de [macdissey-3d](https://github.com/Fulviuus/macdissey-3
 el [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-simulator) según lo adaptó
 [ShaderBeam](https://github.com/mausimus/ShaderBeam), y el aspecto y la letra de
 [vkDaedalus](https://github.com/Daaboulex/vkDaedalus) ([Barlow](https://github.com/jpt/barlow), SIL OFL 1.1).
-La lista entera está en la [referencia](docs/REFERENCIA.md#créditos). Licencia: [PolyForm Noncommercial 1.0.0](LICENSE):
-libre para cualquier uso no comercial; el autor se reserva el uso comercial, y para eso se le pide permiso. Las versiones
-anteriores conservan la licencia con la que se publicaron ([LICENSES](LICENSES/README)).
+La [referencia](docs/REFERENCIA.md#créditos) recoge los créditos de los componentes.
 
-Si SpatialHub te sirve y te nace dar las gracias, un café se agradece en
-[paypal.me/thecavedweller](https://paypal.me/thecavedweller). Es del todo opcional: el programa es el mismo para todos.
+## Licencia
+
+Desde la versión 4.0, la [SpatialHub Personal Use License 1.0](LICENSE) cubre el trabajo propio
+del autor en SpatialHub. Permite gratis el uso privado personal y familiar en el hogar y las copias
+del código fuente bajo las mismas condiciones. Las variantes modificadas deben identificarse y
+cambiar de nombre. Redistribuir binarios o instaladores, prestar servicios a terceros y usar el
+programa con fines comerciales o en organizaciones requiere permiso escrito. La sección 4.6 permite
+monetizar reseñas, tutoriales, pruebas de rendimiento y transmisiones independientes. Las
+contribuciones son bienvenidas: consulta la sección 3 y [las normas para contribuir](CONTRIBUTING.md).
+
+Las [versiones previas y los componentes de terceros](LICENSES/README), incluidos los aportes de
+Noa3, conservan sus licencias originales.

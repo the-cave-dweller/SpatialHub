@@ -1,14 +1,19 @@
 /* test_direct_frames.cpp — (3.2.34) the direct frames' protocol (capa/direct_share.h), the viewer's reader (src/direct_frames.h)
-   against a writer of its own that does what the game's card does, and when the launcher arms it (src/direct_arm.h). No Vulkan,
-   no game: tools/test_direct_frames.sh builds and runs it; tools/test_direct_present.sh is the one with a card and a window. */
+   against a writer of its own that does what the game's card does, and when the launcher arms it (src/direct_arm.h). (4.0) And
+   the layer the path lives in: what the launcher finds installed (src/layer_bridge.h) and what the viewer says of an armed game
+   with no region. No Vulkan, no game: tools/test_direct_frames.sh builds and runs it; tools/test_direct_present.sh is the one
+   with a card and a window. */
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <vector>
 #include <sys/wait.h>
 #include <cstddef>
 
 #include "../src/direct_arm.h"
 #include "../src/direct_frames.h"
+#include "../src/layer_bridge.h"
 
 static int g_failed = 0, g_checks = 0;
 #define CHECK(x)                                                              \
@@ -535,6 +540,208 @@ void arm() {
   empty.userSaid = "";
   CHECK(decide(empty).arm && decide(empty).why == Why::Arm);
   CHECK(*directarm::text(Why::Arm) && *directarm::text(Why::SameCard) && !*directarm::text(Why::OneCard));
+  /* (4.0) the layer the path lives in. With the game's line loading it, as before */
+  using directarm::Layer;
+  CHECK(in.layer == Layer::On && !decide(in).bridgeOnly);
+  /* Clash: Artifacts of Chaos on 23 Dec 2026: the layer off for the game, on the other card. Armed, with the layer for the frames alone */
+  In bridge = in;
+  bridge.layer = Layer::Bridge;
+  CHECK(decide(bridge).arm && decide(bridge).bridgeOnly && decide(bridge).why == Why::Arm);
+  /* the layer is only loaded for a path that is wanted: never on one card, on the desktop's card, in gamescope or under a generator */
+  for (In no : {one, same, gs, gen, noDesktop, off}) {
+    no.layer = Layer::Bridge;
+    CHECK(!decide(no).arm && !decide(no).bridgeOnly);
+  }
+  In askedBridge = on;   /* asked for in the game's line, with the layer off */
+  askedBridge.layer = Layer::Bridge;
+  CHECK(decide(askedBridge).arm && decide(askedBridge).bridgeOnly && decide(askedBridge).why == Why::UserSaid);
+  /* where the layer cannot go in nothing is armed, and the reason is the layer's */
+  const struct {
+    Layer layer;
+    Why why;
+  } kOut[] = {{Layer::Shielded, Why::Shielded}, {Layer::Disabled, Why::LayerDisabled}, {Layer::Missing, Why::LayerMissing}, {Layer::Outdated, Why::LayerOutdated}};
+  for (const auto &k : kOut) {
+    In out = in;
+    out.layer = k.layer;
+    CHECK(!decide(out).arm && !decide(out).bridgeOnly && decide(out).why == k.why);
+    CHECK(directarm::layerKeepsItOut(decide(out).why) && *directarm::text(k.why));
+    In asked = on;   /* not even when its line asks: the path is not there, and saying so is the point */
+    asked.layer = k.layer;
+    CHECK(!decide(asked).arm && decide(asked).why == k.why);
+    In elsewhere = same;   /* a path that was not wanted keeps its own reason */
+    elsewhere.layer = k.layer;
+    CHECK(!decide(elsewhere).arm && decide(elsewhere).why == Why::SameCard && !directarm::layerKeepsItOut(decide(elsewhere).why));
+  }
+  CHECK(!directarm::layerKeepsItOut(Why::Arm) && !directarm::layerKeepsItOut(Why::UserSaid) && !directarm::layerKeepsItOut(Why::OneCard));
+  CHECK(directarm::wanted(bridge).arm && !directarm::wanted(same).arm);
+}
+
+/* (4.0) what a running game's environment says (direct_arm.h, inGame), as /proc/PID/environ gives it */
+std::string environment(std::initializer_list<const char *> vars) {
+  std::string e;
+  for (const char *v : vars) e += v, e += '\0';
+  return e;
+}
+
+void inGame() {
+  using directarm::inGame;
+  using directarm::withoutRegion;
+  /* the game of 23 Dec 2026: armed by the launcher, its line without the layer */
+  const directarm::InGame clash = inGame(environment({"SteamAppId=1430680", "SPATIALHUB_DIRECT_FRAMES=1", "SPATIALHUB_DIRECT_BY_LAUNCHER=1",
+                                                       "SPATIALHUB_DIRECT_DESKTOP_PCI=0000:03:00.0"}));
+  CHECK(clash.armed && !clash.layerAsked && !clash.bridgeOnly);
+  CHECK(std::string(withoutRegion(clash, false)) == "window: armed, but SpatialHub's layer is not in the game");
+  const directarm::InGame whole = inGame(environment({"ODYSSEYVK=1", "SPATIALHUB_DIRECT_FRAMES=1"}));
+  CHECK(whole.armed && whole.layerAsked && !whole.bridgeOnly);
+  CHECK(std::string(withoutRegion(whole, false)) == "window: armed, but SpatialHub's layer did not load into the game");
+  CHECK(std::string(withoutRegion(whole, true)).rfind("window: the layer has no region", 0) == 0);
+  const directarm::InGame bridged = inGame(environment({"ODYSSEYVK=1", SH_DIRECT_BRIDGE_ENV "=1", "SPATIALHUB_DIRECT_FRAMES=1"}));
+  CHECK(bridged.armed && bridged.layerAsked && bridged.bridgeOnly);
+  const directarm::InGame disabled = inGame(environment({"ODYSSEYVK=1", "ODYSSEYVK_DISABLE=1", SH_DIRECT_BRIDGE_ENV "=1", "SPATIALHUB_DIRECT_FRAMES=1"}));
+  CHECK(disabled.armed && !disabled.layerAsked && !disabled.bridgeOnly);
+  /* a value that only starts like it, a name that only starts like it, and nobody armed */
+  CHECK(!inGame(environment({"SPATIALHUB_DIRECT_FRAMES=10", "ODYSSEYVK=11"})).armed && !inGame(environment({"ODYSSEYVK=11"})).layerAsked);
+  CHECK(!inGame(environment({"SPATIALHUB_DIRECT_FRAMES_X=1"})).armed && !inGame(std::string()).armed);
+  CHECK(!*withoutRegion(inGame(environment({"ODYSSEYVK=1"})), true) && !*withoutRegion(directarm::InGame{}, false));
+}
+
+/* (4.0) the layer the launcher finds installed (layer_bridge.h): manifests and libraries of this test's own, in a folder of its own */
+struct Scratch {
+  std::filesystem::path root;
+  Scratch() {
+    char name[] = "/tmp/direct-layer-XXXXXX";
+    root = ::mkdtemp(name) ? name : "";
+  }
+  ~Scratch() {
+    std::error_code ec;
+    if (!root.empty()) std::filesystem::remove_all(root, ec);
+  }
+  void write(const std::string &file, const std::string &text) const {
+    std::filesystem::create_directories((root / file).parent_path());
+    std::ofstream(root / file, std::ios::binary) << text;
+  }
+  std::string at(const std::string &file) const { return (root / file).string(); }
+};
+
+std::string library(int bits, bool bridge) {
+  std::string f = "\x7f" "ELF";
+  f += (char)(bits == 32 ? 1 : 2);
+  f += std::string(60, '\0') + "ODYSSEYVK_FPS";
+  f += '\0';
+  if (bridge) f += SH_DIRECT_BRIDGE_ENV, f += '\0';
+  return f + std::string(32, '\0');
+}
+std::string manifest(const std::string &libraryPath, const char *variable = "ODYSSEYVK", const char *name = "VK_LAYER_odysseyvk_profundidad") {
+  return std::string("{ \"file_format_version\": \"1.2.0\", \"layer\": { \"name\": \"") + name + "\", \"library_path\": \"" + libraryPath +
+         "\", \"instance_extensions\": [ { \"name\": \"VK_EXT_debug_utils\" } ], \"enable_environment\": { \"" + variable + "\": \"1\" } } }";
+}
+const char *const kName32 = "VK_LAYER_odysseyvk_profundidad32";
+
+void installedLayer() {
+  using directarm::Layer;
+  using layerbridge::libraries;
+  using layerbridge::offState;
+  Scratch s;
+  CHECK(!s.root.empty());
+  if (s.root.empty()) return;
+  CHECK(layerbridge::libraryPathOf(manifest("/usr/lib/odysseyvk/VkLayer_odysseyvk_capa.so")) == "/usr/lib/odysseyvk/VkLayer_odysseyvk_capa.so");
+  CHECK(layerbridge::libraryPathOf("{ \"library_path\" : \"\\/opt\\/a b\\/l.so\" }") == "/opt/a b/l.so");
+  CHECK(layerbridge::libraryPathOf("{ \"layer\": {} }").empty());
+  CHECK(layerbridge::layerNameOf(manifest("/l.so")) == "VK_LAYER_odysseyvk_profundidad" && layerbridge::layerNameOf(manifest("/l.so", "ODYSSEYVK", kName32)) == kName32);
+  CHECK(layerbridge::elfBits(library(64, true)) == 64 && layerbridge::elfBits(library(32, false)) == 32 && layerbridge::elfBits("MZ") == 0);
+  /* nothing installed */
+  CHECK(libraries({s.at("none")}).empty() && offState({}, 64) == Layer::Missing && offState({}, 0) == Layer::Missing);
+  /* this build: both libraries know the mode. The counter's manifest and another program's are not this layer */
+  s.write("new/lib/capa.so", library(64, true));
+  s.write("new/lib/capa32.so", library(32, true));
+  s.write("new/layers/VkLayer_odysseyvk_capa.json", manifest(s.at("new/lib/capa.so")));
+  s.write("new/layers/VkLayer_odysseyvk_capa32.json", manifest("../lib/capa32.so", "ODYSSEYVK", kName32));   /* relative to the manifest's folder */
+  s.write("new/layers/VkLayer_odysseyvk_contador.json", manifest(s.at("new/lib/capa.so"), "ODYSSEYVK_CONTAR_MAKO"));
+  s.write("new/layers/mangohud.json", manifest(s.at("new/lib/capa.so"), "MANGOHUD"));
+  s.write("new/layers/notes.txt", manifest(s.at("new/lib/capa.so")));
+  const auto fresh = libraries({s.at("new/layers"), s.at("none")});
+  CHECK(fresh.size() == 2);
+  for (const auto &l : fresh) CHECK(l.knowsBridge && !l.shadowed && (l.bits == 32 || l.bits == 64));
+  CHECK(offState(fresh, 64) == Layer::Bridge && offState(fresh, 32) == Layer::Bridge && offState(fresh, 0) == Layer::Bridge);
+  /* a layer of before the mode: it would load whole, against the game's switch */
+  s.write("old/lib/capa.so", library(64, false));
+  s.write("old/layers/VkLayer_odysseyvk_capa.json", manifest(s.at("old/lib/capa.so")));
+  const auto old = libraries({s.at("old/layers")});
+  CHECK(old.size() == 1 && old[0].bits == 64 && !old[0].knowsBridge);
+  CHECK(offState(old, 64) == Layer::Outdated && offState(old, 0) == Layer::Outdated);
+  CHECK(offState(old, 32) == Layer::Missing);   /* a 32-bit game finds no layer it can load */
+  /* an old one in an earlier folder than the new one, both of one name: the loader keeps the first it finds, the old one.
+     The 32-bit layer has another name, and nothing hides it */
+  const auto oldFirst = libraries({s.at("old/layers"), s.at("new/layers")});
+  CHECK(oldFirst.size() == 3 && offState(oldFirst, 64) == Layer::Outdated && offState(oldFirst, 32) == Layer::Bridge && offState(oldFirst, 0) == Layer::Outdated);
+  /* MEASURED on 23 Dec 2026, the other way round: this build in the user's folder and a package of before under the system's,
+     of the same name. The loader never reaches the old one, so it does not count */
+  const auto newFirst = libraries({s.at("new/layers"), s.at("old/layers")});
+  CHECK(newFirst.size() == 3);
+  int hidden = 0;
+  for (const auto &l : newFirst) {
+    hidden += l.shadowed ? 1 : 0;
+    CHECK(l.shadowed == !l.knowsBridge);
+  }
+  CHECK(hidden == 1);
+  CHECK(offState(newFirst, 64) == Layer::Bridge && offState(newFirst, 32) == Layer::Bridge && offState(newFirst, 0) == Layer::Bridge);
+  /* the game's line moves the loader's folders: these are not known to be the ones it reads, so every library counts */
+  const auto moved = layerbridge::librariesFor({s.at("new/layers"), s.at("old/layers")}, true);
+  CHECK(moved.size() == 3 && offState(moved, 64) == Layer::Outdated && offState(moved, 32) == Layer::Bridge);
+  CHECK(offState(layerbridge::librariesFor({s.at("new/layers"), s.at("old/layers")}, false), 64) == Layer::Bridge);
+  /* two of one name in the same folder: which the loader reads first is not known, so both count */
+  s.write("same/layers/a.json", manifest(s.at("new/lib/capa.so")));
+  s.write("same/layers/b.json", manifest(s.at("old/lib/capa.so")));
+  const auto same = libraries({s.at("same/layers")});
+  CHECK(same.size() == 2 && !same[0].shadowed && !same[1].shadowed && offState(same, 64) == Layer::Outdated);
+  /* a manifest whose library is gone from the disk cannot load: it does not count, and hides nothing (Steam's container
+     leaves it out and goes on to the next of that name) */
+  s.write("gone/layers/a.json", manifest(s.at("gone/lib/capa.so")));
+  CHECK(libraries({s.at("gone/layers")}).empty() && offState(libraries({s.at("gone/layers")}), 64) == Layer::Missing);
+  CHECK(offState(libraries({s.at("gone/layers"), s.at("new/layers")}), 64) == Layer::Bridge);
+  CHECK(offState(libraries({s.at("gone/layers"), s.at("old/layers")}), 64) == Layer::Outdated);
+  /* a library named without a path is not followed here: it may load, and nothing says it has the mode */
+  s.write("bare/layers/b.json", manifest("libVkLayer_odysseyvk_capa.so", "ODYSSEYVK", "VK_LAYER_odysseyvk_other"));
+  const auto bare = libraries({s.at("bare/layers")});
+  CHECK(bare.size() == 1 && bare[0].bits == 0 && bare[0].path.empty() && offState(bare, 64) == Layer::Outdated);
+  CHECK(offState(libraries({s.at("bare/layers"), s.at("new/layers")}), 64) == Layer::Outdated);
+  CHECK(offState(libraries({s.at("new/layers"), s.at("bare/layers")}), 0) == Layer::Outdated);
+  /* of the name of an earlier one that can be read, it is hidden like any other */
+  s.write("bare2/layers/b.json", manifest("libVkLayer_odysseyvk_capa.so"));
+  CHECK(offState(libraries({s.at("new/layers"), s.at("bare2/layers")}), 64) == Layer::Bridge);
+  CHECK(offState(libraries({s.at("bare2/layers"), s.at("new/layers")}), 64) == Layer::Outdated);
+}
+
+/* (4.0) the viewer's word on an armed game with no region (direct_frames.h, NoRegion), against a /proc of this test's own */
+void noRegion() {
+  Scratch s;
+  if (s.root.empty()) return;
+  const std::string proc = s.root.string();
+  s.write("100/environ", environment({"SteamAppId=1430680", "SPATIALHUB_DIRECT_FRAMES=1", "SPATIALHUB_DIRECT_BY_LAUNCHER=1"}));
+  s.write("100/maps", "7f00-7f01 r-xp 00000000 00:00 0 /usr/lib/libVkLayer_steam_fossilize.so\n");
+  s.write("200/environ", environment({"SteamAppId=1091500", "ODYSSEYVK=1"}));
+  s.write("200/maps", "7f00-7f01 r-xp 00000000 00:00 0 /usr/local/lib/odysseyvk/VkLayer_odysseyvk_capa.so\n");
+  s.write("300/environ", environment({"ODYSSEYVK=1", "SPATIALHUB_DIRECT_FRAMES=1", "SPATIALHUB_DIRECT_DESKTOP_PCI=0000:03:00.0"}));
+  s.write("300/maps", "7f00-7f01 r-xp 00000000 00:00 0 /usr/local/lib/odysseyvk/VkLayer_odysseyvk_capa.so\n");
+  CHECK(!directframes::layerMappedIn(100, proc) && directframes::layerMappedIn(200, proc) && !directframes::layerMappedIn(999, proc));
+  directframes::NoRegion n;
+  /* too soon: a game makes its device a while after its first window */
+  CHECK(!n.step(100, 10.0, proc) && n.state.empty());
+  CHECK(!n.step(100, 10.0 + directframes::NoRegion::kGrace - 0.5, proc) && n.state.empty());
+  /* then said, once */
+  CHECK(n.step(100, 10.0 + directframes::NoRegion::kGrace, proc));
+  CHECK(n.state == "window: armed, but SpatialHub's layer is not in the game");
+  CHECK(!n.step(100, 10.0 + directframes::NoRegion::kGrace + 1.0, proc) && !n.state.empty());
+  CHECK(!n.step(100, 10.0 + directframes::NoRegion::kGrace + directframes::NoRegion::kAgain + 1.0, proc) && !n.state.empty());
+  /* a game nobody armed: nothing to say, however long */
+  CHECK(!n.step(200, 100.0, proc) && n.state.empty());
+  CHECK(!n.step(200, 200.0, proc) && n.state.empty());
+  /* armed with the layer in, on the desktop's own card: the layer stood aside */
+  CHECK(!n.step(300, 300.0, proc));
+  CHECK(n.step(300, 300.0 + directframes::NoRegion::kGrace, proc) && n.state.rfind("window: the layer has no region", 0) == 0);
+  /* no game, and a process that is gone */
+  CHECK(!n.step(0, 400.0, proc) && n.state.empty());
+  CHECK(!n.step(999, 500.0, proc) && !n.step(999, 600.0, proc) && n.state.empty());
 }
 
 }  // namespace
@@ -550,6 +757,9 @@ int main(int argc, char **argv) {
     reader();
     mailbox();
     arm();
+    inGame();
+    installedLayer();
+    noRegion();
   }
   ageWindow();
   std::printf("%s: %d checks, %d failed\n", g_failed ? "FAILED" : "PASS", g_checks, g_failed);

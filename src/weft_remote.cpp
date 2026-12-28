@@ -1,6 +1,8 @@
 /* weft_remote.cpp — see weft_remote.h */
 #include "weft_remote.h"
 
+#include "game_motion.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -231,7 +233,7 @@ WeftRemote::Job *WeftRemote::byTicket(uint64_t ticket) {
   return nullptr;
 }
 
-uint64_t WeftRemote::send(VkImage luma, int slot) {
+uint64_t WeftRemote::send(VkImage luma, int slot, bool gameEdges) {
   if (!here_ || luma == VK_NULL_HANDLE) return 0;
   /* every real frame counts, sent or not: a flow is only good if the frame before went too */
   const uint64_t sequence = ++sequence_;
@@ -258,6 +260,7 @@ uint64_t WeftRemote::send(VkImage luma, int slot) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (failed_) return 0;   /* it stopped meanwhile; the fence is left to signal by itself */
     ticket = good ? ++tickets_ : 0;
+    job.gameEdges = gameEdges;
     job.stage = Stage::Queued, job.sequence = sequence, job.slot = slot, job.good = job.wanted = good, job.ticket = ticket, job.began = seconds();
     queue_.push_back(taken);
   }
@@ -291,6 +294,17 @@ bool WeftRemote::receive(uint64_t ticket, VkImage flow) {
   std::lock_guard<std::mutex> lock(mutex_);
   job->stage = Stage::Free, job->ticket = 0, job->wanted = false;
   return ok;
+}
+
+float WeftRemote::speed(uint64_t ticket) {
+  const Job *job = nullptr;
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    job = byTicket(ticket);
+    if (!job || job->stage != Stage::Ready) return -1.0f;
+  }
+  /* only this thread takes a job out of Ready, and the other card is done with its flow */
+  return gamemotion::speedOfFlowHalf((const uint16_t *)job->flow.mapped, flowW_, flowH_);
 }
 
 void WeftRemote::forget(uint64_t ticket) {
@@ -393,7 +407,7 @@ bool WeftRemote::work(Job &job, bool good, double *hereMs, double *thereMs) {
   weftThere_.lumaWritten(job.slot);
   if (good) {
     /* a frame before that only left its luminance (no flow was asked of it) has its pyramid built now, by Weft itself */
-    weftThere_.recordFlow(cbThere_, job.slot);
+    weftThere_.recordFlow(cbThere_, job.slot, job.gameEdges);
     recordReadBack(cbThere_, weftThere_.flowImage(), flowTo, flowW_, flowH_);
   }
   if (!submitOnce(d, there_.queue(), cbThere_, fenceThere_)) return false;

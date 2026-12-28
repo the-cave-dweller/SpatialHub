@@ -5,6 +5,9 @@
 #   tools/test_direct_present.sh BUILD [GPU]
 # GPU is vkcube's --gpu_number (default 0). Needs kwin_wayland, vkcube and dbus-run-session. Takes the bench lock
 # (/var/tmp/spatialhub-bench.lock) and about forty seconds.
+# (4.0) With SPATIALHUB_LAYER_BRIDGE=1 in the environment the layer is loaded for the frames alone, as the launcher loads it
+# into a game whose own switch has it off, and every case has to say so:
+#   SPATIALHUB_LAYER_BRIDGE=1 tools/test_direct_present.sh BUILD [GPU]
 #
 # What it checks, for an X11 window (through Xwayland) and for a Wayland one:
 #   - the game is asked for a new swapchain when the reader starts asking, and its frames then arrive whole (no torn copy);
@@ -15,6 +18,7 @@
 set -eu
 build=$(cd "$1" && pwd)
 gpu=${2:-0}
+bridge=${SPATIALHUB_LAYER_BRIDGE:-0}
 cd "$(dirname "$0")/.."
 repo=$PWD
 for need in kwin_wayland vkcube dbus-run-session; do
@@ -32,12 +36,12 @@ cd "$scratch"   # not from the repository: the layer looks through the working f
 sleep 1.5
 run() {   # run WSI W H MODE SECONDS [probe args]
   local wsi=\$1 w=\$2 h=\$3 mode=\$4 secs=\$5; shift 5
-  env ODYSSEYVK=1 SPATIALHUB_DIRECT_FRAMES=1 VK_IMPLICIT_LAYER_PATH="$build/capa" DISABLE_MAKO=1 vkcube --gpu_number $gpu --wsi \$wsi --present_mode \$mode --width \$w --height \$h >/dev/null 2>>"$scratch/vkcube.err" &
+  env ODYSSEYVK=1 SPATIALHUB_DIRECT_FRAMES=1 SPATIALHUB_LAYER_BRIDGE=$bridge VK_IMPLICIT_LAYER_PATH="$build/capa" DISABLE_MAKO=1 vkcube --gpu_number $gpu --wsi \$wsi --present_mode \$mode --width \$w --height \$h >/dev/null 2>>"$scratch/vkcube.err" &
   local pid=\$!
   echo "CASE \$wsi \${w}x\${h} mode \$mode \$*"
   "$scratch/probe" \$pid --seconds \$secs --refresh 165 --quiet "\$@"
   kill \$pid 2>/dev/null; wait \$pid 2>/dev/null
-  grep -F '[direct]' /tmp/odysseyvk-capa-\$(id -u)/capa-\$pid.log 2>/dev/null | sed 's/^/  layer: /' | cut -c1-200
+  grep -F -e '[direct]' -e '[bridge]' /tmp/odysseyvk-capa-\$(id -u)/capa-\$pid.log 2>/dev/null | sed 's/^/  layer: /' | cut -c1-200
   rm -f /tmp/odysseyvk-capa-\$(id -u)/capa-\$pid.log
 }
 {
@@ -59,7 +63,7 @@ if ! grep -q '^RESULT taken=' "$scratch/out.txt"; then   # nothing ran: say why
   echo "--- the separate KWin said:"; tail -8 "$scratch/kwin.log"
 fi
 
-python3 - "$scratch/out.txt" <<'EOF'
+python3 - "$scratch/out.txt" "$bridge" <<'EOF'
 import re, sys
 cases, cur = [], None
 for line in open(sys.argv[1], encoding='utf-8', errors='replace'):
@@ -87,6 +91,9 @@ for c in cases:
     need(c, c['surface'] == ('Wayland' if wayland else 'X11'), f"window kind {c['surface']}")
     need(c, torn * 50 <= taken, f"{torn} torn copies of {taken}")
     need(c, any('the window has its first frame' in l for l in c['layer']), 'the window never got its first frame')
+    # (4.0) loaded for the frames alone when asked to be, and whole when not
+    alone = any('[bridge] the layer is off for this game and was loaded for its frames alone' in l for l in c['layer'])
+    need(c, alone == (sys.argv[2] == '1'), 'the layer was loaded for the frames alone' if alone else 'the layer was not loaded for the frames alone')
     # the picture itself: vkcube's background is an even dark grey and its cube is brighter. A blank frame has no spread; swapped
     # or scrambled channels do not leave a grey corner
     r, g, b = (int(x) for x in c.get('corner', '0,0,0').split(','))

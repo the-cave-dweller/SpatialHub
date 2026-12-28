@@ -1,6 +1,7 @@
 /* teclado.cpp — the controller's on-screen keyboard as KWin's input method (see teclado.h): the process KWin starts, its panel, what it writes,
    and the service's end of the socket */
 #include "teclado.h"
+#include "pad_symbols.h"
 #include "marca.h"
 #include "util.h"
 
@@ -593,7 +594,13 @@ struct Kb {
   void onService(const char *m, double now) {
     int on = 0;
     char button[16] = {0}, kind = 0;
-    if (std::sscanf(m, "lead %d", &on) == 1) {
+    if (std::strncmp(m, "layout ", 7) == 0) {
+      const auto family = pad::parseFamily(m + 7);
+      if (hud.state().padFamily != family) {
+        hud.state().padFamily = family;
+        if (shown) dirty = true;
+      }
+    } else if (std::sscanf(m, "lead %d", &on) == 1) {
       lead = on != 0;
     } else if (!std::strcmp(m, "show")) {
       if (!shown) show();

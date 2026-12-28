@@ -86,22 +86,24 @@ int main() {
     std::printf("%s %s\n", ok ? "PASS" : "FAIL", name);
     if (!ok) fallos++;
   };
-  const haz::Ajustes factory;
-  check(factory.forOutput(true, false).puesto && factory.forOutput(true, false).followsOutput(),
-        "eligible monitors default to automatic CRT");
-  check(!factory.forOutput(false, false).puesto, "ineligible monitors default to off");
-  check(!factory.forOutput(true, true).puesto, "desktop VRR overrides fixed refresh requested by the viewer");
+  haz::Ajustes factory;
+  check(!factory.forOutput(false).puesto && factory.forOutput(false).followsOutput(),
+        "a fresh fixed-refresh profile is off with automatic CRT ready");
+  check(!factory.forOutput(true).puesto, "a fresh VRR profile is off");
+  factory.enabledChoice = factory.puesto = true;
+  check(factory.forOutput(false).puesto && factory.forOutput(false).followsOutput(),
+        "first opt-in uses automatic timing");
   haz::Ajustes saved;
   saved.ganancia = 0.45f;
-  check(saved.forOutput(true, false).ganancia == 0.45f, "saved brightness survives output selection");
+  check(saved.forOutput(false).ganancia == 0.45f, "saved brightness survives output selection");
   saved.enabledChoice = true;
-  check(!saved.forOutput(true, false).puesto, "saved off overrides an eligible monitor");
+  check(!saved.forOutput(false).puesto, "saved off overrides an eligible monitor");
   saved.puesto = true;
   saved.automatico = false;
-  check(saved.forOutput(false, false).followsOutput(), "legacy manual timing migrates to automatic CRT");
+  check(saved.forOutput(false).followsOutput(), "legacy manual timing migrates to automatic CRT");
   saved.timingChoice = true;
-  check(saved.forOutput(false, false).puesto && !saved.forOutput(false, false).automatico, "saved on and manual mode are kept");
-  check(!saved.forOutput(true, true).puesto && saved.forOutput(true, false).puesto, "VRR suspends without changing the saved choice");
+  check(saved.forOutput(false).puesto && !saved.forOutput(false).automatico, "saved on and manual mode are kept");
+  check(!saved.forOutput(true).puesto && saved.forOutput(false).puesto, "VRR suspends without changing the saved choice");
   check(beamRefreshPolicy("Never") == BeamRefreshPolicy::Fixed && beamRefreshPolicy("incapable") == BeamRefreshPolicy::Fixed,
         "KScreen reports fixed refresh when VRR is disabled or unsupported");
   check(beamRefreshPolicy("Automatic") == BeamRefreshPolicy::Variable && beamRefreshPolicy("Always") == BeamRefreshPolicy::Variable,
@@ -143,7 +145,10 @@ int main() {
         for (float gamma : {haz::kGammaMin, 1.8f, factory.gamma, 2.4f, haz::kGammaMax})
           for (int level = -1; level <= 1024; ++level) {
             const float c = level / 1023.0f;
-            const float direct = outputGain1(c, gain, gamma);
+            haz::Ajustes actual = factory;
+            actual.puesto = true, actual.ganancia = gain, actual.gamma = gamma;
+            const float direct = std::clamp(c, 0.0f, 1.0f) * haz::factorPlano(actual, n);
+            maxError = std::max(maxError, std::abs(direct - outputGain1(c, gain, gamma)));
             // Include the scan endpoints and all 64 row centers. A reversed or horizontal scan still lies in [0, 1].
             for (int row = -1; row <= 64; ++row) {
               const float tube = std::clamp((row + 0.5f) / 64.0f, 0.0f, 1.0f);

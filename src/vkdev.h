@@ -19,6 +19,7 @@ struct VkImg {
   VkImageView view = VK_NULL_HANDLE;
   int w = 0, h = 0;
   bool imported = false;
+  bool opaque = false;   /* its view reads the fourth byte as 1 (a Guesthouse VM's XR24 frames, VkWeave::sourceFromBuffer) */
   bool valid() const { return img != VK_NULL_HANDLE; }
 };
 
@@ -59,6 +60,18 @@ public:
   bool storageExtendedFormats() const { return storageExtendedFormats_; }
   /* (2.6.17) VK_KHR_present_id and VK_KHR_present_wait are on: a present can be waited for until it is on screen */
   bool presentWait() const { return presentWait_; }
+  /* (3.5.6) timeline semaphores are on (Vulkan 1.2's feature): Neural Forge's finished frames are fenced with two of them */
+  bool timelineSemaphores() const { return timelineSemaphores_; }
+  /* (3.5.6) the extension is among those the device was made with */
+  bool hasExtension(const char *name) const {
+    for (const std::string &e : enabledExtensions_)
+      if (e == name) return true;
+    return false;
+  }
+  /* (3.5.6) the card's deviceUUID and driverUUID (VkPhysicalDeviceIDProperties): Neural Forge hands its images only to the same
+     card and driver, and both sides compare these */
+  const uint8_t *deviceUuid() const { return deviceUuid_; }
+  const uint8_t *driverUuid() const { return driverUuid_; }
 
   VkInstance instance() const { return inst_; }
   VkPhysicalDevice phys() const { return phys_; }
@@ -95,6 +108,10 @@ public:
   /* (v1.18) the DRM modifiers with which this card imports an image of that format for sampling, its own before the
      linear one: what is offered to the compositor in the capture */
   std::vector<uint64_t> modificadoresDe(VkFormat fmt) const;
+  /* (3.5.14) Whether this card's Vulkan says it imports a DMA-BUF of that format with that modifier as importImage asks for
+     it (one plane in its list with the sampling and copy features, and DMA-BUF importable for that image). Remembered per
+     format and modifier; *why says what is missing */
+  bool modifierImportable(VkFormat fmt, uint64_t modifier, std::string *why = nullptr) const;
 
   /* DMA-BUF -> VkImage with tiling VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT.
      The fd is duplicated: the image owns its reference.
@@ -129,7 +146,8 @@ private:
   VkInstance inst_ = VK_NULL_HANDLE;
   VkPhysicalDevice phys_ = VK_NULL_HANDLE;
   VkDevice device_ = VK_NULL_HANDLE;
-  bool storageExtendedFormats_ = false, presentWait_ = false;
+  bool storageExtendedFormats_ = false, presentWait_ = false, timelineSemaphores_ = false;
+  uint8_t deviceUuid_[16] = {}, driverUuid_[16] = {};
   std::function<void(VkInstance, VkPhysicalDevice, Wish &)> ask_;
   bool wishGranted_ = false;
   std::vector<std::string> enabledExtensions_;
@@ -147,6 +165,13 @@ private:
   mutable std::string err_;
   bool hdrMetadata_ = false;   /* (v1.66) VK_EXT_hdr_metadata is on */
   bool dmaBufExt_ = false;
+  struct Importable {   /* (3.5.14) modifierImportable's answers */
+    VkFormat fmt;
+    uint64_t modifier;
+    bool ok;
+    std::string why;
+  };
+  mutable std::vector<Importable> importable_;
 };
 
 /* Readable name of a VkResult. */

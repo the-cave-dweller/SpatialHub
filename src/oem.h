@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace oem {
 
@@ -63,6 +64,30 @@ struct Convergence {
     if (!moving) return;
     dc *= std::exp(off * (1.0f - (float)std::exp(-std::max(0.0, std::min(0.5, dt)) / 1.5)));
     if (std::fabs(off) < 0.02f) moving = false;
+  }
+};
+
+// A damaged depth stream can briefly deliver a single valid image. Keep
+// estimating until three different fresh maps from the same source agree on
+// availability. Never hold or replay an old map during a camera turn.
+struct MapRecovery {
+  int32_t pid = 0;
+  uint32_t origin = 0;
+  uint64_t last = 0;
+  int remaining = 0;
+  double at = 0;
+  bool accept(int32_t owner, uint32_t source, uint64_t seq, double now, bool valid) {
+    if (owner != pid || source != origin) *this = {};
+    if (!valid) {
+      *this = {owner, source, seq, 3, now};
+      return false;
+    }
+    if (!remaining) return true;
+    if (seq <= last) return false;
+    if (now - at > 0.5) remaining = 3;
+    last = seq;
+    at = now;
+    return --remaining == 0;
   }
 };
 

@@ -5,6 +5,17 @@
 
 namespace edgemenu {
 
+// The top pill has a longer exit delay than a side drawer. Start the clock
+// on the first idle frame so a hidden or busy interval can never count.
+struct PillIdle {
+  double idleSince = -1;
+  bool shouldHide(double now, bool visible, bool busy) {
+    if (!visible || busy) idleSince = -1;
+    else if (idleSince < 0 || now < idleSince) idleSince = now;
+    return idleSince >= 0 && now - idleSince >= 2.0;
+  }
+};
+
 /* The strip that is touched, in the interface's points: as thin as it can be, because the compositor gives the viewer the clicks
    that fall on it, and free at the top (the pill and its corner) and at the bottom (the players' controls, whose full screen
    button is in that corner). */

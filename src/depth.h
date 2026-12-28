@@ -7,11 +7,14 @@
 #include <cstdint>
 #include <atomic>
 #include <mutex>
+#include <memory>
 #include <cstdlib>
 #include <string>
 #include <vector>
 
+#include "depth_continuity.h"
 #include "image_motion.h"
+#include "provider_input.h"
 #include "game_depth_frame.h"
 #include "relief_presets.h"
 
@@ -107,6 +110,12 @@ public:
   void setFollowNoNetworkEnv(bool follow) { followNoNetworkEnv_ = follow; }
   /* path of the .onnx model; empty = ~/.local/share/odysseyvk/models/depth_anything_v2_small_fp16.onnx */
   bool init(const std::string &model, std::string *err, int gpu = 0);   /* gpu: NVIDIA card to use */
+  /* (3.6.28) ONNX Runtime is opened at run time, not linked (ort_runtime.h): whether the network has its library. NotBuilt:
+     this program was built without its headers. Missing: no library opened. TooOld: the installed one is older than the
+     headers this program was built with. `why`: the sentence for the log, or the library's version when Ready. Asking opens
+     the library if it was not open yet; the image estimator (performance mode) needs none of this */
+  enum class Runtime { Ready, NotBuilt, Missing, TooOld };
+  static Runtime runtime(std::string *why = nullptr);
   /* (3.2.36) The cards (engine numbers) no network of this process may open on or move to by itself: the one that draws the
      game when the viewer is on another (net_card.h). init then goes to another card with room, else to the CPU */
   static void keepOff(const std::vector<int> &gpus);
@@ -214,7 +223,7 @@ public:
 
   /* Forget the previous map and the followed scale. Needed when something that goes inside the map changes (for instance on
      removing the signs' rest), so that the new frame does not come out mixed with the old map. */
-  void reset() { prev_.clear(); haveScale_ = false; ventanaN_ = 0; invalidateGameAlignment(); }
+  void reset() { videoTransition_.reset(); prev_.clear(); haveScale_ = false; ventanaN_ = 0; invalidateGameAlignment(); }
 
   /* focus plane: where the screen plane should rest (0 = background, 1 = the nearest). It comes from the already clean
      map's histogram, weighting the frame's centre and the edges, so that the subject rests on the screen and the relief
@@ -242,6 +251,7 @@ public:
      in a single call mixes each map with the previous one (the smoothing over time) and the measurements come out
      contaminated (it happened on 25 Nov, see CAMBIOS v0.66). */
   void olvidar() {
+    videoTransition_.reset();
     ventanaN_ = 0;   /* (v1.16) the video network starts the window again */
     tUltima_ = -1.0;
     prev_.clear();
@@ -252,6 +262,8 @@ public:
     miniAnt_.clear();
     cuadrosDesdeCorteImg_ = 1000;
   }
+  void setVideoPlayback(bool enabled) { videoPlayback_.store(enabled); }
+  bool videoReturn() const { return videoReturn_; }
   bool lastCut() const { return corte_; }    /* there was a shot change in the last estimation */
   /* (v1.16) the video network (Video Depth Anything): how many frames it looks at at once (0 = a one-frame network) */
   int ventana() const { return ventana_; }
@@ -295,6 +307,10 @@ public:
      rendimiento» and «Sí, hazlo». It is not a model: it is the game's geometry, and it costs the viewer no network. The
      performance mode's numbers (its relief, limit and parallax presets) are still its own. */
   void setPredictCameraTurn(bool enabled) { predictCameraTurn_.store(enabled); }
+  void setProviderLease(const std::string &lease) {
+    std::lock_guard<std::mutex> lock(providerMx_);
+    providerLease_ = lease;
+  }
   void setPermitirJuego(bool p) { permitirJuego_.store(p); }
   void setUsarJuego(bool u) { usarJuego_.store(u ? 1 : 0); }
   bool usandoJuego() const { return usandoJuego_.load(); }
@@ -307,6 +323,10 @@ public:
   void setOem(bool on, float behind) { oemBehind_.store(behind), oem_.store(on); }
   bool oemMap() const { return oemMap_.load(); }
   bool gameFlat() const { return gameFlat_.load(); }
+  bool gameMissing() const { return gameMissing_.load(); }
+  unsigned missingCuts() const { return missingCuts_.load(); }
+  bool menuActive() const { return menuActive_.load(); }
+  bool gameRecovering() const { return gameRecovering_.load(); }
   /* (v1.13, phase 3c) the mask of the game's HUD, from the layer (see ProfundidadJuego::leerHud); in the map's thread,
      after estimate. `fuenteW/H`: the size of the game's HUD image, for the log */
   bool mascaraHud(std::vector<uint8_t> &alfa, int &w, int &h, int *fuenteW = nullptr, int *fuenteH = nullptr);
@@ -350,10 +370,20 @@ private:
   void detectarBandas();
   bool enBanda(int x, int y) const { return y < bArr_ || y >= sz_ - bAb_ || x < bIz_ || x >= sz_ - bDe_; }
   bool reducedGameInput_ = false;
+  // Only the converter worker owns the optional menu session.
+  std::unique_ptr<DepthNet> menuModel_;
+  bool menuTried_ = false;
+  std::atomic<bool> menuActive_{false}, gameMissing_{false};
+  std::atomic<unsigned> missingCuts_{0};
   ProfundidadJuego *juego_ = nullptr;   /* created on first use and deleted in ~DepthNet (depth.cpp) */
   std::atomic<bool> predictCameraTurn_{false};
+  std::mutex providerMx_;
+  std::string providerLease_;
+  providerdepth::Input providerInput_;
+  std::vector<float> providerMap_;
   std::atomic<bool> permitirJuego_{false}, usandoJuego_{false};
   std::atomic<int> usarJuego_{-1};   /* -1 = what the environment says at start-up; 0/1, the order `profundidad_dlss` */
+  std::atomic<bool> gameRecovering_{false};
   std::atomic<bool> oem_{false}, oemMap_{false}, gameFlat_{false};   /* (v1.48) */
   std::atomic<float> oemBehind_{0.96f};
   bool oemCut_ = false;
@@ -389,6 +419,14 @@ private:
   float pivote_ = 0.0f;                 /* how far behind the subject the screen plane is (0..0.9) */
   double tUltima_ = -1.0;               /* clock of the previous estimation, in seconds (< 0 = there was none) */
   double pasoFijo_ = 0.0;               /* see setPasoFijo */
+  std::atomic<bool> videoPlayback_{false};
+  depth_continuity::VideoTransition videoTransition_;
+  double videoStamp_ = 0.0;
+  bool videoReturn_ = false;
+  struct VideoReference {
+    float low, high, focus, back, front;
+    relief::Plane balance;
+  } videoReference_{};
   bool corte_ = false;                  /* shot change in the last estimation */
   /* (v1.16) the shot change by the image: the previous frame's 32 x 32 thumbnail, what changed and the rest (in
      estimations) since the last one */

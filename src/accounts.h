@@ -40,7 +40,9 @@ struct Status {
   long long updated = 0;     /* when the library was last brought (seconds); 0 = never */
   std::string error;         /* why the last sign in or refresh failed, as the tool said it ("" = it went well) */
 };
-Status status(int a);
+Status status(int a, bool readCatalogue = true);
+// Launch a worker only for connected accounts with stale data.
+void startDueRefresh();
 
 /* the page to sign in, to open in the browser (Amazon's is asked of nile, which remembers what goes with it) */
 std::string loginUrl(int a, std::string *err = nullptr);
@@ -64,7 +66,7 @@ void startRefresh(int a);
 int refreshMain(const std::string &which);
 
 /* what changes when a session, a library or a refresh changes: the panel remakes Juegos when it does */
-std::string signature();
+std::string signature(std::string *activity = nullptr);
 
 /* ---- (phase 2) installing, in ~/Games/SpatialHub, in a process of its own (one at a time) ---- */
 struct Install {

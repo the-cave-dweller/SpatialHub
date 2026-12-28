@@ -27,6 +27,26 @@ int main() {
       own{"0000:10:00.0", "Radeon Graphics", 4, 16, 16.0, false};
   const std::vector<Card> two = {big, small, own}, one = {big, own};
 
+  {
+    Choice before;
+    before.neural = "second";
+    before.set(kBeam, kOutput).set(kEffects, kOutput);
+    auto other = withWeft(before, kOther);
+    check(weftPlacement(other) == kOther && other[kAnalysis] == kOther && other[kCompose] == kOther, "both Weft stages move together");
+    check(withWeft(other, kAuto) == before, "resetting Weft preserves the other stages and Neural");
+    check(weftPlacement(other.set(kCompose, kOutput)) < 0, "an advanced split is not reported as automatic");
+    const auto locked = viewerOnly();
+    check(!locked.any(kOther) && !locked.any(kAuto) && before.neural == "second", "viewer shield is temporary and local");
+    Card twin = small;
+    twin.name = big.name;
+    const std::vector<Card> twins{twin, big};
+    check(cardLabel(twins, twin) != cardLabel(twins, big), "identical GPU names include the bus ID");
+    check(cardLabel(two, small) == small.name && cardLabel(two, big) == big.name, "unique GPU names stay compact");
+    check(gameDevice(twins, twin.pci, big.pci, big.name, big.pci) == twin.pci, "live PCI identifies identical cards");
+    check(gameDevice(two, big.pci, small.pci, small.name, small.pci) == big.pci, "live game PCI wins over the outer window");
+    check(gameDevice(two, "", big.pci, "Gamescope", small.pci) == big.pci, "an unknown window does not erase the game profile");
+    check(gameDevice(two, "", "", big.name, small.pci) == big.pci, "device name is a fallback");
+  }
   /* ---- the card opposite to the one that draws ---- */
   check(opposite(two, big.pci) && opposite(two, big.pci)->pci == small.pci, "the game on the 4090: the opposite card is the 5080");
   check(opposite(two, small.pci) && opposite(two, small.pci)->pci == big.pci, "the game on the 5080: the opposite card is the 4090");
@@ -139,6 +159,26 @@ int main() {
     const Layout next = layoutOf({big8, small8}, big8.pci, big8.pci);
     Load q;
     q.w = 2560, q.h = 1440, q.fps = 60.0, q.mult = 4, q.mailbox = true;
+    {
+      Card game = big8, helper = small8;
+      game.busy = 80; helper.width = 4; helper.gen = 4;
+      auto route = [&](Load load) { return decide(layoutOf({game,helper},game.pci,game.pci),Choice{},load); };
+      Load low{1920,1080,120,50,3}, high{3840,2160,165,60,6};
+      check(route(low)[kCompose] == kOther && route(low)[kAnalysis] == kOther, "4.0 x4 can assist with 1080p when the timing and bus budgets fit");
+      check(route(high)[kCompose] == kOutput && route(high)[kAnalysis] == kOther, "4K x6: only small motion data crosses when full frames cost too much");
+      helper.gen = 5;
+      check(route(q)[kCompose] == kOther, "5.0 x4 can handle this 1440p batch");
+      helper.busy = 85;
+      check(!route(low).roundTrip, "do not send to a busy helper");
+      helper.busy = 5; helper.gen = 3;
+      check(!route(low).roundTrip, "3.0 x4 is below the minimum");
+      helper.gen = 0;
+      check(!route(low).roundTrip, "unknown link is not a reason to start copying");
+      helper.gen = 4;
+      auto splitGpu = decide(layoutOf({game,helper},game.pci,helper.pci),Choice{},high);
+      check(!splitGpu.roundTrip && splitGpu[kCompose] == kOutput && splitGpu[kAnalysis] == kOutput &&
+            splitGpu[kViewer] == kOutput && splitGpu[kEffects] == kOutput, "split GPUs: the display card handles heavy stages without sending generated pictures back");
+    }
     const Decision busy = decide(next, Choice{}, q);
     check(busy[kCompose] == kOther && busy.why[kCompose] == kFits && busy[kAnalysis] == kOther, "x8, the 4090 saturated, 1440p: Weft whole goes to the 5080");
     const Traffic wt = trafficOf(next, busy, q);

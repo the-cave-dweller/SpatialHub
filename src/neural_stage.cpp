@@ -1,5 +1,6 @@
 /* neural_stage.cpp — see neural_stage.h. */
 #include "neural_stage.h"
+#include "weft_neural.h"
 #include "neural_model.h"
 #include "neural_offload.h"
 #include "neural_switch.h"
@@ -123,6 +124,7 @@ void NeuralStage::dropFlow() {
 }
 
 void NeuralStage::stop() {
+  temporal_.invalidate();
   if (claimContent_ != -2) neuralviewer::dropClaim((long)::getpid()), claimContent_ = -2;   /* (2.7.7) the pass goes back to whoever is next */
   if (!dev_ || !dev_->device()) {
     self_ = nullptr;
@@ -159,10 +161,15 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     Handoff route = Handoff::None;
     sourceFps_ = 0.0;
     long sourcePid = 0;
-    if (content == neuralviewer::Game) {
+    gamePci_.clear();
+    if (content == neuralviewer::Game && viewerOnly_) {
+      // Reuse the game's model and passes without waiting for an in-game plugin.
+      handed = neuralown::parse(configText_, gameKey).enabled;
+    } else if (content == neuralviewer::Game) {
       const auto choice = neuraloffload::resolve(configText_, gameKey, monitorKey_, offload::of(monitorKey_, "").neural, false);
       const auto p = gameKey.empty() ? neuralswitch::Plugin{} : neuralswitch::pluginOf(gameKey, 3.0);
       const auto live = p.found ? neuraloffload::parseNow(p.raw) : neuraloffload::Now{};
+      gamePci_ = live.gamePci;
       route = neuraloffload::viewerHandoff(live, choice.mode == neuraloffload::SecondShows, dev_->pci(), outputPci_);
       handed = route == Handoff::Automatic || (route == Handoff::Explicit && p.enabled);
       if (route != Handoff::None) sourcePid = p.pid;
@@ -198,6 +205,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       neuralviewer::Claim mine;
       mine.pid = (long)::getpid(), mine.screen = screen_, mine.output = output_, mine.name = outputName_, mine.app = app;
       mine.content = content, mine.wants = wants, mine.since = claimSince_;
+      mine.viewerPci = dev_->pci();
       neuralviewer::writeClaim(mine);
       const std::vector<neuralviewer::Claim> claims = neuralviewer::claimsNow();
       const long holder = neuralviewer::holderOf(claims);
@@ -222,6 +230,7 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
     else std::printf("[neural-viewer] nobody acts inside a game any more: the viewer's pass is back\n");
     std::fflush(stdout);
   }
+  if (gameKey != gameKey_ || aside != aside_) temporal_.invalidate();
   configured_ = true, aside_ = aside, gameKey_ = gameKey, settingsSerial_++;
   const bool contrastSupported = plugin_->version && neuralviewer::supportsContrast(plugin_->version);
   for (int c = 0; c < 3; c++) {
@@ -234,20 +243,29 @@ void NeuralStage::look(int content, const std::string &gameKey, long gamePid, do
       lines = neuralviewer::handoffModuleLines(configText_, gameKey, monitorKey_, s, aside, contrastSupported, &needsDepth, wideFollow_);
       enabled_[c] = true, history_[c] = true;
     } else {
-      lines = neuralviewer::moduleLines(configText_, section, aside, contrastSupported, &needsDepth, wideFollow_);
+      const float limit = c == neuralviewer::Video ? videoLimit_ : 1.0f;
+      lines = neuralviewer::moduleLines(configText_, section, aside, contrastSupported, &needsDepth, wideFollow_, limit);
+      if (limit < s.modelResolution && s.enabled)
+        std::printf("[neural-viewer] high-refresh Weft video: %.1f %% model, native output (profile %.1f %%)\n",
+                    100.0 * limit, 100.0 * s.modelResolution);
     }
+    if (c == neuralviewer::Game && enabled_[c] && weftneural::applyModelScale(lines, gameScale_))
+      std::printf("[neural-viewer] Weft automatic game model scale %.2f %%, native output\n", 100.0 * gameScale_);
     const auto config = neuralown::sections(lines);
     const auto &settings = config.front().lines;
     areaFaces_[c] = neuralviewer::needsFaceDetection(settings);
     bool areaOn = false;
     for (const auto &[key, value] : settings)
       if (key == "foveated") areaOn = value == "1";
-    headFoveation_[c] = areaOn && neuralfovea::sectionFollow(settings, neuralfovea::Depth) == neuralfovea::Head;
+    const bool wideHead = neuralviewer::configureWideFocus(lines, plugin_->version ? plugin_->version : "", wideFollow_,
+                                                           needsDepth, areaFaces_[c]);
+    headFoveation_[c] = wideHead || (areaOn && neuralfovea::sectionFollow(settings, neuralfovea::Depth) == neuralfovea::Head);
     depthFoveation_[c] = needsDepth && plugin_->version && neuralviewer::versionAtLeast(plugin_->version, 0, 5, 19);
     std::string model = defaultModel_;
     for (const auto &[key, value] : settings)
       if (key == "model") model = neuralmodel::effectiveName(value);
     lines += "\nmodel = " + model + "\n";
+    temporal_.configure(c, lines);
     plugin_->configure(self_, (uint32_t)c, lines.c_str());
   }
 }
@@ -286,6 +304,7 @@ bool NeuralStage::prepareFlow(int w, int h) {
 }
 
 bool NeuralStage::run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bool outFresh, int content, float split, bool cut, const Depth &depth, Timer timer) {
+  if (cut) temporal_.invalidate();
   if (!wants(content) || !src.valid() || !out.valid() || src.w != out.w || src.h != out.h) return false;
   const size_t slot = (size_t)((serial_ + 1) % kRing);
   if (vkGetFenceStatus(dev_->device(), fences_[slot]) != VK_SUCCESS) return false;   /* four runs on the card already: this frame goes as it came */
@@ -296,6 +315,7 @@ bool NeuralStage::run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bo
   if (vkResetCommandBuffer(cbPass, 0) != VK_SUCCESS || vkBeginCommandBuffer(cbPass, &begin) != VK_SUCCESS) return false;
 
   const VkImageUsageFlags read = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  cut = temporal_.begin(content, src.w, src.h, static_cast<int>(srcFormat), split >= 0.0f);
   ShvFrame frame{};
   frame.struct_size = sizeof frame, frame.content = (uint32_t)content, frame.frame = ++frames_, frame.command_buffer = cbPass;
   frame.color = imageOf(src.img, srcFormat, src.w, src.h, read);
@@ -353,6 +373,7 @@ bool NeuralStage::run(const VkImg &src, VkFormat srcFormat, const VkImg &out, bo
   serial_++;
   if (flow) newest_ = k, pairFresh_ = false;
   havePrevious_ = flow;
+  temporal_.submitted();
   return true;
 }
 

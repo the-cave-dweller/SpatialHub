@@ -1,7 +1,9 @@
 #pragma once
 
+#include <algorithm>
 #include <cctype>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -147,6 +149,60 @@ inline size_t niceChild(const std::vector<T> &words, size_t i, size_t end) {
   return end;
 }
 
+// A taskset CPU mask (`ff`, `0xff`) or list (`0-7,16-23`, `0-15:2`).
+inline bool cpuMaskWord(std::string_view arg) {
+  if (arg.rfind("0x", 0) == 0 || arg.rfind("0X", 0) == 0) arg.remove_prefix(2);
+  return !arg.empty() && arg.find_first_not_of("0123456789abcdefABCDEF,-:") == arg.npos;
+}
+
+// taskset's options (-a, -c, bundled or long), then its mask or list, then the child. `-p` works on a running pid and has no
+// child, as has an unknown option: the whole rest is then unknown.
+template <class T>
+inline size_t tasksetChild(const std::vector<T> &words, size_t i, size_t end) {
+  while (i < end) {
+    const auto arg = valueOf(words[i]);
+    if (arg == "--") {
+      ++i;
+      break;
+    }
+    if (arg.size() < 2 || arg.front() != '-') break;
+    if (arg == "--cpu-list" || arg == "--all-tasks") ++i;
+    else if (arg[1] != '-' && arg.find_first_not_of("ac", 1) == arg.npos) ++i;
+    else return end;
+  }
+  if (i >= end || !cpuMaskWord(valueOf(words[i]))) return end;
+  return i + 1;
+}
+
+// numactl's options up to the child: `--name=value`, `--name value`, `-C LIST`, `-CLIST` and the flags without a value. One that
+// only shows something (--show, --hardware) or is unknown has no child.
+template <class T>
+inline size_t numactlChild(const std::vector<T> &words, size_t i, size_t end) {
+  static constexpr std::string_view valued[] = {"--physcpubind", "--cpunodebind", "--cpubind", "--membind", "--interleave",
+                                                "--preferred", "--preferred-many", "--weighted-interleave"};
+  static constexpr std::string_view flags[] = {"--localalloc", "--all", "--balancing"};
+  while (i < end) {
+    const auto arg = valueOf(words[i]);
+    if (arg == "--") return i + 1;
+    if (arg.size() < 2 || arg.front() != '-') return i;
+    if (arg[1] == '-') {
+      const auto name = arg.substr(0, arg.find('='));
+      const bool takes = std::find(std::begin(valued), std::end(valued), name) != std::end(valued);
+      if (takes && name.size() < arg.size()) ++i;
+      else if (takes) i += 2;
+      else if (name.size() == arg.size() && std::find(std::begin(flags), std::end(flags), name) != std::end(flags)) ++i;
+      else return end;
+    } else if (std::string_view("CNcmipPw").find(arg[1]) != std::string_view::npos) {
+      i += arg.size() > 2 ? 1 : 2;
+    } else if (arg.size() == 2 && std::string_view("lab").find(arg[1]) != std::string_view::npos) {
+      ++i;
+    } else {
+      return end;
+    }
+  }
+  return end;
+}
+
 // Shared by Steam's quoted words and Gamescope's already-decoded argv. Never search a child's arguments.
 template <class T>
 inline Prefix readPrefix(const std::vector<T> &words, size_t i, size_t end) {
@@ -164,6 +220,10 @@ inline Prefix readPrefix(const std::vector<T> &words, size_t i, size_t end) {
       for (i = vars.first; i < vars.end; ++i) prefix.assignments.push_back(i);
     } else if (name == "nice") {
       i = niceChild(words, i + 1, end);
+    } else if (name == "taskset") {
+      i = tasksetChild(words, i + 1, end);   // a hand-written `taskset -c LIST spatialhub game` is wrapped already
+    } else if (name == "numactl") {
+      i = numactlChild(words, i + 1, end);
     } else if (name == "vkdaedalus-run" || forwardsCommand(name)) {
       ++i;
       if (name == "mangohud" && i < end && valueOf(words[i]) == "--dlsym") ++i;

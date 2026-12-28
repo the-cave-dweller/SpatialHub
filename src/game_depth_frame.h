@@ -19,6 +19,11 @@ struct GuideCapture {
   int source = 0;
   uint64_t profile = 0;
   Clock::time_point received{};
+  // (3.5.6) Neural Forge's finished frame the guide was taken from: its source_present and extent (0 = not one). They name the
+  // frame, not the view, so sameView() does not look at them
+  uint64_t sourcePresent = 0;
+  uint32_t sourceW = 0, sourceH = 0;
+  uint64_t sourceArrivedNs = 0;  // when its FRAME reached the viewer (CLOCK_MONOTONIC; 0 = not known)
 
   bool sameView(const GuideCapture &other) const {
     return size == other.size && source == other.source && profile == other.profile;

@@ -108,10 +108,13 @@ public:
   /* ---- the viewer's thread ---- */
   /* a real frame's luminance (`luma`, in GENERAL, made by a command buffer already submitted) into slot `slot` of the other
      card. The ticket of its flow, or 0 when none will come: whoever calls measures that flow itself */
-  uint64_t send(VkImage luma, int slot);
+  uint64_t send(VkImage luma, int slot, bool gameEdges = false);
   State wait(uint64_t ticket, double waitMs);
   /* the flow of a ticket that is Ready into `flow` (in GENERAL); submitted on the viewer's queue. The ticket is spent */
   bool receive(uint64_t ticket, VkImage flow);
+  /* (3.6.30) how fast the picture moved by the flow of a ticket that is Ready (the median, in widths per real frame: what the
+     guard against fast motion goes by, game_motion.h). Read from the flow in ordinary memory; < 0 while it is not in */
+  float speed(uint64_t ticket);
   /* that flow is not wanted any more */
   void forget(uint64_t ticket);
   /* a real frame that is not sent (its flow is measured on the viewer's card): it counts all the same, so that the next one
@@ -146,6 +149,7 @@ private:
     Stage stage = Stage::Free;
     uint64_t ticket = 0, sequence = 0;
     int slot = 0;
+    bool gameEdges = false;
     bool good = false;     /* the frame before it went too: a flow can be measured (decided when it is sent) */
     bool wanted = false;   /* and somebody still waits for that flow */
     double began = 0.0;

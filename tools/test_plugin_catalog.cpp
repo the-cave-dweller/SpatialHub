@@ -19,6 +19,7 @@ static void write(const std::string &path, const std::string &text) {
 }
 
 int main() {
+  setenv("ODYSSEYVK_NEURAL_FORGE_POLL", "0", 1);
   char tmpl[] = "/tmp/plugin-catalog-XXXXXX";
   const std::string root = ::mkdtemp(tmpl);
   ::setenv("HOME", (root + "/home").c_str(), 1);
@@ -108,7 +109,37 @@ int main() {
 
   /* the catalogue: a detect-only tool found by its layer manifest, one found by its program, ours integrated */
   write(root + "/config/vulkan/implicit_layer.d/vkBasalt.json", "{\"layer\": {\"enable_environment\": {\"ENABLE_VKBASALT\": \"1\"}}}");
-  write(root + "/home/.local/share/neural-forge/bin/neural-forge", "");
+  const auto present = [&](const char *id = "neural-forge") {
+    for (const auto &x : plugins::catalogue(inst, plugins::Facts{}, plugins::choices()))
+      if (x.entry.id == id) return true;
+    return false;
+  };
+  // A stale choice survives removal. Installing a layer externally makes it visible again.
+  const auto mako = root + "/config/vulkan/implicit_layer.d/VkLayer_MAKO_render.json";
+  const auto lsfg = root + "/config/vulkan/implicit_layer.d/VkLayer_LSFG.json";
+  CHECK(!present("mako") && !present("lsfg"));
+  const auto addLayers = [&]() {
+    write(mako, R"({"layer":{"enable_environment":{"ENABLE_MAKO":"1"}}})");
+    write(lsfg, R"({"layer":{"enable_environment":{"ENABLE_LSFG":"1"}}})");
+  };
+  addLayers();
+  CHECK(present("mako") && present("lsfg"));
+  std::filesystem::remove(mako);
+  CHECK(!present("mako") && present("lsfg"));
+  std::filesystem::remove(lsfg);
+  CHECK(!present("mako") && !present("lsfg"));
+  addLayers();
+  write(root + "/config/neural-forge/config.ini", "set_enabled=1");
+  write(root + "/config/vulkan/implicit_layer.d/old.json", R"({"NEURAL_FORGE_ENABLE":"1","library_path":"./old.so"})");
+  CHECK(!present());
+  write(root + "/config/vulkan/implicit_layer.d/old.so", "stub");
+  CHECK(present());
+  std::filesystem::remove(root + "/config/vulkan/implicit_layer.d/old.so");
+  CHECK(!present());
+  const auto program = root + "/home/.local/share/neural-forge/bin/neural-forge";
+  write(program, "#!/bin/sh\n");
+  CHECK(!present());
+  std::filesystem::permissions(program, std::filesystem::perms::owner_all);
   {
     plugins::Facts f;
     f.desktop = "kde", f.nvidia = true;
@@ -121,8 +152,18 @@ int main() {
     CHECK(item("effects").state == plugins::State::Integrated && item("effects").shown());
     CHECK(item("vkbasalt").state == plugins::State::Detected && item("vkbasalt").entry.install == plugins::Install::DetectOnly);
     CHECK(item("neural-forge").state == plugins::State::Detected);
-    CHECK(item("lsfg").state == plugins::State::NotInstalled && !item("lsfg").entry.homepage.empty());
-    CHECK(item("mako").entry.install == plugins::Install::Download && !item("mako").entry.downloadHow.empty());
+    CHECK(item("neural-forge").entry.homepage.empty() && item("neural-forge").entry.downloadHow.empty());
+    CHECK(!item("neural-forge").recommended() && !item("mako").recommended());
+    CHECK(item("weft").recommended());
+    auto disabled = item("weft");
+    disabled.unmet = "test";
+    CHECK(!disabled.recommended());
+    for (const char *id : {"lsfg", "mako"}) {
+      CHECK(item(id).state == plugins::State::Detected);
+      CHECK(item(id).entry.install == plugins::Install::DetectOnly);
+      CHECK(item(id).entry.homepage.empty() && item(id).entry.downloadHow.empty());
+      CHECK(!item(id).entry.releaseRepo.empty());
+    }
     CHECK(item("mako").hidden && !item("mako").enabled);
     CHECK(item("backgrounds").state == plugins::State::InstalledSystem && item("backgrounds").enabled && item("backgrounds").shown());
     CHECK(item("neural").state == plugins::State::InstalledSystem && !item("neural").enabled);   /* off until chosen */

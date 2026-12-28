@@ -46,8 +46,8 @@ What you get:
   get the controller while the hub has it. Settings → Interface: the central button can be given back to Steam.
 - **Ultrawide**: Games always in sight in one half of the hub (since 1.89).
 - **A 3D and depth runtime**: how SpatialHub is described now, built into the desktop, the launchers and the tools.
-- Also: screen savers and the system's or a video as wallpaper, a cleaner ShaderHub pill, frame generation from the right edge, the
-  license is PolyForm Noncommercial 1.0.0.
+- Also: screen savers and the system's or a video as wallpaper, a cleaner ShaderHub pill, frame generation from the right edge.
+  This release used PolyForm Noncommercial 1.0.0. See the [license history](../LICENSES/README).
 
 ## New in 1.89
 
@@ -348,7 +348,7 @@ What you get:
 
 ### New in 1.23
 
-- **Terminal commands in English**: `odysseyvk update`, `rollback`, `uninstall`, `settings`… The old ones
+- **Terminal commands in English**: `spatialhub update`, `rollback`, `uninstall`, `settings`… The old ones
   (`actualizar`, `volver`, `desinstalar`) kept working until 2.6.29, when the Spanish names were removed.
 - **Video upscaling goes further**: it recognises 144p, upscales everything that arrives below the screen's resolution
   (1440p on 4K too) and accepts 6K and 8K as the final resolution, which can also be picked in the FPS box menu.
@@ -357,8 +357,8 @@ What you get:
 
 ### New in 1.22
 
-- **The panel's update button updates again.** Since 1.16 it did nothing; coming from one of those versions, update
-  once with `odysseyvk actualizar` in a terminal.
+- **The panel's update button updates again.** It had stopped working in 1.16. The current terminal command is
+  `spatialhub update`.
 
 ### New in 1.21
 
@@ -965,7 +965,7 @@ Built on the work of [macdissey-3d](https://github.com/Fulviuus/macdissey-3d) (m
 [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) for depth and
 [YuNet](https://github.com/opencv/opencv_zoo) for face detection, and
 [MediaPipe's face landmarker](https://ai.google.dev/edge/mediapipe/solutions/vision/face_landmarker) (Apache-2.0) for the
-head's angles. MIT license.
+head's angles. See the [licenses and notices](../LICENSES/README).
 
 The motion clarity mode is the [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-simulator) by
 Mark Rejhon (@BlurBusters) and Timothy Lottes (MIT), as adapted in [ShaderBeam](https://github.com/mausimus/ShaderBeam)
@@ -981,4 +981,4 @@ The screenshots are made with `python3 tools/capturas-readme.py`.
 
 On KDE Wayland, the service can dim each fixed-refresh SDR output showing the 2D desktop. KWin composites one translucent black pixel over each screen. This approximates automatic beam gain and keeps desktop color management in the compositor. The service never reads or resubmits desktop pixels. The layer has an empty input region.
 
-Eligible digital displays use automatic timing by default. CRTs require explicit opt-in. The service skips the layer when HDR is on or unknown, or when refresh policy is variable or unknown. It also removes the layer over fullscreen applications and before starting the viewer on that output. In Full 3D the viewer applies ShaderBeam at its own output rate. Manual scanning, BFI and debug visualization require the viewer. The 2D path requires KWin with layer-shell and viewporter.
+ShaderBeam starts off on every display. After the user enables it, automatic timing is the default. The desktop layer is available on fixed-refresh SDR displays, including CRTs. The service skips the layer when HDR is on or unknown, or when refresh policy is variable or unknown. It also removes the layer over fullscreen applications and before starting the viewer on that output. In Full 3D the viewer applies ShaderBeam at its own output rate. Manual scanning, BFI and debug visualization require the viewer. The 2D path requires KWin with layer-shell and viewporter.

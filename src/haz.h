@@ -45,22 +45,25 @@ struct Ajustes {
   bool depura = false;      /* the debug view (below): `shaderbeam.depura = si` */
   bool automatico = true;
   bool monitor = true;
+  bool bfiAuto = true;
+  bool automaticBfi() const { return modo == BfiSimple && bfiAuto; }
+  bool automaticTiming() const { return followsOutput() || automaticBfi(); }
   bool followsOutput() const { return automatico && modo == Crt; }
-  Ajustes forOutput(bool defaultOn, bool variableRefresh) const {
+  Ajustes forOutput(bool variableRefresh) const {
     Ajustes result = *this;
-    if (!enabledChoice) result.puesto = defaultOn;
+    // A fixed-refresh display can run the beam, but does not opt its user in.
+    result.puesto = enabledChoice && puesto && !variableRefresh;
     if (!timingChoice) {
       result.modo = Crt;
       result.automatico = true;
     }
-    if (variableRefresh) result.puesto = false;
     return result;
   }
   // The source-cadence scheduler is disabled. Automatic CRT now uses the fixed-rate path.
   bool porSiSolo() const { return false; }
   bool operator==(const Ajustes &o) const {
     return puesto == o.puesto && modo == o.modo && hz == o.hz && ganancia == o.ganancia && gamma == o.gamma &&
-           barrido == o.barrido && depura == o.depura && automatico == o.automatico && monitor == o.monitor;
+           barrido == o.barrido && depura == o.depura && automatico == o.automatico && bfiAuto == o.bfiAuto && monitor == o.monitor;
   }
   bool operator!=(const Ajustes &o) const { return !(*this == o); }
 };
@@ -112,6 +115,21 @@ inline float refrescosPorCrt(double hzPanel, double hzCrt) {
   return (float)n;
 }
 
+// The slider saved whole Hz. For an odd panel rate the two nearest
+// integers can straddle the half-rate by 0.5 Hz. Recover the exact divisor
+// there (e.g. 82/83 on 164.975), leaving fractional/custom rates intact.
+inline double manualCrt(double panel, double requested) {
+  if (!(panel >= 60 && panel <= 1000 && requested >= kHzMin && requested <= kHzMax)) return requested;
+  const int periods = (int)std::round(panel / requested);
+  if (periods < 2) return requested;
+  const double exact = panel / periods;
+  const double tolerance = std::abs(requested - std::round(requested)) < 1e-5 ? 0.55 : 0.025;
+  return std::abs(exact - requested) <= tolerance ? exact : requested;
+}
+inline bool wholeScan(float n) {
+  return n >= 2.0f && std::abs(n - std::round(n)) < 0.002f;
+}
+
 /* (v1.25) The refreshes per frame of each mode. The CRT beam is fine with any number (it spreads the light). The simple
    BFI is not: it is one lit refresh and the rest black, and with a non-integer the count slips (MEASURED in the 29 Nov log:
    at 84 Hz on 165, 1.964 refreshes per frame, two lit in a row come out every 55 refreshes, a flash three times per second;
@@ -143,6 +161,16 @@ inline Fase fase(uint64_t k, float n) {
   f.ciclo = std::floor(x / N);
   f.cicloNuevo = k == 0 || std::floor((x - 1.0) / N) != f.ciclo;
   return f;
+}
+
+// The 0.001 LCD polarity slip occasionally needs three refreshes for one
+// picture. Use steady half light for that group instead of two blacks in a row.
+inline float automaticBfiLight(uint64_t k, float n, float depth) {
+  if (n <= 1.0f) return 1.0f - 0.5f * depth;
+  const auto f = fase(k, n);
+  const double start = std::ceil(f.ciclo * double(n));
+  if (std::ceil((f.ciclo + 1.0) * double(n)) - start > 2.0) return 1.0f - 0.5f * depth;
+  return f.cicloNuevo ? 1.0f : 1.0f - depth;
 }
 
 /* The debug view (Rodolfo: «crea un modo de vista de depuracion de shaderbeam en su seccion, que haga mas claro si

@@ -1,6 +1,7 @@
 /* profjuego.cpp — see profjuego.h and capa/protocolo.h */
 #include "profjuego.h"
 #include "game_depth_alignment.h"
+#include "game_depth_area.h"
 #include "gamescope_mode.h"
 #include "motas.h"
 #include "depth_reduce.h"
@@ -153,6 +154,9 @@ void ProfundidadJuego::cerrar() {
   tam_ = 0;
   inodo_ = 0;
   ultimoSeq_ = 0;
+  engineSource_ = 0;
+  flat_ = false;
+  recovery_ = {};
   resetAlignment();
 }
 
@@ -270,29 +274,85 @@ int ProfundidadJuego::pairFrame(uint64_t seq, uint32_t w, uint32_t h, uint32_t b
   return pairBack_;
 }
 
-int ProfundidadJuego::matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, uint32_t format,
+// One slot of the ring scored against the image's edges; false when the slot no longer holds copy `id` (or was being written).
+bool ProfundidadJuego::scoreSlot(uint64_t id, uint32_t bpp, uint64_t stride, uint32_t format, uint32_t slots,
+                                 const game_depth::EdgeGuide &edges, game_depth::EdgeScore &out) const {
+  const uint8_t *slot = base_ + ODVK_PROF_CABECERA + (id % slots) * stride;
+  if (*reinterpret_cast<const volatile uint64_t *>(slot + stride - 8) != id) return false;
+  std::atomic_thread_fence(std::memory_order_acquire);
+  const uint8_t *data = slot + ODVK_PROF_DATOS;
+  if (bpp == 2) {
+    const auto *z = reinterpret_cast<const uint16_t *>(data);
+    out = edges.score([z](size_t i) { return z[i] / 65535.0f; });
+  } else if (format == 125 || format == 129) {
+    const auto *z = reinterpret_cast<const uint32_t *>(data);
+    out = edges.score([z](size_t i) { return (z[i] & 0xffffffu) / 16777215.0f; });
+  } else {
+    const auto *z = reinterpret_cast<const float *>(data);
+    out = edges.score([z](size_t i) { return z[i]; });
+  }
+  std::atomic_thread_fence(std::memory_order_acquire);
+  return *reinterpret_cast<const volatile uint64_t *>(slot) == id;
+}
+
+// The newest three are scored whatever the ring's length (`slots`, 3 or more since 3.5.6).
+int ProfundidadJuego::matchSlots(uint64_t seq, uint32_t bpp, uint64_t stride, uint32_t format, uint32_t slots,
                                  const game_depth::EdgeGuide &edges) const {
   std::array<game_depth::EdgeScore, ODVK_PROF_HUECOS> scores{};
-  for (unsigned back = 0; back < scores.size(); ++back) {
-    const uint64_t id = seq - back;
-    const uint8_t *slot = base_ + ODVK_PROF_CABECERA + (id % scores.size()) * stride;
-    if (*reinterpret_cast<const volatile uint64_t *>(slot + stride - 8) != id) return -1;
-    std::atomic_thread_fence(std::memory_order_acquire);
-    const uint8_t *data = slot + ODVK_PROF_DATOS;
-    if (bpp == 2) {
-      const auto *z = reinterpret_cast<const uint16_t *>(data);
-      scores[back] = edges.score([z](size_t i) { return z[i] / 65535.0f; });
-    } else if (format == 125 || format == 129) {
-      const auto *z = reinterpret_cast<const uint32_t *>(data);
-      scores[back] = edges.score([z](size_t i) { return (z[i] & 0xffffffu) / 16777215.0f; });
-    } else {
-      const auto *z = reinterpret_cast<const float *>(data);
-      scores[back] = edges.score([z](size_t i) { return z[i]; });
-    }
-    std::atomic_thread_fence(std::memory_order_acquire);
-    if (*reinterpret_cast<const volatile uint64_t *>(slot) != id || !scores[back].comparable) return -1;
-  }
+  for (unsigned back = 0; back < scores.size(); ++back)
+    if (!scoreSlot(seq - back, bpp, stride, format, slots, edges, scores[back]) || !scores[back].comparable) return -1;
   return game_depth::choose(scores, history_.previousLag);
+}
+
+std::atomic<uint64_t> g_forgeDepthPaired{0}, g_forgeDepthTotal{0};
+
+uint64_t ProfundidadJuego::presentDepth(int32_t pid, uint32_t origin, const game_depth::GuideCapture &capture, uint64_t latest,
+                                        uint32_t slots) {
+  /* SPATIALHUB_FORGE_DEPTH_OFFSET (-2..2): copies later (+) or earlier (-) than the map says, to calibrate it live */
+  static const int kOffset = [] {
+    const char *e = std::getenv("SPATIALHUB_FORGE_DEPTH_OFFSET");
+    const int v = e ? std::atoi(e) : 0;
+    return std::max(-2, std::min(2, v));
+  }();
+  constexpr uint64_t kMaxAge = 1000000000ull;
+  const uint64_t present = capture.sourcePresent;
+  /* a new lineage or a new generation: the counts start again, or the extent changes */
+  if (present < presentLast_ || capture.sourceW != presentW_ || capture.sourceH != presentH_)
+    presentOff_ = false, presentSaid_ = false, presentTraced_ = 0;
+  presentLast_ = present, presentW_ = capture.sourceW, presentH_ = capture.sourceH;
+  if (presentOff_ || pid <= 0) return 0;
+  const volatile ShPresentMapHead *map = presentMap_.open(pid);
+  if (!map) return 0;
+  const uint64_t now = monotonoNs();
+  ShPresentEntry atP{}, atNext{};
+  if (!shPresentFind(map, present, capture.sourceW, capture.sourceH, now, kMaxAge, &atP)) {
+    /* our count behind Neural Forge's (its number is above all of ours), or ahead of it: its number is missing although its
+       entry would still be in the map (present_map.h, shPresentAhead) */
+    ShPresentEntry newest{};
+    const bool behind = shPresentNewest(map, capture.sourceW, capture.sourceH, now, kMaxAge, &newest) && newest.present < present;
+    if (behind || shPresentAhead(map, present, capture.sourceW, capture.sourceH, capture.sourceArrivedNs, now, kMaxAge, &newest)) {
+      presentOff_ = true;
+      std::printf("[forge-sink] present counts disagree (ours %llu, Neural Forge %llu, ours %s): depth paired by image\n",
+                  (unsigned long long)newest.present, (unsigned long long)present, behind ? "behind" : "ahead");
+      std::fflush(stdout);
+    }
+    return 0;
+  }
+  const bool next = origin == 1 && shPresentFind(map, present + 1, capture.sourceW, capture.sourceH, now, kMaxAge, &atNext) &&
+                    atNext.epoch == atP.epoch;
+  const uint64_t found = shDepthSeqFor(origin, &atP, next ? &atNext : nullptr);
+  if (!found) return 0;
+  const uint64_t seq = (uint64_t)((int64_t)found + kOffset);
+  if (!shSlotHolds(seq, latest, slots)) return 0;
+  if (!presentSaid_) {
+    presentSaid_ = true;
+    std::printf("[forge-sink] present map: source_present %llu is our swapchain present (epoch %u, %ux%u), depth seq %llu, "
+                "%.1f ms after the game's present\n",
+                (unsigned long long)present, atP.epoch, capture.sourceW, capture.sourceH, (unsigned long long)seq,
+                now >= atP.presentNs ? (now - atP.presentNs) / 1e6 : 0.0);
+    std::fflush(stdout);
+  }
+  return seq;
 }
 
 /* (2.6.19) SHADERHUB_TRACE_DEPTH_PAIR=1: every five seconds, how the maps were paired with the image. «sure» = the matcher
@@ -370,7 +430,8 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   /* (v1.45) DLSS's or the most used buffer, as the button says. What is already in the memory may still be from the other
      one: it is not taken */
   const int source = g_depthSource.load();
-  c->lectorFuente = (uint32_t)source;
+  if (!engine_ || source != 0) engineSource_ = 0;
+  c->lectorFuente = source == 0 ? engineSource_ : uint32_t(source);
   const uint32_t origin = c->origen;
   if (c->ultimoSeq != 0 && ((source == 1 && origin != 0) || (source == 2 && origin != 1))) return unavailable();
   const uint32_t w = c->ancho, h = c->alto, bpp = c->bytesPunto, huecos = c->huecos;
@@ -409,6 +470,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     ultimoSeq_ = seq;
     cuandoCambio_ = t;
   } else if (stale) {
+    engineSource_ = 0;
     return unavailable();   /* nothing new in half a second: the game is paused or the layer stopped copying */
   }
   /* that number's slot, with its check (see protocolo.h) */
@@ -460,7 +522,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
                           formato == 125 || formato == 126 || formato == 129 || formato == 130;
   const bool associate = kPair < 0 && gameDepthMode() == GameDepth::kNow && !engine_ && source != 0 && knownDepth &&
                          capture.size.valid() && capture.source == source && guide && guideSide >= 64 && guide->size() == size_t(guideSide) * guideSide &&
-                         w >= 64 && h >= 64 && huecos == ODVK_PROF_HUECOS;
+                         w >= 64 && h >= 64 && huecos >= ODVK_PROF_HUECOS;   /* (3.5.6) a longer ring pairs too */
   /* (2.6.19) BETWEEN TWO SURE PAIRINGS, THE LEAD THE LAST ONE MEASURED. The depth leaves the game before the image of its
      frame arrives (the rest of the frame, Neural Forge's pass, the frame generation's hold, the compositor, the capture),
      and the matcher only tells the three slots apart when the picture moves a lot (tools/test_game_depth_alignment.cpp, the
@@ -480,10 +542,39 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     const double v = e ? std::atof(e) : 12.0;
     return (v >= 0.0 && v <= 100.0 ? v : 12.0) / 1000.0;
   }();
+  /* (3.5.6) NEURAL FORGE'S FINISHED FRAME: the depth of that very present, by the layer's present map (capa/present_map.h),
+     instead of pairing by the image's edges. The colour reaches us 3-5 frames after the game's present, so the layer keeps a
+     longer ring in that route (SPATIALHUB_DEPTH_SLOTS). When the map cannot say, the edges pair as before */
+  const uint64_t byPresent = capture.sourcePresent ? presentDepth(pid, origin, capture, seq, huecos) : 0;
+  if (capture.sourcePresent) g_forgeDepthTotal.fetch_add(1, std::memory_order_relaxed);
+  static const bool kForgeTrace = [] {
+    const char *e = std::getenv("SPATIALHUB_FORGE_DEPTH_TRACE");
+    return e && e[0] == '1';
+  }();
+  if (byPresent && kForgeTrace && presentTraced_ < 20 && guide && guideSide >= 64 && guide->size() == size_t(guideSide) * guideSide &&
+      capture.size.valid() && w >= 64 && h >= 64) {
+    /* SPATIALHUB_FORGE_DEPTH_TRACE=1: the first 20 maps of each lineage, the edges of the copies around the one the map
+       names; the best agreement is the real offset (DXVK's asynchronous present included) */
+    presentTraced_++;
+    const game_depth::EdgeGuide traceEdges(guide->data(), guideSide, w, h, capture.size);
+    float agree[3] = {-1.0f, -1.0f, -1.0f};
+    for (int k = 0; k < 3; k++) {
+      const uint64_t id = byPresent + (uint64_t)k - 1;
+      game_depth::EdgeScore score;
+      if (shSlotHolds(id, seq, huecos) && scoreSlot(id, bpp, tamHueco, formato, huecos, traceEdges, score) && score.comparable)
+        agree[k] = score.agreement;
+    }
+    std::printf("[forge-sink] depth trace: source_present %llu -> copy %llu (newest %llu): edge agreement %.4f / %.4f / %.4f for -1, 0, +1\n",
+                (unsigned long long)capture.sourcePresent, (unsigned long long)byPresent, (unsigned long long)seq, agree[0], agree[1],
+                agree[2]);
+    std::fflush(stdout);
+  }
   int match = -1, back = 0;
   bool tried = false, held = false;
   std::optional<game_depth::EdgeGuide> edges;
-  if (associate) {
+  if (byPresent) {
+    back = (int)(seq - byPresent);
+  } else if (associate) {
     const std::array<uint64_t, 11> layout = {uint32_t(pid), origin, w, h, bpp, formato, tamHueco, uint32_t(guideSide),
                                              uint32_t(capture.size.width), uint32_t(capture.size.height), capture.profile};
     // v6 publishes origin on the CPU before the GPU can publish its depth. It
@@ -499,7 +590,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     if (capture.received > history_.lastGuide && capture.fresh()) {
       if (historyReady() && imageChanged) {
         edges.emplace(guide->data(), guideSide, w, h, capture.size);
-        match = matchSlots(seq, bpp, tamHueco, formato, *edges);
+        match = matchSlots(seq, bpp, tamHueco, formato, huecos, *edges);
         tried = true;
       }
       history_.lastGuide = capture.received;
@@ -522,18 +613,23 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
       back = pairFrame(seq, w, h, bpp, huecos, tamHueco, formato, guideSide, *guide);
   }
   size_t malos = 0;
-  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos) || ((match > 0 || held) && malos > n / 1000)) {
+  bool presentRead = byPresent != 0;
+  if (seq <= (uint64_t)back || !take(seq - (uint64_t)back, malos) || ((match > 0 || held || byPresent) && malos > n / 1000)) {
+    presentRead = false;
     if (back == 0 || !take(seq, malos)) return unavailable();
     back = 0;
     held = false;
     match = history_.previousLag = -1;
   }
+  if (presentRead) g_forgeDepthPaired.fetch_add(1, std::memory_order_relaxed);
   if (associate && (c->origen != origin || c->pid != pid || c->ancho != w || c->alto != h || c->formato != formato ||
                     c->bytesPunto != bpp || c->tamHueco != tamHueco || c->huecos != huecos ||
                     c->ultimoSeq < seq || g_depthSource.load() != source)) {
     return unavailable();
   }
-  if (malos > n / 1000) {
+  const bool damaged = malos > n / 1000;
+  const bool ready = !engine_ || recovery_.accept(pid, origin, seq - uint64_t(back), t, !damaged);
+  if (damaged) {
     descartados_++;
     const double ahora = segundos();
     if (ahora - avisoDescarte_ > 5.0) {
@@ -545,6 +641,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     }
     return unavailable();
   }
+  if (!ready) return unavailable();
   sampledSource = {seq, seq - uint64_t(back), uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
       game_depth::GuideCapture::Clock::now().time_since_epoch()).count()), capture.profile, pid, int(w), int(h), int(formato), int(origin)};
   readBack_ = back;
@@ -589,38 +686,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
     edges.nearShare = kNearShare;
     depthreduce::reduce(dep.data(), w, h, L, invertida, edges, cercania);
   } else {
-    fila_.resize((size_t)h * L);
-#pragma omp parallel for schedule(static)
-    for (long yy = 0; yy < (long)h; yy++) {
-      const float *src = &dep[(size_t)yy * w];
-      for (size_t x = 0; x < L; x++) {
-        const double a = (double)x * w / L, b = (double)(x + 1) * w / L;
-        const size_t i0 = (size_t)a, i1 = std::min((size_t)std::ceil(b), (size_t)w);
-        double sum = 0.0, peso = 0.0;
-        for (size_t k = i0; k < i1; k++) {
-          const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
-          sum += src[k] * p;
-          peso += p;
-        }
-        fila_[(size_t)yy * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
-      }
-    }
-    cercania.assign(L * L, 0.0f);
-#pragma omp parallel for schedule(static)
-    for (long yy = 0; yy < (long)L; yy++) {
-      const size_t y = (size_t)yy;
-      const double a = (double)y * h / L, b = (double)(y + 1) * h / L;
-      const size_t j0 = (size_t)a, j1 = std::min((size_t)std::ceil(b), (size_t)h);
-      for (size_t x = 0; x < L; x++) {
-        double sum = 0.0, peso = 0.0;
-        for (size_t k = j0; k < j1; k++) {
-          const double p = std::min(b, (double)k + 1) - std::max(a, (double)k);
-          sum += fila_[k * L + x] * p;
-          peso += p;
-        }
-        cercania[y * L + x] = peso > 0.0 ? (float)(sum / peso) : 0.0f;
-      }
-    }
+    game_depth::averageAreas(dep.data(), w, h, L, fila_, cercania);
   }
   /* the nearness (1 = near) and its scale, with percentiles 1 and 99 of what is not background */
   const size_t m = L * L;
@@ -636,6 +702,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   const float scene = (float)muestra.size() / (float)(m / 3 + 1);
   flat_ = scene < (flat_ ? 0.14f : 0.08f);
   if (flat_) {
+    engineSource_ = 0;
     if (associate) resetAlignment();
     porUso_ = (associate ? origin : c->origen) == 1;   /* (2.6.12) also unassociated, so that the log names the right source */
     std::fill(cercania.begin(), cercania.end(), 0.0f);
@@ -696,6 +763,7 @@ bool ProfundidadJuego::leer(std::vector<float> &cercania, int lado, FineDepth *f
   history_.confirmed = match >= 0 && capture.fresh() ? match : -1;
   history_.localized = aligned() && edges->localized(dep_.data());
   porUso_ = (associate ? origin : c->origen) == 1;
+  if (engine_ && source == 0) engineSource_ = porUso_ ? 2u : 1u;
   return true;
 }
 

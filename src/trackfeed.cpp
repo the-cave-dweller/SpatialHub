@@ -6,6 +6,7 @@
 #include "calib.h"
 #include "camera.h"
 #include "idioma.h"   /* the notes go to the settings panel: the interface language */
+#include "track_module.h"   /* (3.6.28) */
 #include "util.h"
 
 #include <cerrno>
@@ -60,6 +61,11 @@ bool TrackFeed::open(Attempt attempt, std::string *err) {
   {
     std::lock_guard<std::mutex> guard(mu_);
     st_ = TrackFeedState{};
+  }
+  /* (3.6.28) the tracker is in a module opened at run time (track_module.h): without it the camera is left alone */
+  if (std::string why; trackmodule::state(&why) != trackmodule::State::Ready) {
+    if (err) *err = why;
+    return false;
   }
   if (opts_.model.empty() || !fileExists(opts_.model)) {
     if (err) *err = "no se encontro el modelo de cara (" + opts_.model + "): bajaolo con tools/descargar-modelo.sh";

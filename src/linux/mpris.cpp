@@ -47,11 +47,9 @@ std::string minusculas(std::string s) {
   return s;
 }
 
-/* A player's score. It used to keep the first one whose NAME had "chrom", "firefox"... and never let go: Electron apps
-   (Claude's, Discord, VS Code) publish org.mpris.MediaPlayer2.chromium.instanceN and almost always say Stopped, so with
-   the video in Firefox the watcher read "Stopped" from the wrong app and closed the 3D session after 4 s (v0.60, 25 Nov
-   07:01). Now the Identity (Claude's is "Claude", Firefox's "Mozilla firefox") and the state are looked at, and the hint
-   of the video's window rules if there is one. */
+/* Electron applications also publish org.mpris.MediaPlayer2.chromium.instanceN. Picking the first matching bus name
+   could select a stopped player and close a live Firefox video session after four seconds (v0.60). Score each player
+   by its Identity and PlaybackStatus, giving priority to a match with the video window's application. */
 int puntos(sd_bus *bus, const char *nombre, const std::string &pista) {
   const std::string ident = minusculas(propiedad(bus, nombre, "org.mpris.MediaPlayer2", "Identity"));
   const std::string estado = propiedad(bus, nombre, "org.mpris.MediaPlayer2.Player", "PlaybackStatus");

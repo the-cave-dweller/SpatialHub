@@ -5,6 +5,7 @@
    where each button is without a mapping table. A device with only joystick buttons (BTN_TRIGGER...) has no known layout and
    is left alone. Nothing is opened to find out: sysfs says it, and the monitor's camera (04e8:20d7) is skipped by name too. */
 #include "gamepad.h"
+#include "pad_symbols.h"
 
 #include <linux/input.h>
 
@@ -51,12 +52,14 @@ struct Axis {
 struct Device {
   int fd = -1;
   bool writable = false, taken = false, takeFailed = false;
+  bool dropped = false;
   bool rumble = false;
   int rumbleEffect = -1;
   double activity = -1.0;
   bool xboxOrder = false;   /* xpad (and Steam's copy of an Xbox pad) give X and Y the other way round from the spec's north and west */
   bool effectsShortcut = false;
   std::string path, name;
+  pad::Family family = pad::Family::Xbox;
   bool key[pad::kButtons] = {};
   Axis x, y, z, rz, hatX, hatY, rx, ry;
   bool triggersAnalog = false;   /* ABS_Z / ABS_RZ are the triggers when there is a right stick (ABS_RX); otherwise they may be it */
@@ -136,6 +139,7 @@ struct Gamepads::Impl {
   std::vector<Device> devs;
   pad::Edges edges;
   pad::Bindings bindings;
+  unsigned revision = 0;
   double nextScan = -1.0;
   bool grabbed = false, east = false, fresh = false;
 
@@ -145,6 +149,7 @@ struct Gamepads::Impl {
 
   /* what the device holds now (on opening, and after the kernel dropped events: SYN_DROPPED) */
   void sync(Device &v) {
+    v.dropped = false;
     unsigned long keys[(KEY_MAX + 1) / (8 * sizeof(long)) + 1] = {};
     if (ioctl(v.fd, EVIOCGKEY(sizeof keys), keys) >= 0) {
       for (bool &k : v.key) k = false;
@@ -196,7 +201,7 @@ struct Gamepads::Impl {
         const std::string link = std::string("/sys/class/input/") + path.substr(path.rfind('/') + 1) + "/device/device/driver";
         const ssize_t dl = readlink(link.c_str(), drv, sizeof drv - 1);
         const std::string driver = dl > 0 ? std::string(drv, (size_t)dl).substr(std::string(drv, (size_t)dl).rfind('/') + 1) : std::string();
-        v.xboxOrder = driver == "xpad" || v.name.find("X-Box") != std::string::npos || v.name.find("Xbox") != std::string::npos;
+        v.family = pad::detectFamily(identity.vendor, v.name, driver, identity.product, &v.xboxOrder);
       }
       sync(v);
       if (grabbed) take(v, true);
@@ -204,6 +209,7 @@ struct Gamepads::Impl {
       std::printf("[mando] %s: %s%s\n", path.c_str(), v.name.c_str(), v.taken ? " (taken: the hub has the controller)" : "");
       std::fflush(stdout);
       devs.push_back(std::move(v));
+      ++revision;
     }
   }
 
@@ -254,6 +260,7 @@ struct Gamepads::Impl {
     std::fflush(stdout);
     close(devs[i].fd);
     devs.erase(devs.begin() + (long)i);
+    ++revision;
   }
 
   /* the union of all of them, as they are now */
@@ -276,8 +283,22 @@ struct Gamepads::Impl {
       if (n == 0) return;
       for (size_t k = 0; k < (size_t)n / sizeof(input_event); k++) {
         const input_event &e = evs[k];
-        if (e.type == EV_SYN && e.code == SYN_DROPPED) sync(v);
-        else if (e.type == EV_SYN && e.code == SYN_REPORT) {
+        if (e.type == EV_SYN && e.code == SYN_DROPPED) {
+          // A missing release invalidates pending holds even if the next report is a poll away.
+          v.dropped = true;
+          ++revision;
+          continue;
+        }
+        if (v.dropped) {
+          if (e.type != EV_SYN || e.code != SYN_REPORT) continue;
+          sync(v);
+          ++revision; // Treat the recovered snapshot like a reconnect.
+          bool held[pad::kButtons];
+          unite(held);
+          edges.prime(held);
+          continue;
+        }
+        if (e.type == EV_SYN && e.code == SYN_REPORT) {
           bool down[pad::kButtons];
           unite(down);
           edges.step(down, now, out);
@@ -360,7 +381,9 @@ bool Gamepads::poll(double now, std::vector<pad::Event> &out) {
     d->read(d->devs[i], gone, input, now, out);
     if (gone) {
       d->drop(i, "unplugged");
-      d->edges.reset();   /* its releases will not come */
+      // A held button on another controller is not a new press when its peer disappears.
+      d->unite(down);
+      d->edges.prime(down);
       continue;
     }
     i++;
@@ -410,11 +433,25 @@ bool Gamepads::takenElsewhere() {
   return false;
 }
 
+bool Gamepads::guideDown() const {
+  return std::any_of(d->devs.begin(), d->devs.end(), [](const Device &v) { return v.key[pad::Guide]; });
+}
+
 bool Gamepads::idle() const {
   return std::all_of(d->devs.begin(), d->devs.end(), [](const Device &v) { return v.atRest(); });
 }
 
 int Gamepads::count() const { return (int)d->devs.size(); }
+unsigned Gamepads::deviceRevision() const { return d->revision; }
+
+pad::Family Gamepads::family(pad::Family previous) const {
+  const auto active = d->activeDevice();
+  if (active == d->devs.end()) return previous;
+  // A newly opened editor has not seen the button that opened it.
+  if (active->activity <= 0 && std::any_of(d->devs.begin(), d->devs.end(),
+      [previous](const Device &v) { return v.family == previous; })) return previous;
+  return active->family;
+}
 
 std::string Gamepads::names() const {
   std::string s;

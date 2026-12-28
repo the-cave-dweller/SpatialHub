@@ -1,4 +1,5 @@
 #include "wm.h"
+#include "plugin_desktop.h"
 
 #include "bususuario.h"
 #include "pad_window_frame.h"
@@ -12,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <poll.h>
 #include <utility>
 #include <unistd.h>
@@ -51,6 +53,18 @@ std::string WindowInfo::stateList(uint32_t s) {
 /* ---------------- implementation ---------------- */
 
 struct WindowMonitor::Impl {
+  desktopplugin::Adapter adapter;
+  bool adapterStackPending = false;
+  int dispatchAdapter(int timeout) {
+    const int status = adapter.dispatch(timeout);
+    if (status != 0) {
+      geometryChanged = true;
+      if (onGeometryChange)
+        for (const auto &window : adapter.data.windows) onGeometryChange(window);
+      if (onChange) onChange();
+    }
+    return status;
+  }
   struct Entry {
     org_kde_plasma_window *obj = nullptr;
     WindowInfo info;
@@ -454,17 +468,18 @@ void WindowMonitor::setOnGeometryChange(std::function<void(const WindowInfo &)> 
 
 bool WindowMonitor::takeGeometryChanged() { return std::exchange(d->geometryChanged, false); }
 
-bool WindowMonitor::available() const { return d->mgr != nullptr; }
+bool WindowMonitor::available() const { return d->adapter || d->mgr != nullptr; }
 
-int WindowMonitor::fd() const { return d->dpy ? wl_display_get_fd(d->dpy) : -1; }
+int WindowMonitor::fd() const { return d->adapter ? d->adapter.fd() : d->dpy ? wl_display_get_fd(d->dpy) : -1; }
 
-int WindowMonitor::dispatchPending() { return d->dpy ? wl_display_dispatch_pending(d->dpy) : -1; }
+int WindowMonitor::dispatchPending() { return d->adapter ? d->dispatchAdapter(0) : d->dpy ? wl_display_dispatch_pending(d->dpy) : -1; }
 
 void WindowMonitor::flush() const {
   if (d->dpy) wl_display_flush(d->dpy);
 }
 
 int WindowMonitor::waitAndDispatch(int timeoutMs) {
+  if (d->adapter) return d->dispatchAdapter(timeoutMs);
   if (!d->dpy) return -1;
   wl_display_flush(d->dpy);
   struct pollfd p{wl_display_get_fd(d->dpy), POLLIN, 0};
@@ -473,6 +488,7 @@ int WindowMonitor::waitAndDispatch(int timeoutMs) {
 }
 
 void WindowMonitor::sincroniza() {
+  if (d->adapter) { d->dispatchAdapter(0); return; }
   if (d && d->dpy) wl_display_roundtrip(d->dpy);
 }
 
@@ -482,6 +498,7 @@ void WindowMonitor::settle(int quietMs, int maxRounds) {
 }
 
 std::vector<WindowInfo> WindowMonitor::windows() const {
+  if (d->adapter) return d->adapter.data.windows;
   std::vector<WindowInfo> out;
   out.reserve(d->entries.size());
   for (const Impl::Entry *e : d->entries) out.push_back(e->info);
@@ -489,6 +506,11 @@ std::vector<WindowInfo> WindowMonitor::windows() const {
 }
 
 bool WindowMonitor::find(const std::string &uuid, WindowInfo &out) const {
+  if (d->adapter) {
+    for (const auto &w : d->adapter.data.windows)
+      if (w.uuid == uuid) { out = w; return true; }
+    return false;
+  }
   for (const Impl::Entry *e : d->entries)
     if (e->info.uuid == uuid) {
       out = e->info;
@@ -498,6 +520,14 @@ bool WindowMonitor::find(const std::string &uuid, WindowInfo &out) const {
 }
 
 bool WindowMonitor::fullscreenCandidate(WindowInfo &out, const std::vector<std::string> &ignoreAppIds) const {
+  if (d->adapter) {
+    const WindowInfo *candidate = nullptr;
+    for (const auto &w : d->adapter.data.windows)
+      if (w.usable() && std::find(ignoreAppIds.begin(), ignoreAppIds.end(), w.appId) == ignoreAppIds.end() &&
+          (!candidate || (w.active() && !candidate->active()))) candidate = &w;
+    if (candidate) out = *candidate;
+    return candidate != nullptr;
+  }
   const Impl::Entry *best = nullptr;
   for (const Impl::Entry *e : d->entries) {
     if (!e->info.usable()) continue;
@@ -510,6 +540,10 @@ bool WindowMonitor::fullscreenCandidate(WindowInfo &out, const std::vector<std::
 }
 
 bool WindowMonitor::setState(const std::string &uuid, uint32_t flags, bool on, std::string *err) {
+  if (d->adapter) {
+    if (flags & ~0x7fu) { if (err) *err = "Unsupported desktop state"; return false; }
+    return d->adapter.request(SHD_SET_STATE, uuid, err, flags, on);
+  }
   if (!d->mgr) {
     if (err) *err = "el compositor no ofrece el protocolo de ventanas";
     return false;
@@ -525,6 +559,7 @@ bool WindowMonitor::setState(const std::string &uuid, uint32_t flags, bool on, s
 }
 
 bool WindowMonitor::showDesktop() {
+  if (d->adapter) return d->adapter.request(SHD_SHOW_DESKTOP, {});
   if (!d->mgr) return false;
   org_kde_plasma_window_management_show_desktop(d->mgr, ORG_KDE_PLASMA_WINDOW_MANAGEMENT_SHOW_DESKTOP_ENABLED);
   flush();
@@ -532,6 +567,10 @@ bool WindowMonitor::showDesktop() {
 }
 
 int WindowMonitor::windowType(const std::string &uuid) const {
+  if (d->adapter) {
+    const auto &types = d->adapter.data.types;
+    return types.count(uuid) ? types.at(uuid) : -1;
+  }
 #ifdef HAVE_SDBUS
   sd_bus *bus = nullptr;
   if (abrirBusUsuario(&bus) < 0) return -1;
@@ -561,6 +600,7 @@ int WindowMonitor::windowType(const std::string &uuid) const {
 }
 
 bool WindowMonitor::close(const std::string &uuid, std::string *err) {
+  if (d->adapter) return d->adapter.request(SHD_CLOSE, uuid, err);
   if (!d->mgr) {
     if (err) *err = "el compositor no ofrece el protocolo de ventanas";
     return false;
@@ -577,6 +617,8 @@ bool WindowMonitor::close(const std::string &uuid, std::string *err) {
 
 #ifdef HAVE_SDBUS
 namespace {
+std::mutex windowScriptLock;
+
 template <class Writer>
 bool runWindowScript(const char *pattern, Writer writeScript) {
   const char *runtime = std::getenv("XDG_RUNTIME_DIR");
@@ -595,26 +637,47 @@ bool runWindowScript(const char *pattern, Writer writeScript) {
   sd_bus *bus = nullptr;
   bool ran = false;
   if (saved && abrirBusUsuario(&bus) >= 0) {
+    std::lock_guard<std::mutex> guard(windowScriptLock);
     sd_bus_set_method_call_timeout(bus, 180000);
     constexpr const char *service = "org.kde.KWin";
     constexpr const char *scriptingPath = "/Scripting";
     constexpr const char *scripting = "org.kde.kwin.Scripting";
-    const char *name = std::strrchr(path.c_str(), '/') + 1;
-    sd_bus_message *result = nullptr;
-    int id = -1;
-    if (sd_bus_call_method(bus, service, scriptingPath, scripting, "loadScript", nullptr, &result, "ss",
-                           path.c_str(), name) >= 0 && sd_bus_message_read(result, "i", &id) > 0 && id >= 0) {
-      const std::string scriptPath = std::string(scriptingPath) + "/Script" + std::to_string(id);
-      ran = sd_bus_call_method(bus, service, scriptPath.c_str(), "org.kde.kwin.Script", "run",
-                               nullptr, nullptr, "") >= 0;
+    // With gaps in KWin's list, loadScript can return an already exported
+    // path. Running it would address an unrelated script. Reserve the
+    // conflicting number until a new path is available, then release only
+    // the registrations of this short-lived request.
+    const std::string name = std::strrchr(path.c_str(), '/') + 1;
+    std::vector<std::string> registered;
+    sd_bus_message *listing = nullptr;
+    const char *xml = nullptr;
+    if (sd_bus_call_method(bus, service, scriptingPath, "org.freedesktop.DBus.Introspectable",
+                           "Introspect", nullptr, &listing, "") >= 0 && sd_bus_message_read(listing, "s", &xml) > 0) {
+      for (int attempt = 0; attempt < 5; ++attempt) {
+        const std::string tag = name + "-" + std::to_string(attempt);
+        sd_bus_message *result = nullptr;
+        int id = -1;
+        const bool loaded = sd_bus_call_method(bus, service, scriptingPath, scripting, "loadScript", nullptr,
+                                               &result, "ss", path.c_str(), tag.c_str()) >= 0 &&
+                            sd_bus_message_read(result, "i", &id) > 0 && id >= 0;
+        sd_bus_message_unref(result);
+        if (!loaded) break;
+        registered.push_back(tag);
+        const std::string node = "Script" + std::to_string(id);
+        if (std::strstr(xml, ("name=\"" + node + "\"").c_str())) continue;
+        const std::string scriptPath = std::string(scriptingPath) + "/" + node;
+        ran = sd_bus_call_method(bus, service, scriptPath.c_str(), "org.kde.kwin.Script", "run",
+                                 nullptr, nullptr, "") >= 0;
+        break;
+      }
     }
-    sd_bus_message_unref(result);
-    sd_bus_message *unload = nullptr;
-    if (sd_bus_message_new_method_call(bus, &unload, service, scriptingPath, scripting, "unloadScript") >= 0 &&
-        sd_bus_message_append(unload, "s", name) >= 0 && sd_bus_message_set_expect_reply(unload, 0) >= 0) {
-      sd_bus_send(bus, unload, nullptr);
+    sd_bus_message_unref(listing);
+    for (auto it = registered.rbegin(); it != registered.rend(); ++it) {
+      sd_bus_message *unload = nullptr;
+      if (sd_bus_message_new_method_call(bus, &unload, service, scriptingPath, scripting, "unloadScript") >= 0 &&
+          sd_bus_message_append(unload, "s", it->c_str()) >= 0 && sd_bus_message_set_expect_reply(unload, 0) >= 0)
+        sd_bus_send(bus, unload, nullptr);
+      sd_bus_message_unref(unload);
     }
-    sd_bus_message_unref(unload);
     sd_bus_flush_close_unref(bus);
   }
   ::unlink(path.c_str());
@@ -624,6 +687,14 @@ bool runWindowScript(const char *pattern, Writer writeScript) {
 #endif
 
 bool WindowMonitor::placeWindow(const WindowInfo &original, const padframe::Rect &destination) {
+  if (d->adapter) {
+    WindowInfo w;
+    if (!find(original.uuid, w) || !w.active() || !w.mapped || !(w.states & WindowInfo::Movable) ||
+        (w.states & (WindowInfo::Fullscreen | WindowInfo::Maximized | WindowInfo::Minimized)) ||
+        original.x != w.x || original.y != w.y || original.w != w.w || original.h != w.h ||
+        destination.w <= 0 || destination.h <= 0) return false;
+    return d->adapter.request(SHD_PLACE, w.uuid, nullptr, 0, false, {}, destination.x, destination.y, destination.w, destination.h);
+  }
 #ifdef HAVE_SDBUS
   WindowInfo current;
   const auto &uuid = original.uuid;
@@ -696,6 +767,34 @@ bool WindowMonitor::excludeOwnFromCapture(bool on) {
 #endif
 }
 
+// The service also owns the captured window outline. Exclude only its
+// right-anchored, vertically centred guide, never every surface of this PID.
+void WindowMonitor::excludePadGuide(int width, int height) {
+#ifdef HAVE_SDBUS
+  if (width <= 0 || height <= 0) return;
+  runWindowScript("spatialhub-guide-XXXXXX", [&](FILE *file) {
+    return std::fprintf(file, R"js(
+(() => {
+    const windows = [].concat(workspace.stackingOrder || [], workspace.windowList ? workspace.windowList() : []);
+    for (const w of windows) {
+        if (!w || w.deleted || w.pid !== %ld || w.utility || !w.output || !("excludeFromCapture" in w)) continue;
+        const g = w.frameGeometry, d = w.output.geometry;
+        if (!g || !d || Math.abs(g.width - %d) > 1 || Math.abs(g.height - %d) > 1) continue;
+        if (Math.abs(g.x + g.width - d.x - d.width) <= 1 &&
+            Math.abs(g.y + g.height * 0.5 - d.y - d.height * 0.5) <= 1) {
+            w.excludeFromCapture = true;
+            return;
+        }
+    }
+})();
+)js", (long)::getpid(), width, height) >= 0;
+  });
+#else
+  (void)width;
+  (void)height;
+#endif
+}
+
 void WindowMonitor::stackCapturedPadFrame(const std::string &viewer) {
 #ifdef HAVE_SDBUS
   if (viewer.empty() || viewer.find_first_not_of("0123456789abcdefABCDEF{}-") != std::string::npos) return;
@@ -720,6 +819,11 @@ void WindowMonitor::stackCapturedPadFrame(const std::string &viewer) {
 }
 
 std::vector<std::string> WindowMonitor::outputNames() const {
+  if (d->adapter) {
+    std::vector<std::string> names;
+    for (const auto &out : d->adapter.data.outputs) names.push_back(out.name);
+    return names;
+  }
   std::vector<std::string> out;
   for (const Impl::Out &o : d->outs)
     if (!o.name.empty()) out.push_back(o.name);
@@ -727,6 +831,7 @@ std::vector<std::string> WindowMonitor::outputNames() const {
 }
 
 std::vector<WindowMonitor::Salida> WindowMonitor::outputs() const {
+  if (d->adapter) return d->adapter.data.outputs;
   std::vector<Salida> out;
   for (const Impl::Out &o : d->outs) {
     if (o.name.empty()) continue;
@@ -744,6 +849,10 @@ std::vector<WindowMonitor::Salida> WindowMonitor::outputs() const {
 }
 
 double WindowMonitor::refreshHz(const std::string &outputName) const {
+  if (d->adapter) {
+    const auto &rates = d->adapter.data.rates;
+    return rates.count(outputName) ? rates.at(outputName) / 1000.0 : 0.0;
+  }
   if (outputName.empty()) return 0.0;
   const Impl::Out *out = d->outByName(outputName);
   return out ? out->refreshMilliHz / 1000.0 : 0.0;
@@ -751,6 +860,7 @@ double WindowMonitor::refreshHz(const std::string &outputName) const {
 
 bool WindowMonitor::sendToOutput(const std::string &uuid, const std::string &outputName,
                                  std::string *err) {
+  if (d->adapter) return d->adapter.request(SHD_MOVE_OUTPUT, uuid, err, 0, false, outputName);
   if (!d->mgr) {
     if (err) *err = "el compositor no ofrece el protocolo de ventanas";
     return false;
@@ -793,6 +903,12 @@ bool WindowMonitor::sendToOutput(const std::string &uuid, const std::string &out
 }
 
 bool WindowMonitor::stackingOrder(std::vector<std::string> *uuids, std::string *err) {
+  if (d->adapter && uuids) {
+    if (!d->adapter.has(SHD_STACK)) { if (err) *err = "No stacking order available"; return false; }
+    uuids->clear();
+    for (const auto &w : d->adapter.data.windows) uuids->push_back(w.uuid);
+    return true;
+  }
   if (!d->mgr || !uuids) {
     if (err) *err = "el compositor no ofrece el protocolo de ventanas";
     return false;
@@ -825,6 +941,11 @@ bool WindowMonitor::stackingOrder(std::vector<std::string> *uuids, std::string *
 }
 
 bool WindowMonitor::requestStackingOrder() {
+  if (d->adapter) {
+    if (!d->adapter.has(SHD_STACK) || d->adapterStackPending) return false;
+    d->adapterStackPending = true;
+    return true;
+  }
 #ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
   if (!d->mgr || wl_proxy_get_version((wl_proxy *)d->mgr) < ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION)
     return false;
@@ -846,6 +967,7 @@ bool WindowMonitor::requestStackingOrder() {
 }
 
 bool WindowMonitor::takeStackingOrder(std::vector<std::string> &uuids) {
+  if (d->adapter) return std::exchange(d->adapterStackPending, false) && stackingOrder(&uuids);
 #ifdef ORG_KDE_PLASMA_WINDOW_MANAGEMENT_GET_STACKING_ORDER_SINCE_VERSION
   if (!d->pendingStack || !d->pendingReply.done) return false;
   org_kde_plasma_stacking_order_destroy(d->pendingStack);
@@ -863,8 +985,13 @@ bool WindowMonitor::open(std::string *err) {
 }
 
 bool WindowMonitor::openOnDisplay(const char *display, std::string *err) {
+  // A named display may be a nested compositor. Never reuse a session adapter there.
+  const auto fallback = [&] {
+    return !display && d->adapter.open();
+  };
   d->dpy = wl_display_connect(display);
   if (!d->dpy) {
+    if (fallback()) return true;
     std::string m = "no se pudo conectar al compositor Wayland (WAYLAND_DISPLAY no esta definido o no hay sesion grafica)";
     if (err) *err = m;
     err_ = m;
@@ -875,6 +1002,7 @@ bool WindowMonitor::openOnDisplay(const char *display, std::string *err) {
   wl_registry_add_listener(d->registry, &kRegistryListener, d.get());
   wl_display_roundtrip(d->dpy);
   if (!d->mgr) {
+    if (fallback()) return true;
     std::string m = d->err.empty() ? "el compositor no ofrece org_kde_plasma_window_management (esto es especifico de KWin/KDE)"
                                    : d->err;
     if (err) *err = m;

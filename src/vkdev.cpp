@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdio>
 #include <cstring>
@@ -203,6 +204,15 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
   VkPhysicalDeviceProperties pp{};
   vkGetPhysicalDeviceProperties(phys_, &pp);
   devName_ = pp.deviceName;
+  {
+    /* (3.5.6) the card's and the driver's identity, for Neural Forge's finished frames (forge_sink_vk.h) */
+    VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+    p2.pNext = &id;
+    vkGetPhysicalDeviceProperties2(phys_, &p2);
+    std::memcpy(deviceUuid_, id.deviceUUID, sizeof deviceUuid_);
+    std::memcpy(driverUuid_, id.driverUUID, sizeof driverUuid_);
+  }
 
   uint32_t qn = 0;
   vkGetPhysicalDeviceQueueFamilyProperties(phys_, &qn, nullptr);
@@ -253,12 +263,18 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     vkGetPhysicalDeviceProperties2(phys_, &p2);
     hostPointerAlign_ = host.minImportedHostPointerAlignment;
   }
-  /* (2.6.17) VK_KHR_present_id and VK_KHR_present_wait: to know when a picture reached the screen, for Weft's just-in-time
-     pace (fg_pacing.h, JustInTime). Only where the card has both */
-  if (has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME))
-    names.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME), names.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME), presentWait_ = true;
-  /* (v1.66) the window in HDR10: to say how bright it gets */
-  if (std::getenv("ODYSSEYVK_HDR10") && has("VK_EXT_hdr_metadata")) names.push_back("VK_EXT_hdr_metadata"), hdrMetadata_ = true;
+  // Offscreen FX jobs and helper GPUs have no swapchain. Presentation
+  // timing and HDR metadata both require it, even if a driver lists them.
+  const bool presents = std::any_of(names.begin(), names.end(), [](const char *name) {
+    return std::strcmp(name, VK_KHR_SWAPCHAIN_EXTENSION_NAME) == 0;
+  });
+  presentWait_ = presents && has(VK_KHR_PRESENT_ID_EXTENSION_NAME) && has(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+  if (presentWait_) {
+    names.push_back(VK_KHR_PRESENT_ID_EXTENSION_NAME);
+    names.push_back(VK_KHR_PRESENT_WAIT_EXTENSION_NAME);
+  }
+  hdrMetadata_ = presents && std::getenv("ODYSSEYVK_HDR10") && has("VK_EXT_hdr_metadata");
+  if (hdrMetadata_) names.push_back("VK_EXT_hdr_metadata");
 
   float prio = 1.0f;
   VkDeviceQueueCreateInfo qcis[2] = {{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}, {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO}};
@@ -440,6 +456,7 @@ bool VkDev::createDevice(const std::vector<const char *> &extraDevExts, VkSurfac
     }
   }
   wishGranted_ = wished;
+  timelineSemaphores_ = f12.timelineSemaphore == VK_TRUE;
   enabledExtensions_.clear();
   for (const char *e : names) enabledExtensions_.push_back(e);
   if (prioridad_ != "normal" && extPrio) enabledExtensions_.push_back(extPrio);
@@ -491,9 +508,11 @@ void VkDev::destroy() {
   inst_ = VK_NULL_HANDLE;
   phys_ = VK_NULL_HANDLE;
   queue_ = VK_NULL_HANDLE, copyQueue_ = VK_NULL_HANDLE, copyFamily_ = UINT32_MAX;
+  timelineSemaphores_ = false;
   sampler_ = VK_NULL_HANDLE;
   descPool_ = VK_NULL_HANDLE;
   cmdPool_ = VK_NULL_HANDLE;
+  importable_.clear();
 }
 
 std::string VkDev::describeModifiers(VkFormat f) const {
@@ -552,12 +571,11 @@ std::string VkDev::describeExternal(VkFormat f) const {
   return std::string(vkFormatName(f)) + ": " + buf;
 }
 
-/* A DRM PRIME fd is imported with DMA_BUF_BIT_EXT; OPAQUE_FD is the type Vulkan uses for its own fds. Both are tried: the
-   driver keeps the fd in any case. */
+/* A DRM PRIME fd is imported with DMA_BUF_BIT_EXT. (3.5.14) Only that: OPAQUE_FD is for the fds Vulkan exports itself, and the
+   images are now made for DMA-BUF alone (the validation layer: the card reports DMA-BUF as their only compatible handle) */
 static VkResult allocImportFd(VkDevice dev, VkImg &out, VkDeviceSize size, uint32_t memType, int srcFd, bool dedicada,
                               std::string *probados) {
-  const VkExternalMemoryHandleTypeFlagBits tipos[] = {VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT,
-                                                      VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT};
+  const VkExternalMemoryHandleTypeFlagBits tipos[] = {VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT};
   VkResult r = VK_ERROR_INITIALIZATION_FAILED;
   for (VkExternalMemoryHandleTypeFlagBits ht : tipos) {
     VkImportMemoryFdInfoKHR imp{};
@@ -605,6 +623,62 @@ std::vector<uint64_t> VkDev::modificadoresDe(VkFormat fmt) const {
   return v;
 }
 
+bool VkDev::modifierImportable(VkFormat fmt, uint64_t modifier, std::string *why) const {
+  for (const Importable &k : importable_)
+    if (k.fmt == fmt && k.modifier == modifier) {
+      if (why) *why = k.why;
+      return k.ok;
+    }
+  Importable k{fmt, modifier, false, {}};
+  if (!dmaBufExt_ || phys_ == VK_NULL_HANDLE) {
+    k.why = "no VK_EXT_image_drm_format_modifier";
+  } else {
+    /* in the format's list, one plane, with what importImage's image is made for: sampled and copied from */
+    VkDrmFormatModifierPropertiesListEXT ml{VK_STRUCTURE_TYPE_DRM_FORMAT_MODIFIER_PROPERTIES_LIST_EXT};
+    VkFormatProperties2 fp{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
+    fp.pNext = &ml;
+    vkGetPhysicalDeviceFormatProperties2(phys_, fmt, &fp);
+    std::vector<VkDrmFormatModifierPropertiesEXT> ms(ml.drmFormatModifierCount);
+    ml.pDrmFormatModifierProperties = ms.data();
+    vkGetPhysicalDeviceFormatProperties2(phys_, fmt, &fp);
+    const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
+    const bool listed = std::any_of(ms.begin(), ms.begin() + ml.drmFormatModifierCount, [&](const VkDrmFormatModifierPropertiesEXT &m) {
+      return m.drmFormatModifier == modifier && m.drmFormatModifierPlaneCount == 1 && (m.drmFormatModifierTilingFeatures & need) == need;
+    });
+    if (!listed) {
+      k.why = "modifier " + modifierName(modifier) + " is not among this card's " + std::to_string(ml.drmFormatModifierCount) +
+              " for " + vkFormatName(fmt);
+    } else {
+      /* and the image as vkCreateImage is asked for it, with DMA-BUF memory */
+      VkPhysicalDeviceImageDrmFormatModifierInfoEXT drm{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_DRM_FORMAT_MODIFIER_INFO_EXT};
+      drm.drmFormatModifier = modifier;
+      drm.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+      VkPhysicalDeviceExternalImageFormatInfo extInfo{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_IMAGE_FORMAT_INFO};
+      extInfo.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+      extInfo.pNext = &drm;
+      VkPhysicalDeviceImageFormatInfo2 info{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2};
+      info.pNext = &extInfo;
+      info.format = fmt;
+      info.type = VK_IMAGE_TYPE_2D;
+      info.tiling = VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+      info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+      VkExternalImageFormatProperties ext{VK_STRUCTURE_TYPE_EXTERNAL_IMAGE_FORMAT_PROPERTIES};
+      VkImageFormatProperties2 props{VK_STRUCTURE_TYPE_IMAGE_FORMAT_PROPERTIES_2};
+      props.pNext = &ext;
+      const VkResult r = vkGetPhysicalDeviceImageFormatProperties2(phys_, &info, &props);
+      const VkExternalMemoryProperties &em = ext.externalMemoryProperties;
+      if (r != VK_SUCCESS) k.why = std::string("the image query says ") + vkResultName(r);
+      else if (!(em.compatibleHandleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) ||
+               !(em.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT))
+        k.why = "DMA-BUF is not importable for that image";
+      else k.ok = true;
+    }
+  }
+  importable_.push_back(k);
+  if (why) *why = k.why;
+  return k.ok;
+}
+
 bool VkDev::canImport(const GpuFrame &f, VkFormat *fmt, std::string *err) const {
   if (!dmaBufExt_) {
     setErr("la GPU no tiene VK_EXT_external_memory_dma_buf / VK_EXT_image_drm_format_modifier", err);
@@ -641,8 +715,7 @@ bool VkDev::canImport(const GpuFrame &f, VkFormat *fmt, std::string *err) const 
         motivo = std::string(vkFormatName(cand)) + ": " + vkResultName(r);
       continue;
     }
-    const VkExternalMemoryHandleTypeFlags okTipos = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT |
-                                                    VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    const VkExternalMemoryHandleTypeFlags okTipos = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;   /* (3.5.14) what is imported */
     if (!(ext.externalMemoryProperties.compatibleHandleTypes & okTipos)) {
       if (motivo.empty()) {
         char buf[64];
@@ -673,14 +746,16 @@ bool VkDev::importImage(const GpuFrame &f, VkImg &out, std::string *err, bool ex
     if (fmt == VK_FORMAT_UNDEFINED) fmt = VK_FORMAT_B8G8R8A8_UNORM;
   }
 
+  /* (3.5.14) DMA-BUF alone, the handle the card reports for these images (VUID-VkImageCreateInfo-pNext-00990), and the
+     plane's size left to the driver, as the spec asks (VUID-VkImageDrmFormatModifierExplicitCreateInfoEXT-size-02267) */
   VkExternalMemoryImageCreateInfo emi{};
   emi.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
-  emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT | VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+  emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
 
   VkSubresourceLayout lay{};
   lay.offset = (VkDeviceSize)f.offset;
   lay.rowPitch = (VkDeviceSize)f.stride;
-  lay.size = (VkDeviceSize)f.stride * (VkDeviceSize)f.h;
+  lay.size = 0;
   VkImageDrmFormatModifierExplicitCreateInfoEXT ex{};
   ex.sType = VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT;
   ex.drmFormatModifier = f.modifier;
@@ -772,7 +847,7 @@ bool VkDev::importImageImplicit(const GpuFrame &f, VkImg &out, std::string *info
 
   VkExternalMemoryImageCreateInfo emi{};
   emi.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
-  emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT | VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+  emi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;   /* (3.5.14) as in importImage */
   VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
   ii.pNext = &emi;
   ii.imageType = VK_IMAGE_TYPE_2D;

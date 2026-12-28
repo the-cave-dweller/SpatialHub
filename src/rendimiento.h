@@ -34,8 +34,7 @@ inline float groundDepth(float height) { return 0.10f + 0.90f * std::pow(height,
 
 /* In performance mode the pill has neither Depth nor Pop-out, and the global `relieve` does not count either: the
    separation is set only by these four values. The base is the gain the presets were measured with (Pop-out 50 with
-   `relieve = 2,00`), and the screen plane is the automatic one (the subject, the peak of the map), the same `odysseyvk
-   mapa` gave when measuring them. */
+   `relieve = 2,00`), and the screen plane is the automatic one (the subject, the peak of the map), the same `spatialhub depthmap` gave when measuring them. */
 inline constexpr float kGananciaBase = (0.00104f + 0.5f * 0.00972f) * 2.0f;
 
 /* the four sliders of the lightning menu: from where to where and at which step they are rounded */

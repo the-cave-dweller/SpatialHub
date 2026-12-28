@@ -1,5 +1,7 @@
 /* efectos.cpp — (v1.18) the ReShade effects: settings, Rodolfo's folder, describing and compiling. See efectos.h */
 #include "efectos.h"
+#include "fx_modules.h"
+#include "game_effects.h"
 
 #include "ajuste.h"
 #include "reescala_fx.h"   /* (v1.18) the .fx of the video upscaling */
@@ -75,6 +77,11 @@ std::string carpeta() {
     return it->second;
   const std::string propia = carpetaPropia();
   importarSiFalta(propia);
+  static thread_local std::string checked;
+  if (checked != propia) {
+    gamefx::seed(propia);
+    checked = propia;
+  }
   std::error_code ec;
   return fs::is_directory(propia, ec) ? propia : std::string();
 }
@@ -241,7 +248,8 @@ EffectPartition partitionEffects(const std::vector<Efecto> &chain, EffectRoute i
     if (requested == EffectRoute::Game) {
       const auto file = gameFiles.find(effect.nombre);
       EffectRouteIssue issue = EffectRouteIssue::None;
-      if (depthEffects.count(effect.nombre)) issue = EffectRouteIssue::ViewerDepth;
+      if (fxmodules::viewerModule(effect.nombre)) issue = EffectRouteIssue::GameUnavailable;
+      else if (depthEffects.count(effect.nombre)) issue = EffectRouteIssue::ViewerDepth;
       else if (effect.nombre == kReescalado || file == gameFiles.end() || file->second.empty()) issue = EffectRouteIssue::GameUnavailable;
       else if (!plan.viewer.empty()) issue = EffectRouteIssue::ChainOrder;
       if (issue == EffectRouteIssue::None) {
@@ -273,6 +281,23 @@ Ajustes deFabrica() {
   Efecto sharp{"RGBSharpening", true, {}, {}};
   a.lista = {crt, dpx, hdr, lut, sharp};
   return a;
+}
+
+Ajustes gameDefaults() {
+  Ajustes a;
+  a.puestos = true;
+  a.lista = {{"Clarity", true, {}, {}},
+             {"RGB Sharpening", true, {{"MAX_SHARPEN_STRENGTH", "0.2"}, {"rgb_sharpening_strength", "5.1"},
+                {"luma_sharpening_strength", "20.6"}, {"SHARPEN_RADIUS", "0.1"}}, {}}};
+  return a;
+}
+
+GamePack gamePack() {
+  const auto root = carpeta();
+  if (root.empty() || root != carpetaPropia()) return GamePack::Unavailable;
+  if (gamefx::owned(gamefx::destination(root))) return GamePack::Installed;
+  if (gamefx::owned(gamefx::disabled(root)) || gamefx::complete(gamefx::source())) return GamePack::Available;
+  return GamePack::Unavailable;
 }
 
 std::string rutaAjustes(const std::string &appid) {
@@ -326,6 +351,7 @@ static bool leerArchivo(const std::string &ruta, Ajustes &a) {
     else if (k == "shaderbeam.gamma") a.haz.gamma = haz::topar(numeroDe(v, a.haz.gamma), haz::kGammaMin, haz::kGammaMax);
     else if (k == "shaderbeam.barrido") a.haz.barrido = (int)haz::topar(numeroDe(v, (float)a.haz.barrido), 0.0f, 4.0f);
     else if (k == "shaderbeam.auto") a.haz.automatico = !(v == "no" || v == "0" || v == "false");   /* (v1.70) */
+    else if (k == "shaderbeam.bfi_auto") a.haz.bfiAuto = !(v == "no" || v == "0" || v == "false");
     else if (k == "shaderbeam.timing") beamTiming = v;
     else if (k == "shaderbeam.monitor") a.haz.monitor = !(v == "no" || v == "0" || v == "false");   /* (v1.71) */
     else if (k == "shaderbeam.depura") a.haz.depura = v == "si" || v == "1" || v == "true";
@@ -366,11 +392,29 @@ Ajustes cargar(const std::string &appid) {
     return a;
   }
   if (leerArchivo(rutaAjustes(""), a)) return a;
-  return deFabrica();
+  // Only games inherit this chain. Never select a same-name user file
+  // automatically in place of an effect removed from the managed pack.
+  if (gamePack() != GamePack::Installed) return deFabrica();
+  a = gameDefaults();
+  const auto files = disponibles();
+  const auto dir = gamefx::destination(carpetaPropia());
+  a.lista.erase(std::remove_if(a.lista.begin(), a.lista.end(), [&](const Efecto &e) {
+    const auto it = files.find(e.nombre);
+    return it == files.end() || fs::path(it->second) != dir/(e.nombre + ".fx");
+  }), a.lista.end());
+  a.puestos = !a.lista.empty();
+  return a;
 }
 
 static bool guardarEn(const std::string &ruta, const std::string &deQuien, const Ajustes &a, std::string *err);
 static void refreshLayers(const std::string &appid);
+bool setGamePack(bool install, std::string *why) {
+  const auto folder = carpeta();
+  if (folder.empty() || folder != carpetaPropia()) return false;
+  if (!gamefx::change(folder,install,why)) return false;
+  refreshLayers("");
+  return true;
+}
 bool guardar(const std::string &appid, const Ajustes &a, std::string *err) {
   const bool ok = guardarEn(rutaAjustes(appid), appid.empty() ? "of all the games" : appid == kVideos ? "of the videos" :
                             appid == kDesktop ? "of the desktop" : "of game " + appid, a, err);
@@ -417,6 +461,7 @@ static bool guardarEn(const std::string &ruta, const std::string &deQuien, const
                   a.haz.modo == haz::BfiSimple ? "bfi" : "crt", (double)a.haz.hz,
                   (double)a.haz.ganancia, (double)a.haz.gamma, a.haz.barrido, a.haz.automatico ? "si" : "no", a.haz.monitor ? "si" : "no");
     o << t;
+    o << "shaderbeam.bfi_auto = " << (a.haz.bfiAuto ? "si" : "no") << '\n';
     if (a.haz.depura) o << "shaderbeam.depura = si\n";   /* the debug view: only written when on */
   }
   std::string orden, apagados;
@@ -986,6 +1031,7 @@ const std::vector<Fuente> &fuentesPublicas() {
       {"fxshaders", "FXShaders", "luluco250/FXShaders", "Bloom, desenfoque, grano, NeoBloom..."},
       {"fubax", "fubax", "Fubaxiusz/fubax-shaders", "Perfect Perspective, Chromakey, Filmic"},
       {"otisfx", "OtisFX", "FransBouma/OtisFX", "CinematicDOF, AdaptiveFog, Emphasize"},
+      {"lumenite", "LumeniteFX", "lumenitefx/LumeniteFX", "Kernel, PocketMV, LSAO, LSGI, SSSR, TRAA, PocketAO, Anamorphic Bloom"},
       {"cshade", "CShade", "papadanku/CShade", "Bloom, AA, flujo óptico y más"},
       {"insane", "Insane-Shaders", "LordOfLunacy/Insane-Shaders", "Oilify, ReVeil, Halftone..."},
       {"dh", "DH", "AlucardDH/dh-reshade-shaders", "RTGI, UBR, color..."},

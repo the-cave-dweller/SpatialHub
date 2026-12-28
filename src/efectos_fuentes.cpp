@@ -1,5 +1,5 @@
 /* efectos_fuentes.cpp — (v1.18) the public sources of effects: check and download only the difference. See efectos.h.
-   Only in `odysseyvk` (the SHA-1 is libcrypto's): the panel starts `spatialhub effects sources|download` apart.
+   Only in `spatialhub` (the SHA-1 is libcrypto's): the panel starts `spatialhub effects sources|download` apart.
 
    GitHub's part: GET https://api.github.com/repos/OWNER/REPO/git/trees/HEAD?recursive=1 gives each file of the repository
    with its `sha`, the git SHA-1 of its content (sha1("blob <size>\0" + content)), and its `size`. The same SHA-1 of each
@@ -8,6 +8,7 @@
    place. For the tests: ODYSSEYVK_EFECTOS_API=base (the tree is base + OWNER_REPO + ".json") and ODYSSEYVK_EFECTOS_RAW=base
    (each file, base + OWNER_REPO + "/" + path), for instance file:// to a tests folder. */
 #include "efectos.h"
+#include "game_effects.h"
 
 #include "util.h"
 
@@ -233,6 +234,7 @@ Local indexar(const std::string &carpeta) {
         if (it->is_regular_file(ec) && leer(it->path().string(), contenido)) l.shas.insert(blobDe(contenido));
       }
   }
+  const bool bundled = gamefx::owned(gamefx::destination(carpeta));
   for (const char *arriba : {"Shaders", "Textures"}) {
     std::error_code ec;
     const fs::path base = fs::path(carpeta) / arriba;
@@ -244,6 +246,13 @@ Local indexar(const std::string &carpeta) {
       if (!leer(it->path().string(), contenido)) continue;
       const std::string rel = std::string(arriba) + "/" + fs::relative(it->path(), base, ec).generic_string();
       const std::string sha = blobDe(contenido);
+      // Bundled effects count as present, never as downloads belonging to a
+      // different source. Its private headers can disappear with the pack,
+      // so other sources still have to supply their own shared headers.
+      if (bundled && rel.rfind("Shaders/SpatialHub-Games/", 0) == 0) {
+        if (it->path().extension() == ".fx") l.shas.insert(sha);
+        continue;
+      }
       l.shaDe[rel] = sha;
       l.shas.insert(sha);
       l.porNombre[strLower(std::string(arriba) + "/" + it->path().filename().string())].push_back(rel);
@@ -292,15 +301,26 @@ std::string rutaLocal(const Fuente &f, const std::string &ruta) {
   std::vector<std::string> trozos;
   std::stringstream ss(ruta);
   std::string t;
-  while (std::getline(ss, t, '/'))
+  while (std::getline(ss, t, '/')) {
+    if (t == "." || t == ".." || t.find_first_of("\\:") != std::string::npos) return {};
     if (!t.empty()) trozos.push_back(t);
+  }
   for (size_t k = 0; k + 1 < trozos.size(); k++) {
     const std::string m = strLower(trozos[k]);
     if (m != "shaders" && m != "textures") continue;
     std::string rel = m == "shaders" ? "Shaders" : "Textures";
     for (size_t j = k + 1; j < trozos.size(); j++) rel += "/" + trozos[j];
+    if (rel.rfind("Shaders/SpatialHub-Games/", 0) == 0) return {};
     /* ReShade's headers, only from crosire's (the others carry copies of their own, sometimes old) */
     const std::string nb = nombreBase(rel);
+    // LumeniteFX ships private headers relative to its shader files.
+    // Keep the directory intact and never fetch native add-ons as shaders.
+    if (std::strcmp(f.id, "lumenite") == 0) {
+      const auto extension = fs::path(nb).extension();
+      if (nb.rfind("lumenite_", 0) != 0 ||
+          (m == "shaders" ? extension != ".fx" && extension != ".fxh" : extension != ".png")) return {};
+      return rel.substr(0, rel.find('/') + 1) + "LumeniteFX/" + rel.substr(rel.find('/') + 1);
+    }
     if ((nb == "ReShade.fxh" || nb == "ReShadeUI.fxh") && std::string(f.id) != "reshade-shaders") return {};
     return rel;
   }

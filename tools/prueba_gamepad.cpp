@@ -42,6 +42,14 @@ int main() {
     back.press();
     check(!back.setTarget("", 43) && !back.press(), "returning to another desktop window cancels the video request");
   }
+  check(marca::accentRgb(marca::kVirtualHubAccent) == 0x9AA7B4, "VirtualHub keeps the neutral provider accent");
+  check(marca::accentRgb(marca::accent(false)) == 0x66B8FF &&
+            marca::accentRgb(marca::accent(true)) == 0xE6454D,
+        "SpatialHub and ShaderHub retain their blue and red accents");
+  check(marca::accentRgb(marca::accent(false, false, false, true)) == 0x76B900 &&
+            marca::accentRgb(marca::accent(false, true, false, true)) == 0xDEAA7C &&
+            marca::accentRgb(marca::accent(false, true, true, true)) == 0xA85CF6,
+        "live DLSS, Performance and OEM keep their green, orange and purple accents");
   check(marca::accent(true, true, true, true) == marca::kShaderHubAccent, "flat ShaderHub keeps its red accent");
   check(marca::accent(false, true, true, true) == marca::kOemAccent &&
             marca::accent(false, true, false, true) == marca::Accent{0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 255.0f},
@@ -131,6 +139,23 @@ int main() {
     wheel.media = false;
     check(wheel.aim(1, 1) == Action::None && wheel.aim(-1, -1) == Action::Exclude3D,
           "the desktop reserves the upper left slot for its application rule");
+  }
+  {
+    /* (3.6.2) over a Windows VM whose pads go through vm-device-bridge: Windows' Xbox button shares the left sector with recenter */
+    using padlauncher::Action;
+    padlauncher::State wheel;
+    wheel.visible = true;
+    wheel.vmGuide = true;
+    check(!wheel.shows(Action::VmGuide), "Windows' Xbox button only over the VM's window, a game");
+    wheel.game = true;
+    check(wheel.shows(Action::VmGuide) && wheel.shows(Action::RecenterFace), "over the VM: Windows' Xbox button and recenter");
+    check(wheel.aim(-0.966f, -0.259f) == Action::VmGuide && wheel.aim(-0.966f, 0.259f) == Action::RecenterFace,
+          "the two share the left sector, Xbox above");
+    wheel.vmGuide = false;
+    check(!wheel.shows(Action::VmGuide) && wheel.aim(-1, 0) == Action::RecenterFace, "without the bridge recenter keeps the whole sector");
+    wheel.vmGuide = true;
+    wheel.steam = true;
+    check(!wheel.shows(Action::VmGuide) && wheel.aim(-0.966f, -0.259f) == Action::Steam, "a Steam game keeps its overlay slot");
   }
   {
     padprofiles::Profiles profiles;

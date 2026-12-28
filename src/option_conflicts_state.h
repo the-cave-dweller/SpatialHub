@@ -6,6 +6,7 @@
 #include <string>
 
 #include "integraciones.h"
+#include "forge_presence.h"
 #include "launch_decision.h"
 #include "mako.h"
 #include "option_conflicts.h"
@@ -20,7 +21,7 @@ inline void addFrameGeneration(State &s, const std::string &exe) {
   const weftprofile::Game w = weftprofile::of(exe);
   const bool weft = weftprofile::rules(w);
   s.set(kWeftModel, weft);
-  s.set(kWeftMailbox, weft && w.mailbox && !w.justInTime);
+  s.set(kWeftMailbox, weft && w.on && w.mailbox && !w.justInTime);
   if (!mako::instalado()) return;
   const mako::Perfil p = mako::leer(exe);
   s.set(kMakoFg, p.existe && p.puesta);
@@ -42,11 +43,11 @@ inline State gameState(const integ::Estado &e, const std::string &appid) {
   };
   s.set(kGamescope, val("gamescope") == "1");
   s.set(kHdrGamescope, val("hdr_gamescope") == "1");
-  s.set(kNeuralForge, val("neural_forge") == "1");
+  s.set(kNeuralForge, val("neural_forge") == "1" && forgepresence::available());
   s.set(kFpsDisplay, val("fps") == "pantalla");
   /* the layer's switch, or ODYSSEYVK=1 among the game's own variables */
   s.set(kOwnLayer, val("odysseyvk") == "1" || (" " + val("otros") + " ").find(" ODYSSEYVK=1 ") != std::string::npos);
-  s.set(kAnticheat, !integ::sinCapa(appid).empty());
+  s.set(kAnticheat, integ::effectsViewerOnly(e, appid) || !integ::sinCapa(appid).empty());
   /* (3.0.6) the game's own variables: ENABLE_GAMESCOPE_WSI=1 (what launchdecision::decide reads inside gamescope, and the line's
      other parameters or the Steam line it carried, integ::wsiSaid), and lsfg-vk turned on by hand while it is installed and the
      game's own variables do not already turn it off (what integ::linea checks before it adds DISABLE_LSFGVK=1) */

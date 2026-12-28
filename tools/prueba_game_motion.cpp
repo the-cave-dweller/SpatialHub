@@ -72,6 +72,32 @@ int main() {
     check(ok, "half floats round-trip within their precision (under the smallest normal, to zero)");
     check(floatToHalf(1e9f) == 0x7bff && halfToFloat(floatToHalf(-2.5f)) == -2.5f, "half floats: the largest past range, signs kept");
   }
+  {
+    bool identical = true;
+    for (uint32_t bits = 0; bits < 65536; ++bits) {
+      const int exponent = (bits >> 10) & 31, mantissa = bits & 1023;
+      const float magnitude = exponent == 0 ? std::ldexp(float(mantissa), -24) :
+                              exponent == 31 ? 0.0f : std::ldexp(float(mantissa + 1024), exponent - 25);
+      const float expected = bits & 0x8000 ? -magnitude : magnitude;
+      const float actual = halfToFloat(uint16_t(bits));
+      if (std::memcmp(&expected, &actual, sizeof expected) != 0) identical = false;
+    }
+    check(identical, "all half patterns keep the reader's values including signed zero");
+  }
+  {
+    bool identical = true;
+    for (int h : {34, 68, 107}) {
+      const int w = 61;
+      std::vector<float> flow = flowOf(w, h, 0.06f, 0.035f, -0.025f, 0.01f);
+      std::vector<uint16_t> half(flow.size());
+      for (size_t i = 0; i < flow.size(); ++i) {
+        half[i] = floatToHalf(flow[i]);
+        flow[i] = halfToFloat(half[i]);
+      }
+      identical &= speedOfFlowHalf(half.data(), w, h, true) == speedOfFlow(flow.data(), w, h);
+    }
+    check(identical, "the local speed keeps every backward sample even above 34 rows");
+  }
   /* the units: each of the twelve readings is learnt from a turn, after three pairs */
   {
     const int lw = 60, lh = 34;
@@ -102,6 +128,27 @@ int main() {
       flat.see(judge(fieldOf(Reading{2, -1, -1}, 0.0f, 0.05f, 0.0f, 0.05f), 1.0f, fl.data(), lw, lh));
     }
     check(flat.verticalKnown() && flat.reading() == (Reading{2, -1, -1}), "then looking up and down teaches the vertical sign");
+  }
+  {
+    // Learn x first, then y, lose agreement and learn both again.
+    // Check every transition against the full search of all 12 readings.
+    bool identical = true;
+    for (int k = 0; k < kReadings; ++k) {
+      Units full, live;
+      for (int i = 0; i < 25; ++i) {
+        const float u = 0.06f, v = i < 4 ? 0.f : 0.04f;
+        const float observed = i >= 9 && i < 18 ? -u : u;
+        const auto flow = flowOf(60, 34, observed, v, observed, v);
+        const Field f = fieldOf(readingOf(k), u, v, u, v, 64, 36);
+        const Verdict all = judge(f, 1.f, flow.data(), 60, 34);
+        const char *a = nullptr, *b = nullptr;
+        full.see(all, &a);
+        const bool usable = live.compare(f, 1.f, flow.data(), 60, 34, &b);
+        identical &= all.usable == usable && live.index() == full.index() && live.verticalKnown() == full.verticalKnown() &&
+                     std::strcmp(a ? a : "", b ? b : "") == 0;
+      }
+    }
+    check(identical, "checking learnt readings preserves the full search's decisions and timing");
   }
   /* no motion, nothing learnt; a skipped game frame counts twice */
   {
@@ -162,8 +209,41 @@ int main() {
     check(g.count(7, -1.0f) == 7, "an unknown speed changes nothing");
     g.enable(false);
     check(g.count(7, 0.5f) == 7, "off: the user's count whatever the speed");
+    Guard pan;
+    pan.count(5, 0.15f);
+    check(pan.count(5, 0.15f) == 1, "x6 reaches x2 in a fast turn");
+    for (int i = 0; i < 3; ++i) check(pan.count(5, 0.06f) == 1, "a brief easing does not raise the cap");
+    check(pan.count(5, 0.06f) == 2 && pan.count(5, 0.06f) == 3 && pan.count(5, 0.06f) == 4,
+          "continuous moderate motion recovers one step per frame");
+    check(pan.count(5, 0.06f) == 4 && pan.capping(), "a sustained turn keeps its own cap");
+    for (int i = 0; i < 3; ++i) pan.count(5, 0.035f);
+    check(pan.count(5, -1.0f) == 4 && pan.count(5, 0.035f) == 4, "missing measurements cannot finish recovery");
+    for (int i = 0; i < 3; ++i) back = pan.count(5, 0.035f);
+    check(back == 5 && !pan.capping(), "a slow pan can restore x6 without a complete stop");
+    for (int i = 0; i < 8; ++i) {
+      pan.count(5, 0.15f);
+      pan.count(5, 0.15f);
+      check(pan.count(5, 0.035f) == 1, "repeated spikes prevent premature recovery");
+    }
+    pan.enable(false);
+    pan.enable(true);
+    check(pan.count(5, 0.035f) == 5, "turning the guard off clears its history");
     Guard one;
     check(one.count(1, 0.5f) == 1, "x2 (one generated frame) keeps its frame");
+    /* (3.6.30) a cap whose speed stopped being measured */
+    Guard lost;
+    lost.count(5, 0.15f);
+    check(lost.count(5, 0.15f) == 1 && lost.capping(), "capped by a fast turn");
+    check(lost.count(5, -1.0f) == 1 && lost.count(5, -1.0f) == 1 && lost.count(5, -1.0f) == 1 && lost.capping(), "three real frames without a speed keep the cap");
+    said.clear();
+    check(lost.count(5, -1.0f, &said) == 5 && !lost.capping() && !said.empty(), "the fourth in a row ends it, and says so");
+    check(lost.count(5, -1.0f) == 5 && lost.count(5, 0.02f) == 5, "and it stays ended");
+    Guard gaps;
+    gaps.count(5, 0.15f), gaps.count(5, 0.15f);
+    for (int i = 0; i < 6; i++) {
+      gaps.count(5, -1.0f), gaps.count(5, -1.0f), gaps.count(5, -1.0f);
+      check(gaps.count(5, 0.15f) == 1 && gaps.capping(), "a speed between the gaps starts the count of missing ones again");
+    }
   }
   /* the reader, against a region written as the layer does */
   {
@@ -187,6 +267,8 @@ int main() {
       h->lastSeq = seq;
     };
     Reader r;
+    r.poll(0.9, false);
+    check(!r.opened(), "off: no mapping in a game that never enabled Weft");
     r.poll(1.0, true);
     check(r.opened() && h->readerWants == 1 && h->readerBeat > 0, "the reader finds it and says it reads");
     float steps = 0.0f;
@@ -208,6 +290,16 @@ int main() {
     check(!r.take(1.500, 1.0 / 26, &steps), "a field older than one and a half intervals is not this frame's");
     r.poll(1.6, false);
     check(h->readerWants == 0, "off: the layer is told to stop");
+    h->readerBeat = 0;
+    write(7, 8.0f, false);
+    r.poll(1.7, false);
+    check(h->readerBeat == 0 && h->readerWants == 0 && r.seen() == 6, "off: no heartbeat or field read");
+    r.poll(1.8, true);
+    check(h->readerBeat > 0 && h->readerWants == 1 && r.seen() == 7, "on: the next poll resumes immediately");
+    check(!r.take(1.810, 1.0 / 26, &steps), "on: never mix in a prior from before the pause");
+    h->readerBeat += 1;
+    r.pause();
+    check(h->readerWants == 1, "closing one viewer does not silence a newer reader");
     munmap(m, size), close(fd), shm_unlink(name);
   }
   std::printf(bad ? "%d BAD\n" : "all ok\n", bad);

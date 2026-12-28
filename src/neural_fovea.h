@@ -59,13 +59,11 @@ struct Settings {
   bool passArea[3] = {true, true, true};
 };
 
-/* what a monitor never set starts with, by its shape (`aspect`: width over height, 0 when not known). An ultrawide sits
-   closer to the eye at its sides: a wider area, and its webcam follows the head (it has no 3D monitor's camera) */
+// Fresh viewer profiles keep depth and faces. A wide display can also use the existing tracker.
 inline Settings initialFor(double aspect) {
   Settings s;
   if (ultrawide(aspect)) {
-    s.on = s.webcam = true;
-    s.follow = Head;
+    s.webcam = true;
     s.scale = 1.25f;
   }
   return s;

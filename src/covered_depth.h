@@ -62,27 +62,39 @@ struct Result {
 
 namespace detail {
 
-/* minimum (or maximum) over a window of 2r+1 along rows or columns, with a monotonic queue: O(n) per line */
-inline void slide(const std::vector<int16_t> &in, std::vector<int16_t> &out, int n, int r, bool rows, bool takeMin) {
-  out.resize(in.size());
-#ifdef _OPENMP
-#pragma omp parallel for schedule(static)
-#endif
-  for (int line = 0; line < n; line++) {
-    std::vector<int> q((size_t)n);   /* the queue's indices, oldest at `head` */
-    size_t head = 0, tail = 0;
-    const auto at = [&](int i) -> int16_t { return rows ? in[(size_t)line * n + i] : in[(size_t)i * n + line]; };
-    const auto better = [takeMin](int16_t a, int16_t b) { return takeMin ? a <= b : a >= b; };
-    int next = 0;
-    for (int i = 0; i < n; i++) {
-      for (const int hiEdge = std::min(n - 1, i + r); next <= hiEdge; next++) {
-        while (tail > head && better(at(next), at(q[tail - 1]))) tail--;
-        q[tail++] = next;
-      }
-      while (q[head] < i - r) head++;
-      (rows ? out[(size_t)line * n + i] : out[(size_t)i * n + line]) = at(q[head]);
-    }
+// A full window spans one block or the suffix and prefix of two blocks.
+// Process all columns in parallel within the same contiguous row. This keeps
+// the original clipped windows without a queue allocation per scan line.
+template <bool minimum>
+inline void vertical(std::vector<uint8_t> &image, std::vector<uint8_t> &prefix, std::vector<uint8_t> &suffix,
+                     int width, int height, int r) {
+  const int span = 2*r + 1;
+  const auto combine = [width](uint8_t *dst, const uint8_t *a, const uint8_t *b) {
+    for (int x = 0; x < width; ++x)
+      dst[x] = minimum ? std::min(a[x], b[x]) : std::max(a[x], b[x]);
+  };
+  const auto row = [width](std::vector<uint8_t> &a, int y) { return a.data() + size_t(y)*width; };
+  for (int start = 0; start < height; start += span) {
+    const int last = std::min(height, start + span) - 1;
+    std::copy_n(row(image,start), width, row(prefix,start));
+    std::copy_n(row(image,last), width, row(suffix,last));
+    for (int y = start+1; y <= last; ++y) combine(row(prefix,y), row(prefix,y-1), row(image,y));
+    for (int y = last-1; y >= start; --y) combine(row(suffix,y), row(suffix,y+1), row(image,y));
   }
+  const int tail = (height-1)/span*span;
+  for (int y = 0; y < height; ++y) {
+    const int first = y-r, last = std::min(height-1, y+r);
+    if (first < 0) std::copy_n(row(prefix,last), width, row(image,y));
+    else if (first >= tail) std::copy_n(row(suffix,first), width, row(image,y));
+    else combine(row(image,y), row(suffix,first), row(prefix,last));
+  }
+}
+
+inline void transpose(const std::vector<uint8_t> &in, std::vector<uint8_t> &out, int n) {
+  for (int first = 0; first < n; first += 32)
+    for (int y = 0; y < n; ++y)
+      for (int x = first; x < std::min(n, first+32); ++x)
+        out[size_t(x)*n+y] = in[size_t(y)*n+x];
 }
 
 }  // namespace detail
@@ -104,17 +116,26 @@ inline Result flattenHidden(std::vector<uint8_t> &map, int side, const uint8_t *
      and drops what is narrower. On a map grown by r on each side with its edge repeated: otherwise a floor that rises up
      to the bottom edge would stand above its own opening there */
   const int big = side + 2 * r;
-  std::vector<int16_t> a((size_t)big * big), b, c;
-  for (int y = 0; y < big; y++)
-    for (int x = 0; x < big; x++)
-      a[(size_t)y * big + x] = map[(size_t)std::clamp(y - r, 0, side - 1) * side + (size_t)std::clamp(x - r, 0, side - 1)];
-  detail::slide(a, b, big, r, true, true);
-  detail::slide(b, c, big, r, false, true);
-  detail::slide(c, b, big, r, true, false);
-  detail::slide(b, c, big, r, false, false);
-  std::vector<int16_t> opened(n);
-  for (int y = 0; y < side; y++)
-    for (int x = 0; x < side; x++) opened[(size_t)y * side + x] = c[(size_t)(y + r) * big + (x + r)];
+  std::vector<uint8_t> opened(n);
+  {
+    // Min and max select existing depth bytes, including at the padded edges.
+    std::vector<uint8_t> a(size_t(big)*big), b(a.size()), c(a.size());
+    for (int y = 0; y < big; ++y) {
+      const auto *src = map.data() + size_t(std::clamp(y-r, 0, side-1))*side;
+      auto *dst = a.data() + size_t(y)*big;
+      std::fill_n(dst, r, src[0]);
+      std::copy_n(src, side, dst+r);
+      std::fill_n(dst+r+side, r, src[side-1]);
+    }
+    detail::vertical<true>(a,b,c,big,big,r);
+    detail::transpose(a,b,big);
+    detail::vertical<true>(b,a,c,big,big,r);
+    detail::vertical<false>(b,a,c,big,big,r);
+    detail::transpose(b,a,big);
+    detail::vertical<false>(a,b,c,big,big,r);
+    for (int y = 0; y < side; ++y)
+      std::copy_n(a.data() + size_t(y+r)*big+r, side, opened.data() + size_t(y)*side);
+  }
   /* the blobs: what stands `rise` above the opening, 4-connected */
   std::vector<int32_t> label(n, -1);
   std::vector<int> stack;
@@ -136,6 +157,17 @@ inline Result flattenHidden(std::vector<uint8_t> &map, int side, const uint8_t *
       for (int q : around)
         if (q >= 0 && label[q] < 0 && map[q] - opened[q] >= s.rise) label[q] = id, stack.push_back(q);
     }
+  }
+  // If no blob can be judged, no colour or outline table can affect
+  // this map. A previous fade still needs its normal decay and blend.
+  if (std::none_of(blobs.begin(), blobs.end(), [&](const auto &cells) { return int(cells.size()) >= s.minArea; })) {
+    if (!memory) return res;
+    if (memory->side != side || memory->weight.size() != n) {
+      memory->side = side;
+      memory->weight.assign(n, 0.0f);
+    }
+    if (s.shrink >= 0.0f && std::all_of(memory->weight.begin(), memory->weight.end(), [](float v) { return v == 0.0f; }))
+      return res;
   }
   /* the colour edges, on the copy softened by 3 x 3 (rows, then columns): a parchment's or a wall's grain is not a
      silhouette */

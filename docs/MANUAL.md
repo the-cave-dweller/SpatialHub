@@ -272,7 +272,7 @@ It is checked without looking at the panel:
 ```sh
 spatialhub depthmap photo.png           # real photo -> PGM map, without panel and without viewer
 spatialhub depth-planes map.pgm           # where the two planes are and how much they flicker
-ODYSSEYVK_MEDIR=1 odysseyvk ...    # prints [planos] hardness · behind · in front · % of the frame in front
+ODYSSEYVK_MEDIR=1 spatialhub ...    # prints [planos] hardness · behind · in front · % of the frame in front
 ```
 
 `spatialhub depth-planes` accepts several maps in a row (a sequence) and with `--hist` prints the histogram's 32 boxes with bars, which is the
@@ -596,10 +596,11 @@ games, it only says “DLSS” while that depth is in use.
 **ShaderBeam's debug view** for videos (since 1.69) is ticked in the column on the left: Effects → *Preview*, over the video, → *Other effects*. In the games' menu
 it is where it was.
 
-**ShaderBeam by itself** (since 1.70, the default): the CRT follows the frames that come out, the video's times the generated ones; below 58 a second each frame is
-lit several times, and if almost as many come out as the monitor has refreshes the beam steps aside (there is no trail to remove, and the brightness goes back
-to the usual one). Turned off, the CRT's Hz and the gamma are set by hand. With a film at 24, generating ×3 (72) or ×4 (96) lights each frame once; with a video of 60
-at ×3 or ×4 the screen already gets one frame per refresh.
+**ShaderBeam** starts off. Open Effects → Other effects to turn it on. The default Automatic
+setting uses spare refreshes to reduce motion blur on fixed-refresh displays. It leaves the
+monitor frequency unchanged and returns to a full image when the output becomes unstable.
+The scan can reduce brightness and introduce flicker. Leave it off if you are sensitive to
+flicker. Turning Automatic off exposes manual CRT controls. The profile remembers that choice.
 
 **Games** (since 1.75): the favourites and the last played at the top, then all of them by letter, with a strip of letters outside the right edge that takes you to each one, and the
 hidden ones at the end. On a cover's gear the star (favourite), the effects and the eye (hide) come out. In `serve.conf`: `juegos_favoritos` and `juegos_ocultos`.
@@ -1194,9 +1195,11 @@ udev/          permissions rule
 
 ## Licence
 
-From this version (3.0.30) on, this code is delivered under the PolyForm Noncommercial License 1.0.0
-(`PolyForm-Noncommercial-1.0.0`, text in `LICENSE`): it may be used, shared and changed for any noncommercial purpose, keeping its
-text and the "Required Notice" line; the author keeps all rights, including commercial use. Earlier versions stay under the license
-they were published with: CC BY-NC-SA 4.0 from 1.98 to 3.0.28, and MIT before 1.98. The original work of reverse
-engineering the lens's protocol and the weave's oracle comes from `Fulviuus/macdissey-3d` and from `m-j-tilley/Linux_3D_SBS_Player`, under
-MIT: their notice is kept in `LICENSES/MIT-origins.txt`, and what comes from others, with its own (`LICENSES/README`).
+From 4.0, the author's work is offered under the [SpatialHub Personal Use License 1.0](../LICENSE).
+It permits private use by individuals and their immediate households. Commercial or organizational
+use, hosting for others and third-party redistribution of binaries require written permission.
+Section 4.6 covers monetized reviews, tutorials, benchmarks and livestreams.
+
+[Earlier releases and contributions](../LICENSES/README) keep their original terms. The work of
+Fulviuus on macdissey-3d and m-j-tilley on Linux_3D_SBS_Player remains under the
+[original MIT notice](../LICENSES/MIT-origins.txt).

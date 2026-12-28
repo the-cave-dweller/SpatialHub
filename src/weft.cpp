@@ -90,7 +90,7 @@ VkDescriptorSet Weft::makeSet(const std::vector<VkImageView> &sampled, const std
 }
 
 bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkImageView frames[2], uint32_t outputs,
-                const Options &options, std::string *err, const Depth *depth) {
+                const Options &options, std::string *err, const Depth *depth, const Target *targets) {
   destroy();
   const bool whole = !options.analysisOnly;   /* with the frames and the outputs; if not, the flow alone (weft_remote.h) */
   if (!whole) outputs = 0;
@@ -201,12 +201,19 @@ bool Weft::init(VkPhysicalDevice phys, VkDevice device, int w, int h, const VkIm
   if (!makeTexture(regions_, VK_FORMAT_R16G16B16A16_SFLOAT, kRegions, 2 * kRegions, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err)) return broken("");
   if (whole && (!makeTexture(offsets_, VK_FORMAT_R16G16B16A16_SFLOAT, flowW_, flowH_, 0, err) ||
                 !makeTexture(weights_, VK_FORMAT_R8G8B8A8_UNORM, flowW_, flowH_, 0, err) ||
-                !makeTexture(scene_, VK_FORMAT_R16G16B16A16_SFLOAT, 1, 1, 0, err) ||
+                !makeTexture(scene_, VK_FORMAT_R16G16B16A16_SFLOAT, 2, 1, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err) ||
                 !makeTexture(prior_, VK_FORMAT_R16G16B16A16_SFLOAT, kPriorW, kPriorH, VK_IMAGE_USAGE_TRANSFER_DST_BIT, err)))
     return broken("");
   outputs_.resize(outputs), depthOutputs_.resize(guided && depth->outputs ? outputs : 0);
-  for (Texture &o : outputs_)
-    if (!makeTexture(o, VK_FORMAT_R8G8B8A8_UNORM, w, h, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err)) return broken("");
+  // Borrowed outputs are not part of all_: neither transition nor destroy them.
+  for (uint32_t i = 0; i < outputs; ++i) {
+    if (targets) {
+      if (!targets[i].image || !targets[i].view) return broken("Weft: missing target");
+      outputs_[i] = {targets[i].image, VK_NULL_HANDLE, targets[i].view};
+    } else if (!makeTexture(outputs_[i], VK_FORMAT_R8G8B8A8_UNORM, w, h, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err)) {
+      return broken("");
+    }
+  }
   for (Texture &o : depthOutputs_)
     if (!makeTexture(o, VK_FORMAT_R8G8B8A8_UNORM, depthW_, depthH_, VK_IMAGE_USAGE_TRANSFER_SRC_BIT, err)) return broken("");
 
@@ -305,9 +312,9 @@ void Weft::destroy() {
   for (int k = 0; k < 2; k++) {
     pyramid_[k].clear(), guide_[k].clear(), downSet_[k].clear(), guideDownSet_[k].clear(), searchSet_[k].clear(), polishSet_[k].clear();
     fillSet_[k].clear(), fillPlainSet_[k].clear(), composeSet_[k].clear(), depthComposeSet_[k].clear();
-    guideHas_[k] = false;
+    guideHas_[k] = guideCurrent_[k] = false;
   }
-  depthOn_ = true;
+  depthOn_ = currentDepth_ = true;
   for (int i = 0; i < kPasses; i++) pipelines_[i] = VK_NULL_HANDLE, modules_[i] = VK_NULL_HANDLE;
   offsets_ = weights_ = ahead_ = scene_ = prior_ = regions_ = Texture{};
   priorOn_ = false;
@@ -370,6 +377,7 @@ void Weft::recordLuma(VkCommandBuffer cb, int newest) {
   run(cb, kLuma, lumaSet_[k], p);
   guideHas_[k] = !guide_[0].empty() && depthOn_;
   guidePid_[k] = depthPid_;
+  guideCurrent_[k] = currentDepth_;
   if (guideHas_[k]) {
     p.other[0] = depthW_, p.other[1] = depthH_, p.f[0] = 2.0f;
     run(cb, kLuma, guideLumaSet_[k], p);
@@ -389,7 +397,7 @@ void Weft::recordAheadLuma(VkCommandBuffer cb) {
   run(cb, kLuma, aheadSet_, p);
 }
 
-void Weft::recordFlow(VkCommandBuffer cb, int newest) {
+void Weft::recordFlow(VkCommandBuffer cb, int newest, bool gameEdges) {
   if (!ready()) return;
   sceneStale_ = true;
   const int k = newest & 1;
@@ -412,9 +420,12 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
     deep_[which] = true;
   }
   const float smoothness = 0.004f;
+  // A reduced flow field can lose the spacing between repeated bars.
+  // Use the regional motion as an extra candidate, never as a forced match.
+  const bool regionalSearch = gameEdges && !guided && !priorOn_ && flowW_ < w_ && flowH_ < h_;
   /* (3.2.16) what the picture around a texel does is known once the coarsest level is done (pass 5c) */
   auto aroundKnown = [&](Push &p, int l) {
-    p.g[1] = l < count - 1 ? 1.0f : 0.0f;
+    p.g[1] = l < count - 1 ? (regionalSearch ? 2.0f : 1.0f) : 0.0f;
     p.g[2] = kDepthCost, p.g[3] = kDepthApartHigh;   /* (3.2.22) read by kSearchDepth alone */
   };
   /* the median and then the filling of one level: the level's flow, for the next level, the polish or the generated frames */
@@ -435,6 +446,9 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
     /* the coarsest level looks four texels around with nothing to start from; the others, one around what the level
        before found */
     p.f[0] = 1.0f, p.f[1] = coarsest ? 4.0f : 1.0f, p.f[2] = coarsest ? 0.0f : options_.wideSeeds ? 3.0f : 1.0f, p.f[3] = smoothness;
+    // At the coarsest level there is no seed yet. Penalizing displacement
+    // as strongly as at the finer levels favours a stationary foreground.
+    if (regionalSearch && coarsest) p.f[3] = 0.00055f;
     p.g[0] = priorOn_ ? 1.0f : 0.0f;
     aroundKnown(p, l);
     run(cb, guided ? kSearchDepth : kSearch, searchSet_[k][(size_t)l], p);
@@ -442,7 +456,7 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
     if (l > last) {   /* (3.2.16) pass 5c: what each part of the picture does, for the level after this one */
       Push r{};
       r.size[0] = r.size[1] = 8 * kRegions, r.other[0] = p.size[0], r.other[1] = p.size[1];   /* one group of 64 per window */
-      r.f[0] = kRegionAgree;
+      r.f[0] = regionalSearch ? 0.34f : kRegionAgree;
       run(cb, kRegion, regionSet_[(size_t)l], r);
     }
     const int rounds = l == last ? options_.polish : 0;
@@ -456,15 +470,18 @@ void Weft::recordFlow(VkCommandBuffer cb, int newest) {
   }
 }
 
-void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index) {
+void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t index, bool gameEdges) {
   if (!ready() || index >= outputs_.size() || fresh_) return;
   const int k = newest & 1;
   /* (3.0.22) one scene or two: once for each pair of real frames, before its first generated frame (by then the flow is
      in place, the other card's too). One group over a coarse grid of the flow: about 14 microseconds on the RTX 5080 at 3840x2160 */
+  const bool estimatePan = depthInUse() && guideCurrent_[0] && guideCurrent_[1] && !priorOn_;
   if (sceneStale_) {
     Push s{};
     s.size[0] = s.size[1] = 1, s.other[0] = flowW_, s.other[1] = flowH_;
     s.f[0] = kSceneAgreeLow, s.f[1] = kSceneAgreeHigh, s.f[2] = kSceneRestLow, s.f[3] = kSceneRestHigh;
+    // The second texel holds the pan only for a pair of depth maps without motion vectors.
+    s.g[0] = estimatePan ? 1.0f : 0.0f;
     run(cb, kScene, sceneSet_[k], s);
     sceneStale_ = false;
   }
@@ -472,12 +489,17 @@ void Weft::recordGenerate(VkCommandBuffer cb, int newest, float t, uint32_t inde
   p.size[0] = flowW_, p.size[1] = flowH_, p.f[0] = std::max(0.0f, std::min(1.0f, t)), p.f[2] = edgeSources_ ? 0.0f : 1.0f;
   /* (3.2.22) the nearer source wins: by the two frames' depth at the flow's level, which recordLuma leaves made whoever measured the flow */
   p.f[3] = depthInUse() ? 1.0f : 0.0f, p.g[0] = kDepthApartLow, p.g[1] = kDepthApartHigh;
+  p.g[2] = estimatePan ? 1.0f : 0.0f;
+  // Only repair optical flow when the game provides neither depth nor motion.
+  p.f[1] = gameEdges && !depthInUse() && !priorOn_ ? 1.0f : 0.0f;
+  p.g[3] = p.f[1] > 0.5f && flowW_ < w_ && flowH_ < h_ ? 1.0f : 0.0f;
   run(cb, kProject, projectSet_[k], p);
   Push c{};
-  c.size[0] = w_, c.size[1] = h_, c.f[0] = p.f[0];
+  c.size[0] = w_, c.size[1] = h_, c.f[0] = p.f[0], c.f[1] = gameEdges ? 1.0f : 0.0f;
+  c.f[2] = p.g[3];
   run(cb, kCompose, composeSet_[k][index], c);
   if (index < depthOutputs_.size()) {   /* its depth map, through the same offsets */
-    c.size[0] = depthW_, c.size[1] = depthH_;
+    c.size[0] = depthW_, c.size[1] = depthH_, c.f[1] = c.f[2] = 0.0f;
     run(cb, kCompose, depthComposeSet_[k][index], c);
   }
 }

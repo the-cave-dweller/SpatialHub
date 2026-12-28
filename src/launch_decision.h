@@ -283,6 +283,7 @@ struct NfLayer {
   bool trial = false;           /* tries the game's card by itself; NEURAL_FORGE_OFFLOAD_TRIAL */
   bool pacing = false;          /* NEURAL_FORGE_OFFLOAD_PACING (cpu, relay, gpu): who waits in the round trip */
   bool secondPresent = false;   /* the setting second_gpu_present */
+  bool sink = false;            /* (3.5.6) NEURAL_FORGE_SECOND_GPU_SINK: it hands the finished frame to the viewer (4.8) */
 };
 enum class Tri { Unknown, No, Yes };
 struct NfInput {
@@ -474,6 +475,75 @@ inline OwnNeuralDecision ownNeural(const OwnNeuralInput &in) {
   d.neuralForgeOut = d.on && in.chosen && in.neuralForge;
   return d;
 }
+/* (3.5.6) NEURAL FORGE WITH TWO GPUS. Until 3.5.4 a route that uses two cards kept Neural Forge out: its round trip
+   returned every frame to the game's card one frame late and our bridge crossed it again. Neural Forge 4.8 hands its finished
+   frame to the viewer on the monitor's card instead (NEURAL_FORGE_SECOND_GPU_SINK, forge_sink_source.h). So with two cards it
+   is allowed only on that route, and only when everything it needs holds; with one card the old rules stay as they were:
+     c. the second card by hand (nf_offload = 1) with no card named for it;
+     d. a NEURAL_FORGE_OFFLOAD_GPU that names another card than the game's;
+     e. the viewer's own work moved to another card, or the round trip chosen for this monitor.
+   The capability is read from Neural Forge's layer file (nfctl::layerIn), not from a version number */
+struct ForgeRouteInput {
+  bool twoCards = false;             /* the game draws on another card than the monitor's */
+  bool nfOffloadWithoutGpu = false;  /* rule c */
+  bool otherTargetOneCard = false;   /* rule d */
+  bool viewerStageOnOther = false;   /* rule e */
+  NfLayer layer;
+  const char *userSaid = nullptr;    /* SPATIALHUB_FORGE_SINK in the game's line, or null */
+  bool targetOkForSink = false;      /* NEURAL_FORGE_OFFLOAD_GPU unset, or naming the monitor's card */
+  bool insideGamescope = false;
+  bool hdrWanted = false;
+  bool generatesInGame = false;      /* MAKO or lsfg-vk inside the game */
+  bool outputIsNvidia = false;       /* the monitor's card is NVIDIA's (10de:) */
+  bool viewerShowsGame = false;      /* a 3D monitor, or ShaderHub on for that display: a viewer will take the frames */
+};
+enum class ForgeWhy {
+  OneCardOk, OneCardBlocked, SinkRoute, UserSaid, NoLayer, OldLayer, Gamescope, Hdr, InGameGenerator, ViewerStageMoved,
+  OtherOffloadTarget, OutputNotNvidia, NoViewer
+};
+struct ForgeRoute {
+  bool allowed = false;
+  bool sink = false;
+  ForgeWhy why = ForgeWhy::OneCardOk;
+};
+inline ForgeRoute forgeRoute(const ForgeRouteInput &in) {
+  if (!in.twoCards) {
+    const bool blocked = in.nfOffloadWithoutGpu || in.otherTargetOneCard || in.viewerStageOnOther;
+    return {!blocked, false, blocked ? ForgeWhy::OneCardBlocked : ForgeWhy::OneCardOk};
+  }
+  const auto no = [](ForgeWhy w) { return ForgeRoute{false, false, w}; };
+  if (in.userSaid && in.userSaid[0] == '0' && !in.userSaid[1]) return no(ForgeWhy::UserSaid);
+  if (!in.layer.known) return no(ForgeWhy::NoLayer);
+  if (!in.layer.sink) return no(ForgeWhy::OldLayer);
+  if (in.insideGamescope) return no(ForgeWhy::Gamescope);
+  if (in.hdrWanted) return no(ForgeWhy::Hdr);
+  if (in.generatesInGame) return no(ForgeWhy::InGameGenerator);
+  if (in.viewerStageOnOther) return no(ForgeWhy::ViewerStageMoved);
+  if (!in.targetOkForSink) return no(ForgeWhy::OtherOffloadTarget);
+  if (!in.outputIsNvidia) return no(ForgeWhy::OutputNotNvidia);
+  if (!in.viewerShowsGame) return no(ForgeWhy::NoViewer);
+  return {true, true, ForgeWhy::SinkRoute};
+}
+/* for the launcher's log */
+inline const char *text(ForgeWhy w) {
+  switch (w) {
+    case ForgeWhy::OneCardOk: return "one GPU: Neural Forge runs as always";
+    case ForgeWhy::OneCardBlocked: return "its route would use a second GPU";
+    case ForgeWhy::SinkRoute: return "Neural Forge hands its finished frame to the viewer on the monitor's GPU";
+    case ForgeWhy::UserSaid: return "SPATIALHUB_FORGE_SINK=0 in the game's line turns the hand-over to the second GPU off";
+    case ForgeWhy::NoLayer: return "Neural Forge's layer was not found";
+    case ForgeWhy::OldLayer: return "Neural Forge's layer cannot hand its finished frame to the viewer (4.8 or later is needed)";
+    case ForgeWhy::Gamescope: return "with two GPUs Neural Forge does not work inside gamescope";
+    case ForgeWhy::Hdr: return "with two GPUs Neural Forge does not take HDR";
+    case ForgeWhy::InGameGenerator: return "with two GPUs Neural Forge does not work with a frame generator inside the game";
+    case ForgeWhy::ViewerStageMoved: return "with two GPUs Neural Forge needs the viewer on the monitor's GPU";
+    case ForgeWhy::OtherOffloadTarget: return "the game's line sends Neural Forge to another GPU";
+    case ForgeWhy::OutputNotNvidia: return "with two GPUs Neural Forge needs an NVIDIA card on the monitor";
+    case ForgeWhy::NoViewer: return "with two GPUs Neural Forge needs the viewer to show the game";
+  }
+  return "";
+}
+
 inline const char *ownNeuralVariable() { return "SPATIALHUB_NEURAL"; }
 inline const char *ownNeuralSwitchVariable() { return "SPATIALHUB_NEURAL_SWITCH"; }
 

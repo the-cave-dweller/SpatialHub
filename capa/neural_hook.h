@@ -331,7 +331,7 @@ bool neuralSwitching() {
 bool neuralWanted() {
   static const bool w = [] {
     const char *e = std::getenv("SPATIALHUB_NEURAL");
-    if (!(e && e[0] == '1') || inerte()) return false;
+    if (!(e && e[0] == '1') || inerte() || bridgeOnly()) return false;   /* (4.0) nor in a layer that is in for the frames alone */
     if (neuralForgeToo() && !neuralSwitching()) {
       anota("[neural-plugin] Neural Forge is on in this game (NEURAL_FORGE_ENABLE=1): SpatialHub's own renderer stays out, never both");
       return false;

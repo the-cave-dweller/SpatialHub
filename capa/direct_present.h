@@ -732,7 +732,8 @@ void directPrepare(Dispositivo *d, VkSwapchainCreateInfoKHR &c) {
 }
 
 /* after vkCreateSwapchainKHR went well. `direct`: it was made for the path (directPrepare); `ci` is what the game asked for */
-void directCreated(Dispositivo *d, VkSwapchainKHR real, const VkSwapchainCreateInfoKHR *ci, VkPresentModeKHR mode, bool direct, uint32_t why) {
+/* True = the layer takes this swapchain: its presents are answered here and never go down (but the window's first frame) */
+bool directCreated(Dispositivo *d, VkSwapchainKHR real, const VkSwapchainCreateInfoKHR *ci, VkPresentModeKHR mode, bool direct, uint32_t why) {
   DirectState *s = d->direct;
   const uint32_t surface = directSurfaceKind(ci->surface);
   std::lock_guard<std::mutex> g(s->mx);
@@ -851,6 +852,7 @@ void directCreated(Dispositivo *d, VkSwapchainKHR real, const VkSwapchainCreateI
           directSurfaceName(surface), (int)ci->imageFormat, (int)ci->imageColorSpace, why < 6 ? kWhy[why] : "?");
     s->said = true;
   }
+  return direct;
 }
 
 /* vkGetSwapchainImagesKHR: the layer's own, if this swapchain is one of its */
@@ -1018,9 +1020,10 @@ void directBufferBarrier(Dispositivo *d, VkCommandBuffer cb, VkBuffer buf, uint6
 }
 
 /* One of the layer's swapchains in a present, with s->mx (lk). `waits`: the present's semaphores, for the first of them only.
-   `alsoSignal`: a semaphore the window's own swapchains of the same present wait for. Returns what the game is told */
+   `alsoSignal`: a semaphore the window's own swapchains of the same present wait for. `wentDown` (3.5.6): set when the window's
+   first frame was presented down the chain. Returns what the game is told */
 VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, DirectSwap &w, uint32_t idx, const VkPresentInfoKHR *waits,
-                          VkFence presentFence, VkSemaphore alsoSignal, std::unique_lock<std::mutex> &lk) {
+                          VkFence presentFence, VkSemaphore alsoSignal, std::unique_lock<std::mutex> &lk, bool *wentDown = nullptr) {
   DirectState *s = d->direct;
   if (idx >= w.imgs.size()) return VK_ERROR_OUT_OF_DATE_KHR;
   DirectImage &im = w.imgs[idx];
@@ -1132,6 +1135,7 @@ VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, Direct
     pr.swapchainCount = 1;
     pr.pSwapchains = &real;
     pr.pImageIndices = &ri;
+    if (wentDown) *wentDown = true;
     const VkResult rp = d->present(q, &pr);
     w.shown = rp == VK_SUCCESS || rp == VK_SUBOPTIMAL_KHR;
     if (w.shown) anota("[direct] the window has its first frame (%s); from here on its frames go to the viewer only", directSurfaceName(w.surface));
@@ -1158,8 +1162,9 @@ VkResult directPresentOne(Dispositivo *d, VkQueue q, VkSwapchainKHR real, Direct
   return r;
 }
 
-/* vkQueuePresentKHR. True = it had swapchains of the layer's own and was answered here (*out) */
-bool directPresent(Dispositivo *d, VkQueue q, const VkPresentInfoKHR *pi, VkResult *out) {
+/* vkQueuePresentKHR. True = it had swapchains of the layer's own and was answered here (*out). `down` (3.5.6): the layer's
+   swapchains whose window got its first frame in this present, presented down the chain */
+bool directPresent(Dispositivo *d, VkQueue q, const VkPresentInfoKHR *pi, VkResult *out, std::vector<VkSwapchainKHR> *down = nullptr) {
   DirectState *s = d->direct;
   if (!pi) return false;
   std::unique_lock<std::mutex> lk(s->mx);
@@ -1189,8 +1194,10 @@ bool directPresent(Dispositivo *d, VkQueue q, const VkPresentInfoKHR *pi, VkResu
     }
     if (modes && k < modes->swapchainCount && modes->pPresentModes) it->second.mode = modes->pPresentModes[k];
     const VkFence pf = fences && k < fences->swapchainCount && fences->pFences ? fences->pFences[k] : VK_NULL_HANDLE;
+    bool wentDown = false;
     const VkResult r = directPresentOne(d, q, pi->pSwapchains[k], it->second, pi->pImageIndices[k], first ? pi : nullptr, pf,
-                                        first && mixed ? s->semMixed : VK_NULL_HANDLE, lk);
+                                        first && mixed ? s->semMixed : VK_NULL_HANDLE, lk, &wentDown);
+    if (wentDown && down) down->push_back(pi->pSwapchains[k]);
     first = false;
     if (pi->pResults) pi->pResults[k] = r;
     if (r < 0 && total >= 0) total = r;

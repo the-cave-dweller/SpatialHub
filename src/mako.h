@@ -92,7 +92,7 @@ void apuntarExe(const std::string &appid, const std::string &exe);
 /* (3.2.18) and the other way round: the Steam game noted with that executable, or empty */
 std::string appidDeExe(const std::string &exe);
 std::string exeDeJuego(const std::string &appid, const std::string &alternativa = std::string());
-/* the two real ones (mako_instalar.cpp, only in `odysseyvk`: the SHA-256 is libcrypto's): download each file with curl to
+/* the two real ones (mako_instalar.cpp, only in `spatialhub`: the SHA-256 is libcrypto's): download each file with curl to
    a separate folder, check its size and SHA-256, and swap it for the previous one in one go (nothing half done stays in
    place). `avance` (done, total), if given, reports the progress */
 bool instalarGenerador(std::string *err, const std::function<void(long, long)> &avance = {});

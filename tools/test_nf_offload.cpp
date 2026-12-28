@@ -19,6 +19,8 @@ const char *const kMain460 = "NEURAL_FORGE_ENABLE NEURAL_FORGE_TARGET_EXE NEURAL
 const char *const kGpu470 = "NEURAL_FORGE_ENABLE NEURAL_FORGE_TARGET_EXE NEURAL_FORGE_SHM NEURAL_FORGE_OFFLOAD_GPU NEURAL_FORGE_OFFLOAD_TRIAL "
                             "NEURAL_FORGE_OFFLOAD_PACING NEURAL_FORGE_OFFLOAD_MOTION second_gpu_presentpreupscale_exposure "
                             "second GPU: the model runs on  before and after DLSS, its edits applied one frame later";
+// (3.5.6) 4.8's layer adds the hand-over of the finished frame to the viewer (test build test-gpu2-sink-171, PR #107)
+const std::string kGpu480 = std::string(kGpu470) + " NEURAL_FORGE_SECOND_GPU_SINK";
 const char *const kBefore42 = "NEURAL_FORGE_ENABLE NEURAL_FORGE_TARGET_EXE NEURAL_FORGE_SHM";
 
 NfInput input(NfMode mode, NfPlacement placement, const NfLayer &layer, bool keep = false, Tri desktop = Tri::Unknown, bool gamescope = false) {
@@ -38,6 +40,10 @@ int main(int argc, char **argv) {
     // what each layer's file says
     const NfLayer newer = nfctl::layerIn(kGpu470), main460 = nfctl::layerIn(kMain460), old = nfctl::layerIn(kBefore42), none = nfctl::layerIn("ELF");
     require(newer.known && newer.offload && newer.afterDlss && newer.trial && newer.pacing && newer.secondPresent, "4.7.0: everything");
+    require(!newer.sink, "4.7.0: no hand-over to the viewer");
+    const NfLayer sink480 = nfctl::layerIn(kGpu480);
+    require(sink480.known && sink480.offload && sink480.secondPresent && sink480.sink, "4.8: the finished frame to the viewer");
+    require(!nfctl::layerIn("NEURAL_FORGE_TARGET_EXE NEURAL_FORGE_SECOND_GPU_SINK").sink, "the variable without the second card is not the sink");
     require(main460.known && main460.offload && !main460.afterDlss && !main460.trial && !main460.pacing && !main460.secondPresent,
             "main's 4.6.0: the second card before DLSS and on the finished frame, nothing else");
     require(old.known && !old.offload && !old.afterDlss && !old.trial && !old.secondPresent, "before 4.2.0: no second card");

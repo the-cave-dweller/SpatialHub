@@ -22,6 +22,8 @@ public:
   SaverKeeper();
   ~SaverKeeper();
   bool start(std::function<std::vector<Screen>()> screens, std::function<bool(const std::string &)> busy, std::string *err);
+  // Keep the idle watcher alive, but do not enumerate screens or run savers during playback.
+  void suspend(bool pause);
   void stop();
 
 private:

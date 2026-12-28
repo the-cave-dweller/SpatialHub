@@ -4,6 +4,22 @@
 int main() {
   using namespace capture_cadence;
   using namespace std::chrono;
+  assert(keepVideoWindow(true,false,164.975,70.9));
+  assert(keepVideoWindow(true,false,164.975,59.94));
+  assert(keepVideoWindow(true,false,50,49.9));
+  assert(!keepVideoWindow(true,false,164.975,25));
+  assert(!keepVideoWindow(true,false,164.975,0));
+  assert(!keepVideoWindow(true,false,0,70.9));
+  assert(!keepVideoWindow(false,false,164.975,70.9));
+  assert(!keepVideoWindow(true,true,164.975,70.9));
+  assert(keepVideoWindow(true,false,164.975,53.1,39.8));
+  assert(keepVideoWindow(true,false,119.88,29.97,23.976));
+  assert(keepVideoWindow(true,false,240,54,40));
+  assert(!keepVideoWindow(true,false,360,54,40));
+  assert(!keepVideoWindow(true,false,165,53,10));
+  assert(!keepVideoWindow(true,false,165,10,48));
+  assert(!keepVideoWindow(true,true,165,53,40));
+  assert(!keepVideoWindow(false,false,165,53,40));
   Tracker tracker;
   auto sample = [](int arrivalMs, int ptsMs, uint64_t seq, bool header = true) {
     return Sample{Clock::time_point{} + milliseconds(arrivalMs), int64_t(ptsMs) * 1000000, seq, header};

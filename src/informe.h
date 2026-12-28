@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -242,7 +243,34 @@ inline std::string diagnostico() {
   return limpiar(t, casa ? casa : "", usu ? usu : "", equipo);
 }
 
-/* a copy in ~/.local/state/odysseyvk/informes (the last five stay); returns its path, or empty */
+// Only prune our timestamped automatic files, never exports selected by the user.
+inline void pruneReports() {
+  namespace fs = std::filesystem;
+  std::error_code ec;
+  const auto root = fs::path(rutaEstadoOdyssey("informes"));
+  if (fs::is_symlink(root, ec)) return;
+  const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * 7);
+  for (const std::string prefix : {"informe-", "capture-"}) {
+    std::vector<fs::path> files;
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+      const auto &item = *it;
+      const auto path = item.path();
+      const auto name = path.stem().string();
+      if (name.rfind(prefix, 0) != 0 || path.extension() != (prefix == "informe-" ? ".md" : ".txt") ||
+          name.size() != prefix.size() + 15 || name[prefix.size() + 8] != '-' ||
+          name.find_first_not_of("0123456789", prefix.size()) != prefix.size() + 8 ||
+          name.find_first_not_of("0123456789", prefix.size() + 9) != std::string::npos ||
+          !fs::is_regular_file(item.symlink_status(ec))) continue;
+      const auto stamp = item.last_write_time(ec);
+      if (ec) continue;
+      if (stamp < cutoff) fs::remove(path, ec);
+      else files.push_back(path);
+    }
+    std::sort(files.begin(), files.end());
+    for (size_t k = 0; k + 5 < files.size(); ++k) fs::remove(files[k], ec);
+  }
+}
+
 inline std::string guardar(const std::string &texto) {
   const std::string dir = rutaEstadoOdyssey("informes");
   std::error_code ec;
@@ -255,11 +283,7 @@ inline std::string guardar(const std::string &texto) {
   if (!f) return {};
   std::fwrite(texto.data(), 1, texto.size(), f);
   std::fclose(f);
-  std::vector<std::string> todos;
-  for (const auto &e : std::filesystem::directory_iterator(dir, ec))
-    if (e.path().filename().string().rfind("informe-", 0) == 0) todos.push_back(e.path().string());
-  std::sort(todos.begin(), todos.end());
-  for (size_t k = 0; k + 5 < todos.size(); k++) std::filesystem::remove(todos[k], ec);
+  pruneReports();
   return ruta;
 }
 

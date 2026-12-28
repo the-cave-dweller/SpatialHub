@@ -4,10 +4,17 @@
 #define GLFW_INCLUDE_VULKAN 1  /* before any header that brings GLFW */
 
 #include "viewer.h"
+#include "video_pause.h"
 #include "video_profile.h"
+#include "parallax_axes.h"
+#include "video_fps.h"
+#include "depth_guide_pack.h"
+#include "plugin_depth.h"
+#include "beam_scan.h"
 #include "headshare.h"   /* (2.0) the head, shared with the rest of the runtime */
 #include "headlook.h"    /* (2.7.9) where the head points, for the foveated neural rendering */
 #include "head_calibration.h"   /* (3.0.44) and calibrated, per user, monitor and camera */
+#include "head_away.h"   /* (4.0) the lens while nobody is in front of the camera */
 #include "camera_hang.h"        /* (3.0.56) which camera, and a hung one */
 #include "neural_fovea.h"
 #include "face_watch.h"   /* (2.7.9) «Caras con detalle»: faces in what the viewer shows */
@@ -15,6 +22,7 @@
 
 #ifdef HAVE_CAPTURE
 #include "capture.h"
+#include "capture_cadence.h"
 #include "desk_session.h"   /* (2.0) Full 3D mode */
 #include "wallpaper.h"
 #include "screen_lock.h"
@@ -45,11 +53,13 @@
 #include "glutil.h"
 #ifdef HAVE_OPENCV
 #include "trackfeed.h"
+#include "track_module.h"   /* (3.6.28) */
 #include "head_predictor.h"
 #endif
 #include "panel_colour.h"
 #include "session.h"
 #include "panel_handoff.h"
+#include "desktop_progress.h"
 #include "pantallas.h"
 #include "wheel_pulse.h"   /* (3.0.14) the controller wheel's pulse at a game start */
 #include "ajuste.h"
@@ -62,15 +72,27 @@
 #include "compositor_card.h"   /* (2.6.20) the card the compositor really composites on */
 #include "capasajenas.h"
 #include "wheel_capture.h"
+#include "guest_game_depth.h"
+#include "guest_parallax.h"
+#include "guest_weft.h"
+#include "provider_depth.h"
+#include "guest_window.h"   /* (3.5.10) the "vm" class of a session over a virtual machine's screen */
 #include "profjuego.h"   /* (v1.16) DLSS's layer does not depend on the network: without ONNX Runtime too */
 #include "depth_memory.h"
+#include "viewer_guard.h"
 #include "covered_depth.h"   /* (3.0.16) what the game's depth holds under a menu goes back to its surroundings */
 #include "edge_menu.h"   /* (v1.69) the frame generation menu, at the right edge */
 #include "fg_memory.h"
+#include "fg_menu.h"
+#include "fg_video_edit.h"
 #include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open: now, at its next launch, or never */
 #include "direct_frames.h"          /* (3.2.34) the frames of a game on another card than the monitor's, straight from the game */
+#include "guesthouse_mirror_vk.h"   /* (3.5.8) a Guesthouse VM's frames, from its daemon's mirror socket, copied on the card */
+#include "forge_sink_choice.h"        /* (3.5.6) Neural Forge's finished frames from the game's card */
+#include "forge_sink_source.h"
 #include "net_card.h"               /* (3.2.36) the depth network never on the card that draws the game */
 #include "net_process.h"   /* (3.2.40) */
+#include "loop_wait.h"     /* (3.5.14) the loop's turns and how late a frame is picked up */
 #include "close_and_apply.h"
 #include "oem.h"
 #include "cursor3d.h"
@@ -97,6 +119,7 @@
 #include "mako.h"   /* (v1.18) MAKO's frame generation, from its menu */
 #include "efectos.h"   /* (v1.18) each game's ReShade effects */
 #include "fgvideo.h"   /* (v1.18) and the videos' one, inside the viewer */
+#include "guest_gpu.h"
 #include "offload.h"   /* (2.6.20) what runs on the card opposite to the one that draws */
 #include "fg_defaults.h"   /* (3.0.12) the frame generation by default */
 #include "weft_profile.h"   /* (2.6.17) Weft, the viewer's own generator, in each game */
@@ -107,6 +130,7 @@
 #include "kwin_output.h"   /* (2.7.7) the screen a shortcut is pressed on */
 #include "neural_where.h"   /* (2.7.3) where neural rendering acts, for the depth-source labels */
 #include "neural_stage.h"
+#include "neural_offload.h"
 #include "viewer_stages.h"   /* (2.8.0) */
 #include "saver_scene.h"     /* (2.8.0) */
 #include "shortcut_toggles.h"   /* (2.7.5) the Efectos and neural rendering shortcuts */   /* (2.7.5) the neural plugin's pass in the viewer: the desktop, videos and any game */
@@ -128,6 +152,8 @@
 #include <wayland-client.h>
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
 #include "screen_feedback.h"
+#include "desktop_sync.h"
+#include "weft_game_sync.h"
 #endif
 #else
 struct wl_compositor;
@@ -361,12 +387,19 @@ struct VkUi {
 #endif
   bool wmProbado = false, wmAbierto = false;
   int esJuego = -1;
+  // Guest profiles never turn the host viewer into a local game process.
+  guestwin::Kind guest = guestwin::Kind::None;
+  bool guestGameDepth = false, guestVideo = false;
+  std::string guestRenderPci, providerLease, guestViewLease, guestSteam, guestKey;
+  const std::string &effectProfile() const { return guestGameDepth ? guestSteam : appJuego; }
+  bool gameRelief() const { return esJuego == 1 || guestGameDepth; }
   std::string appJuego;   /* Steam appid or canonical store ID of the captured game */
   bool robando = false;
   /* (v1.45) the mouse was taken for the frame generation menu: it goes back when the menu closes. (v1.69) when that menu comes out
      of the right edge and when it hides */
   bool menuTookMouse = false, veilReached = false, fgMenuWas = false;
   edgemenu::Watch edge;
+  edgemenu::PillIdle pillIdle;
   /* (v1.45) the mouse was taken by the shortcut with the FPS box up and the pill hidden: it is for going to the corner, where
      the pill comes out by proximity; the last time it moved */
   bool mouseForHub = false;
@@ -431,6 +464,8 @@ struct VkUi {
   int reachMargin = reach::kDefault;
   /* (v1.50) and the head's parallax over it, in percent: `paralaje_video`; -1 = without a line of its own, `paralaje` */
   int videoParallax = -1;
+  parallaxaxes::Settings motionSettings;
+  bool motionVideo = false;  // Target of the displayed controller and mouse actions.
   /* (v1.56) the same two in the OEM mode: `alcance_margen_oem` and `paralaje_oem` */
   int oemMargin = oem::kMarginDefault, oemParallax = oem::kHeadDefault;
   /* (v1.58) and over a game in the other modes: `alcance_margen_juego` and `paralaje_juego` */
@@ -449,6 +484,7 @@ struct VkUi {
   bool oemOn = false, oemBaseWanted = true, oemFromMemory = false;
   int oemBaseSource = 2, oemAnswer = 0, oemAsked = 0;
   oem::SceneState oemScene;
+  bool outsideOnly = false;
   bool layerPresent = false;   /* a game with the layer, alive (once per second) */
   std::string rutaRed[3];    /* [1] and [2]: .onnx path of each network; empty = that network is not available */
   double extraHasta = 0.0;   /* the extra sentence goes away by itself after a few seconds */
@@ -514,31 +550,32 @@ static std::string g_offloadViewer, g_offloadWeft;
 static std::string g_offloadCompose;   /* (3.0.28) Weft whole on the other card: «name · first ms · shown · late» */
 static bool controllerFrameGenAvailable(const VkUi &ui) {
   const auto &framegen = ui.hud.state().fg;
-  return framegen.video || (framegen.mako && (!framegen.exe.empty() || ui.esJuego == 1));
+  return framegen.controllerMenu() || (framegen.mako && ui.esJuego == 1);
 }
 
 enum class SettingsPage { Hub, Effects, Launcher };
 static bool sobreJuego(VkUi &ui);
+static weftprofile::Game syncGuestWeft(VkUi &ui);
 
 static std::vector<std::string> viewerPanelArgs(const VkUi *viewer, SettingsPage page, bool fromPad) {
   std::vector<std::string> args = {"--from-pill"};
   if (fromPad) args.push_back("--pad");
   if (viewer) {
     const bool desktop = viewer->opts && viewer->opts->desktop;
-    const bool game = !desktop && viewer->esJuego == 1;
-    const bool video = !desktop && viewer->esJuego == 0;
+    const bool game = !desktop && viewer->gameRelief();
+    const bool video = !desktop && viewer->esJuego == 0 && !viewer->guestGameDepth;
     if (viewer->opts && !viewer->opts->captureUuid.empty()) {
       args.insert(args.end(), {"--guide-window", viewer->opts->captureUuid});
       if (video) args.push_back("--guide-video");
     }
+    const std::string profile = desktop ? efectos::kDesktop : video ? efectos::kVideos :
+                                viewer->effectProfile().empty() ? "*" : viewer->effectProfile();
     if (page == SettingsPage::Effects) {
-      if (game) args.insert(args.end(), {"--game-effects", viewer->appJuego});
+      if (game) args.insert(args.end(), {"--game-effects", profile});
       else if (desktop) args.push_back("--desktop-effects");
       else if (video) args.push_back("--video-effects");
       else args.insert(args.end(), {"--tab", "5"});
     } else if (game || video || desktop) {
-      const std::string profile = desktop ? efectos::kDesktop : video ? efectos::kVideos :
-                                  viewer->appJuego.empty() ? "*" : viewer->appJuego;
       args.insert(args.end(), {"--effects-profile", profile});
     }
     if (page == SettingsPage::Launcher) {
@@ -862,6 +899,17 @@ static std::string g_directFrames;   /* (3.2.34) the game's frames straight from
    stop asking at once; and whether the frames come that way right now (the effects «inside the game» then run here) */
 static directframes::Reader g_direct;
 static bool g_directOn = false;
+/* (3.5.6) Neural Forge's finished frames (forge_sink_source.h): whether they flow right now (the effects and the neural budget
+   then behave as with the direct frames: the viewer applies the effects, once), which present the frame shown was (for the
+   depth guide) and how it stands, for the state file */
+static bool g_forgeSinkOn = false;
+static uint64_t g_forgeSourcePresent = 0;
+static uint32_t g_forgeSourceW = 0, g_forgeSourceH = 0;
+static uint64_t g_forgeSourceArrivedNs = 0;   /* when that frame's FRAME arrived (CLOCK_MONOTONIC) */
+static std::string g_forgeSinkFrames;
+/* (3.5.6) Neural Forge's frames are the viewer's source and Neural Forge is connected: the game's swapchain hands them here, and
+   its window gets only the first frame of each swapchain. The screen is not handed over to that window meanwhile */
+static bool g_forgeHoldsGame = false;
 /* the FPS box: `fps_juego = no` in serve.conf (ODYSSEYVK_FPS_JUEGO=0) removes it; the settings window changes it live with
    the `fps_juego` order */
 static bool g_fpsCuadro = [] {
@@ -1143,6 +1191,9 @@ static int g_barraGuardar = 0;   /* small copies left to store (`ctl player-bar 
    fails. It is the sign `ctl camera-preview` looks at to yield it: the settings window's preview knows the viewer wants it and
    releases it within half a second, and the viewer opens it again. */
 static bool g_camaraPedida = false;
+/* (4.0) the panel waits for where the head points (head_calibration.h, Tracker::wantsAngles): the tracker measures the head's
+   angles even when no option of this viewer asks for them */
+static bool g_headAnglesAsked = false;
 
 static std::string nombreCorto(const std::string &ruta) {
   const size_t b = ruta.find_last_of('/');
@@ -1297,6 +1348,20 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   s += reflexstate::split(g_reflexSignal, depthdevice::viewer.load(std::memory_order_relaxed)) ? "game_reflex_split = 1\n" : "game_reflex_split = 0\n";
   s += wv.neuralGameStatus();
   s += "beam_desktop_vrr = " + g_beamDesktopVrr + "\n";
+  // Report the actual cadence, including the fixed-rate path that has no haz_auto entry.
+  const auto &beam = wv.hazAjustes();
+  s += std::string("shaderbeam_mode = ") + (!wv.hazPuesto() ? "off" : beam.modo == haz::BfiSimple ? "bfi" :
+                                            beam.followsOutput() ? "auto" : "manual") + "\n";
+  if (wv.hazPuesto()) {
+    s += "shaderbeam_refreshes = " + std::to_string(wv.hazRefrescos()) + "\n";
+    s += "shaderbeam_gamma = " + std::to_string(beam.gamma) + "\n";
+    s += "shaderbeam_modulation = " + std::to_string(wv.hazModulation()) + "\n";
+    const bool blanking = beam.modo == haz::BfiSimple && wv.hazRefrescos() > 1.0f;
+    s += "shaderbeam_bfi_auto = " + std::to_string(beam.automaticBfi()) + "\n";
+    s += "shaderbeam_bfi_active = " + std::to_string(blanking) + "\n";
+    const double effective = beam.automaticBfi() && !blanking ? 0.0 : haz::hzReales(wv.hazHzPanel(), wv.hazRefrescos());
+    s += "shaderbeam_hz = " + std::to_string(effective) + "\n";
+  }
   if (!g_offloadViewer.empty()) s += "offload_viewer = " + g_offloadViewer + "\n";   /* (2.6.20) */
   if (!g_offloadWeft.empty()) s += "offload_weft = " + g_offloadWeft + "\n";
   if (!g_offloadCompose.empty()) s += "offload_compose = " + g_offloadCompose + "\n";   /* (3.0.28) */
@@ -1304,7 +1369,7 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
   {
     char num[64];
     const auto &fg = ui.hud.state().fg;
-    std::snprintf(num, sizeof num, "%.1f", fg.screenTotal >= 0.0f ? fg.screenTotal : g_fpsVisto);
+    std::snprintf(num, sizeof num, "%.1f", fg.screenTotal >= 0.0f ? fg.screenTotal : ui.hud.state().fpsModo == 3 ? fg.enPantalla : g_fpsVisto);
     s += std::string("fps = ") + num + "\n";
     std::snprintf(num, sizeof num, "%.3f", g_hzPanel);
     s += std::string("hz_panel = ") + num + "\n";   /* (v1.25) how far ShaderBeam's Hz slider goes */
@@ -1384,11 +1449,32 @@ static std::string textoEstado(const VkUi &ui, const VkWeave &wv) {
     s += hb.fg.screenConfirmed ? "fps_screen_classified = 1\n" : "fps_screen_classified = 0\n";
     s += hb.fg.screenTotal >= 0.0f ? "fps_screen_confirmed = 1\n" : "fps_screen_confirmed = 0\n";
     if (hb.fg.screenTotal >= 0.0f) s += "fps_screen_total = " + std::to_string(hb.fg.screenTotal) + "\n";
+    if (hb.fpsModo != 3 && hb.fg.weftLive && hb.fg.weftProduced >= 0) {
+      s += "weft_produced_fps = " + std::to_string(hb.fg.weftProduced) + "\n";
+      s += "weft_interpolated_gpu_fps = " + std::to_string(hb.fg.weftInterpolated) + "\n";
+    }
+    if (hb.fpsModo == 3) {
+      if (hb.fg.videoInput >= 0.0f) {
+        s += "video_input_fps = " + std::to_string(hb.fg.videoInput) + "\n";
+        if (hb.fg.weftProduced >= 0) {
+          s += "video_produced_fps = " + std::to_string(hb.fg.weftProduced) + "\n";
+          s += "video_interpolated_gpu_fps = " + std::to_string(hb.fg.weftInterpolated) + "\n";
+        }
+        s += hb.fg.videoWeft ? "video_input_engine = weft\n" : "video_input_engine = mako\n";
+      }
+      s += "video_original_fps = " + std::to_string(hb.fpsJuego) + "\n";
+      s += "video_generated_fps = " + std::to_string(hb.fpsCapa) + "\n";
+    }
     s += std::string("cuadro_fps = ") + line + "\n";
   }
+  s += std::string("hud_plane = ") + (!hudPlano() ? "off" : excludeSmallHud() ? "exclude-small" : "all") + "\n";
+  s += std::string("oem_scene = ") + (!ui.oemOn ? "off" : ui.oemScene.what == oem::SceneState::kPlaying ? "playing" :
+                                     ui.oemScene.what == oem::SceneState::kInterface ? "interface" : "menu") + "\n";
+  if (ui.oemOn) s += "oem_scene_factor = " + std::to_string(ui.oemScene.k) + "\n";
   /* (v1.13) DLSS's depth: what is read, the FPS of the game and of the layer, and the game's HUD */
   s += std::string("prof_juego = ") + (g_profJuego.empty() ? "-" : g_profJuego) + "\n";
   s += std::string("direct_frames = ") + (g_directFrames.empty() ? "-" : g_directFrames) + "\n";   /* (3.2.34) */
+  s += std::string("forge_sink = ") + (g_forgeSinkFrames.empty() ? "-" : g_forgeSinkFrames) + "\n";   /* (3.5.6) */
   {
     char num[64];
     std::snprintf(num, sizeof num, "%.1f", g_fpsJuego);
@@ -1529,12 +1615,19 @@ static void publishPoseCapture(VkUi &ui, const std::vector<uint8_t> &jpeg) {
   ::flock(fd, LOCK_UN);
 }
 #endif
+// Resolve the captured window lazily. The pill follows the content being
+// shown, while process discovery, launchers and game layers stay local.
+static bool viewerGame(VkUi &ui) {
+  sobreJuego(ui);
+  return ui.gameRelief();
+}
+
 /* (v1.18) that it is already known NOT to be a game: sobreJuego says «no» while it does not yet know which window it is.
    MEASURED on 27 Nov: on opening Stray the videos' generation was turned on for 2 s until it was known to be a game
    (Rodolfo: «it shouldnt, i opened a game») */
 static bool seguroNoJuego(VkUi &ui) {
   sobreJuego(ui);
-  return ui.esJuego == 0;
+  return ui.esJuego == 0 && !ui.guestGameDepth;
 }
 #ifdef HAVE_WAYLAND_WM
 static std::string gamescopeGameProfile(long pid) {
@@ -1555,17 +1648,43 @@ static bool sobreJuego(VkUi &ui) {
 #ifdef HAVE_WAYLAND_WM
   if (!ui.opts || ui.opts->captureUuid.empty() || !monitorVentanas(ui)) return false;
   WindowInfo w{};
-  if (!ui.wm.find(ui.opts->captureUuid, w) || w.appId.empty()) return false;   /* no data yet */
+  if (!ui.wm.find(ui.opts->captureUuid, w)) return false;   /* no data yet */
+  /* (3.5.10) a VM's screen may be an X11 window without an app id: its command line tells it, read once per process */
+  static long guestPidLooked = 0;
+  static guestwin::Kind guestOfPid = guestwin::Kind::None;
+  if (w.appId.empty() && w.pid > 0 && (long)w.pid != guestPidLooked)
+    guestPidLooked = (long)w.pid, guestOfPid = guestwin::kindOfWindow(std::string(), (long)w.pid);
+  const guestwin::Kind guest = w.appId.empty() ? guestOfPid : guestwin::kindOf(w.appId);
+  if (w.appId.empty() && guest == guestwin::Kind::None) return false;   /* no data yet */
   const std::string a = strLower(w.appId);
   ui.esJuego = 0;
-  if (!hubidentity::isAppId(a) && a != "steam" && a != "plasmashell" && a != "org.kde.plasmashell") {
+  ui.guest = guest;
+  ui.hud.state().virtualSurface = guest != guestwin::Kind::None;
+  // Only the host post-processing path is shared. The guest has no
+  // Linux game ID, injection target or motion vectors. Maps have their own opt-in.
+  const auto selected = guest == guestwin::Kind::None ? guestwin::GameSelection{} : guestwin::selection(w.appId, (long)w.pid);
+  ui.guestGameDepth = selected.enabled;
+  ui.guestVideo = selected.video;
+  ui.guestViewLease = selected.viewLease;
+  ui.guestSteam = selected.steam;
+  ui.guestKey = selected.key;
+  ui.guestRenderPci = selected.renderPci;
+  ui.providerLease = selected.providerLease;
+  if (ui.guestGameDepth) {
+    syncGuestWeft(ui);
+    std::printf("[viewer] VirtualHub game preset %s\n", ui.hud.state().fg.virtualProfile.c_str());
+  }
+  if (guest != guestwin::Kind::None) {
+    // Use its numeric ID for viewer presets only, never as a local process.
+  } else if (!hubidentity::isAppId(a) && a != "steam" && a != "plasmashell" && a != "org.kde.plasmashell") {
     const std::string other = stores::gameIdOfProcess(w.pid);
     if (!other.empty()) ui.appJuego = other;
     else if (a == "gamescope") ui.appJuego = gamescopeGameProfile(w.pid);
     else ui.appJuego = handover::steamIdOf(a, w.pid, 0);
     ui.esJuego = !ui.appJuego.empty() || a.rfind("steam_app_", 0) == 0 || a == "gamescope";
   }
-  std::printf("[raton] la ventana del 3D es %s (%s)\n", w.appId.c_str(), ui.esJuego ? "un juego" : "no es un juego");
+  std::printf("[raton] the 3D window is %s (%s)\n", w.appId.empty() ? guestwin::kScreenProgram : w.appId.c_str(),
+              guest != guestwin::Kind::None ? "a virtual machine's: the vm class" : ui.esJuego ? "a game" : "not a game");
   std::fflush(stdout);
   return ui.esJuego == 1;
 #else
@@ -1624,7 +1743,9 @@ static bool composeInGamescope(pid_t game) {
    environment of the process that writes the depth or of the one with the window (gamescope's), or the executable's name */
 static std::string gameKeyOf(VkUi &ui) {
   if (!ui.appJuego.empty()) return ui.appJuego;
-  if (const std::string k = depthmem::keyOf(depthmem::layerPid()); !k.empty()) return k;
+  if (!ui.outsideOnly) {
+    if (const std::string k = depthmem::keyOf(depthmem::layerPid()); !k.empty()) return k;
+  }
 #ifdef HAVE_WAYLAND_WM
   if (ui.opts && !ui.opts->captureUuid.empty() && monitorVentanas(ui)) {
     WindowInfo w{};
@@ -1640,6 +1761,8 @@ static std::string gameKeyOf(VkUi &ui) {
    else the card of the games' monitor: integ::renderCard): known when the viewer starts, from the game's id in its command line,
    before the game's window gives its process. Empty when the viewer is not over a game */
 static std::string gameCardPci(VkUi &ui) {
+  if (ui.esJuego < 0) sobreJuego(ui);
+  if (ui.guestGameDepth) return ui.guestRenderPci;
   std::string app = ui.appJuego;
   if (app.empty() && ui.opts && ui.opts->recordarApp.rfind("steam_app_", 0) == 0) app = ui.opts->recordarApp.substr(10);
   if (app.empty() && !sobreJuego(ui)) return {};
@@ -1649,6 +1772,7 @@ static std::string gameCardPci(VkUi &ui) {
 }
 
 static std::string tarjetaDelJuego(VkUi &ui) {
+  if (ui.guestGameDepth) return {};
 #ifdef HAVE_WAYLAND_WM
   if (!ui.opts || ui.opts->captureUuid.empty() || !monitorVentanas(ui)) return {};
   WindowInfo w{};
@@ -1708,7 +1832,7 @@ static void marcaCursor(bool puesta) {
 
 /* (v1.69) `veilOnly`: without the veil, nothing is taken. What the mouse does on passing by cannot make the viewer the active window */
 static void robarCursor(VkUi &ui, const char *fuente, bool veilOnly = false) {
-  if (ui.robando || !sobreJuego(ui)) return;
+  if (ui.robando || !viewerGame(ui)) return;
   ui.robando = true;
   ui.mouseTaken = glfwGetTime();   /* (v1.58) */
   marcaCursor(true);
@@ -1803,7 +1927,7 @@ static void devolverCursor(VkUi &ui, const char *fuente, bool veilOff = false) {
 static void cerrarPanelDeAjustes();
 static std::string controllerGuidePath(VkUi &ui) {
   if (!ui.opts || ui.opts->desktop) return padguide::marker(padguide::Mode::Desktop);
-  return padguide::marker(sobreJuego(ui) ? padguide::Mode::Game : padguide::Mode::Video, ui.opts->captureUuid);
+  return padguide::marker(viewerGame(ui) ? padguide::Mode::Game : padguide::Mode::Video, ui.opts->captureUuid);
 }
 
 static void readControllerGuide(VkUi &ui) {
@@ -1858,7 +1982,8 @@ static void cambioCapa(VkUi &ui, bool puesta, const char *fuente) {
     std::fflush(stdout);
     return;
   }
-  ui.hud.state().overlayOn = puesta;
+  if (puesta) ui.hud.showOverlay();
+  else ui.hud.state().overlayOn = false;
   ui.inputChanged = true;
   ui.presentacionHecha = true;   /* touched by hand (or already gone): the presentation does not remove it again */
   if (!puesta) ui.hud.state().menuRendimiento = ui.hud.state().menuNormal = ui.hud.state().menuFg = false;
@@ -1941,9 +2066,14 @@ static std::map<std::string, std::string> clavesAdaptativa(int mult, float hz) {
 }
 
 /* (3.0.12) the games' default on this monitor (fg_defaults.h), for the menu's «Juegos (por defecto)» */
+static fgmenu::Choices fgChoices(const Hud::State::Fg &g) {
+  return {g.mako, g.generador, g.lsfg};
+}
+
 static void leerFgDefaults(Hud::State::Fg &g) {
-  const fgdefaults::Scope d = fgdefaults::of(false, g_screenKey);
-  g.defModel = (int)d.model, g.defOn = d.on, g.defMult = d.multiplier, g.defPresent = d.present, g.defTarget = d.target;
+  const auto d = fgChoices(g).gameDefaults(fgdefaults::of(false, g_screenKey));
+  g.defModel = (int)d.model, g.defOn = d.on, g.defMult = d.multiplier, g.defPresent = d.present, g.defTarget = d.target, g.defaultAdaptiveFps = d.adaptiveFps;
+  g.defaultNeural = d.neural;
 }
 
 /* (declared here since 3.2.18, for leerFg; its story is further down, where it was) */
@@ -1960,14 +2090,50 @@ static fgnext::Running fgRunning(const Hud::State::Fg &g) {
   return r;
 }
 
-/* (v1.18) what the game's MAKO profile says, in the menu's state (see mako.h) */
+// Keep the displayed setting and the renderer on the same snapshot. A
+// local in-game generator appears as Weft off, without changing its preset.
+static void showViewerWeft(Hud::State::Fg &g, const weftprofile::Game &w, bool viewerOnly = true) {
+  g.propio = w.stored;
+  if (viewerOnly) g.mako = g.enJuego = false;
+  g.modelo = 2;
+  g.puesta = w.selected && w.on;
+  g.multiplicador = w.multiplier;
+  g.mailbox = w.mailbox;
+  g.jit = w.justInTime;
+  g.objetivo = w.target;
+  g.adaptiveFps = w.adaptiveFps;
+  g.neural = w.neural;
+  g.adaptativa = true;
+  if (viewerOnly) g.scope = 0;
+  g.pendingWhy = 0;
+}
+
+static weftprofile::Game syncGuestWeft(VkUi &ui) {
+  auto &fg = ui.hud.state().fg;
+  const auto profiles = weftprofile::load();
+  const auto key = guestwin::weftKey(ui.guestKey, ui.guestSteam, profiles);
+  const auto it = profiles.find(key);
+  const auto w = it == profiles.end() ? weftprofile::byDefault(g_screenKey) : it->second;
+  if (fg.virtualProfile != key || fg.puesta != (w.selected && w.on) || fg.multiplicador != w.multiplier ||
+      fg.mailbox != w.mailbox || fg.jit != w.justInTime || fg.objetivo != w.target || fg.adaptiveFps != w.adaptiveFps || fg.neural != w.neural) ui.inputChanged = true;
+  fg.virtualProfile = key;
+  showViewerWeft(fg, w);
+  return w;
+}
+
 static void leerFg(Hud::State::Fg &g) {
   leerFgDefaults(g);
-  if (g.exe.empty()) return;
-  /* (2.6.17) with Weft as this game's model (weft_profile.h) the menu shows Weft's own switch, multiplier and way of presenting,
-     and MAKO's profile is left alone */
+  if (g.weftKey().empty()) return;
   {
-    weftprofile::Game w = weftprofile::of(g.exe, g_screenKey);
+    weftprofile::Game w = weftprofile::of(g.weftKey(), g_screenKey);
+    if (g.outsideOnly || !g.virtualProfile.empty()) {
+      showViewerWeft(g, w);
+      return;
+    }
+    if (!w.selected && !fgChoices(g).games()) {
+      showViewerWeft(g, w, false);
+      return;
+    }
     g.propio = w.stored;   /* (3.0.12) a line of its own; otherwise it follows the games' default (fg_defaults.h) */
     /* (3.2.18) MAKO's or Lossless Scaling's generation in the game as it runs (fg_next_launch.h): live, at its next launch (and
        why), or never (a 32-bit game with MAKO's 64-bit layer). A game left on a generator that can never run in it goes back to
@@ -2037,7 +2203,8 @@ static void leerFg(Hud::State::Fg &g) {
       }
     }
     if (w.selected) {
-      g.modelo = 2, g.puesta = w.on, g.multiplicador = w.multiplier, g.mailbox = w.mailbox, g.jit = w.justInTime, g.objetivo = w.target, g.adaptativa = true;
+      g.modelo = 2, g.puesta = w.on, g.multiplicador = w.multiplier, g.mailbox = w.mailbox, g.jit = w.justInTime, g.objetivo = w.target, g.adaptiveFps = w.adaptiveFps, g.adaptativa = true;
+      g.neural = w.neural;
       return;
     }
     if (g.modelo == 2) g.modelo = 1, g.puesta = false;
@@ -2305,35 +2472,126 @@ static bool leerCuentaFg(long pid, double t, float *reales, float *generados, bo
   return true;
 }
 
-/* (v1.18) when installing MAKO FG was asked for from the menu (seconds since 1970), until the installation says how it
-   ended */
-static long g_fgInstalarPedido = 0;
+/* Read settings only when the menu opens or a choice changes. */
+static void readGpuMenu(Hud::State::GpuMenu &gpu) {
+  const auto saved = integ::cargar();
+  gpu.shield = integ::effectsViewerOnly(saved, gpu.app);
+  const auto choice = gpu.shield ? offload::viewerOnly() : offload::of(gpu.screen, "");
+  gpu.weft = offload::weftPlacement(choice);
+  gpu.shader = choice[offload::kBeam];
+  gpu.beamPinned = choice[offload::kViewer] == offload::kOther;
+  gpu.neural = !neuralown::installedLibrary().empty() && !gpu.app.empty();
+  gpu.gamePlugin = !gpu.shield && gpu.neural && neuralswitch::pluginOf(gpu.app, 3.0).found;
+  gpu.viewerOnly = gpu.shield || gpu.app.empty() || !integ::sinCapa(gpu.app).empty();
+  if (gpu.neural) {
+    const auto model = neuraloffload::read(gpu.app, gpu.screen, choice.neural, gpu.split);
+    gpu.model = model.mode == neuraloffload::SecondShows ? 1 : model.mode == neuraloffload::GameCard ? 2 :
+                model.mode == neuraloffload::Auto ? 0 : -1;
+  }
+  gpu.direct = true;
+  gpu.effects = 0;
+  if (!gpu.app.empty()) {
+    auto settings = integ::efectivo(saved, gpu.app);
+    const bool shield = gpu.shield;
+    if (shield) gpu.model = 1, gpu.weft = gpu.shader = gpu.viewerMoved ? offload::kOther : offload::kOutput;
+    gpu.effects = !shield && settings["efectos_juego"] == "1";
+    settings["efectos_juego"] = "1";
+    gpu.direct = gpu.viewerOnly || shield || g_directOn || g_forgeSinkOn ||
+                 integ::effectsOf(settings).layer == launchdecision::EffectsLayer::None;
+  }
+}
 
-/* (v1.18) an option of the frame generation menu: to the game's MAKO profile, as vkDaedalus does */
+/* Per-monitor Weft and beam settings share the Hub's file. Neural and ReShade
+   are per-game choices so a live change cannot silently affect the next title. */
+static void applyGpuMenu(VkUi &ui, int row, int option) {
+  auto &gpu = ui.hud.state().gpu;
+  if (!gpu.available || !gpu.left || gpu.screen.empty() || option < 0 || option > 2 || !(sobreJuego(ui) || ui.guestGameDepth)) return;
+  readGpuMenu(gpu);
+  gpu.notice.clear();
+  if (gpu.shield) { ui.inputChanged = true; return; }
+  std::string error;
+  if (row == 12 || row == 14) {
+    auto choice = offload::of(gpu.screen, "");
+    const auto where = static_cast<offload::Where>(option);
+    if (row == 12) {
+      if (where == offload::kOther && !gpu.wholeAllowed) return;
+      choice = offload::withWeft(choice, where);
+    } else {
+      if (!gpu.beam || (where == offload::kOutput && choice[offload::kViewer] == offload::kOther)) return;
+      choice.set(offload::kBeam, where);
+    }
+    if (!offload::tell(gpu.screen, choice)) error = offload::path();
+    else if (row == 12) g_fgVideoMirarYa = true;
+    else if (row == 14) gpu.notice = idioma::tr("ShaderBeam se mueve con todo el visor. Usar la otra tarjeta añade copias por cada refresco.");
+  } else if (row == 13 && gpu.neural && !gpu.app.empty()) {
+    if ((option != 0 && !gpu.gamePlugin) || (option == 2 && gpu.viewerOnly) || (option == 1 && (!gpu.split || gpu.viewerMoved))) return;
+    const auto mode = option == 1 ? neuraloffload::SecondShows : option == 2 ? neuraloffload::GameCard : neuraloffload::Auto;
+    if (neuraloffload::write(gpu.app, gpu.screen, neuraloffload::word(mode), &error))
+      gpu.notice = idioma::tr("Neural usa el visor o la tarjeta del juego si su complemento está activo.");
+  } else if (row == 15 && !gpu.app.empty() && option <= 1 && option != gpu.effects) {
+    if (option == 1 && gpu.direct) return;
+    auto settings = integ::cargar();
+    integ::fijar(settings, gpu.app, "efectos_juego", option ? "1" : "0");
+    if (integ::guardar(settings, &error)) {
+      // Use the same deferred launch update as FG. Never rewrite Steam's
+      // files on the render thread or clear another game's pending changes.
+      integ::ponerMarca();
+      gpu.notice = idioma::tr("Se aplica al volver a abrir el juego");
+    }
+  }
+  if (!error.empty()) gpu.notice = idioma::trf("No se pudo guardar: {}", {error});
+  readGpuMenu(gpu);
+  ui.inputChanged = true;
+}
+
 static void aplicarFg(VkUi &ui, int fila, int k) {
   Hud::State::Fg &g = ui.hud.state().fg;
-  /* row 5: the button to install MAKO FG (a game is not needed). `spatialhub mako install`, apart: the viewer does not
-     wait */
-  if (fila == 5 && !g.video) {
-    if (!g.mako || g.generador || g.instalando) return;
-    std::string err;
-    if (mako::lanzarInstalacion(&err)) {
-      g_fgInstalarPedido = (long)std::time(nullptr);
-      g.instalando = true, g.avance = 0.0f, g.aviso.clear();
-      std::printf("[fg] Installing MAKO FG %s (spatialhub mako install, %ld bytes to %s)\n", mako::kVersionGenerador,
-                  mako::bytesGenerador(), mako::carpetaGenerador().c_str());
-    } else {
-      g.aviso = idioma::trf("No se pudo instalar MAKO FG: {}", {err});
-      std::printf("[fg] no se pudo arrancar la instalacion de MAKO FG: %s\n", err.c_str());
-    }
-    std::fflush(stdout);
-    ui.inputChanged = true;
+  if (fila >= 12) {
+    // A guest may move viewer-side Weft only. A protected local game
+    // cannot change a device handoff from a previously rendered menu.
+    if (!ui.outsideOnly || (ui.guestGameDepth && fila == 12)) applyGpuMenu(ui, fila, k);
     return;
   }
+  if (!g.video && (ui.guestGameDepth || ui.outsideOnly || ui.hud.state().gpu.shield || (!g.appid.empty() && integ::effectsViewerOnly(integ::cargar(), g.appid)))) {
+    if (!viewerguard::frameControl(fila, k) || g.weftKey().empty()) return;
+    g.modelo = 2;
+    g.scope = 0;
+    g.outsideOnly = true;
+  }
+  // Ignore a queued click or controller press after the provider disappears.
+  if ((fila == 1 || fila == 7 || fila == 9) && !fgChoices(g).selector(g.video)) return;
+  const bool neuralControl = fila == 0 && k >= weftneural::toggle;
+  if (neuralControl) {
+    if (g.video || g.weftKey().empty() || k > weftneural::last) return;
+    const bool defaults = g.scope == 1;
+    if (defaults ? g.defModel > 1 : g.modelo != 2) return;
+    if (k == weftneural::expand) {
+      if (!(defaults ? g.defaultNeural : g.neural).automatic) return;
+      g.neuralExpanded = !g.neuralExpanded;
+      ui.inputChanged = true;
+      return;
+    }
+    if (k >= weftneural::first && !g.neuralExpanded) return;
+  }
+  auto neuralLabel = [](const weftneural::Profile &profile) {
+    return std::string("Neural Render · ") + (profile.automatic ? std::to_string(profile.target) + "p" : idioma::tr("Manual"));
+  };
+  const bool stepLimit = fila == 2 && (k == weftlimit::minus || k == weftlimit::plus);
+  if (stepLimit && (g.beamOn || g.fillRefresh)) return;
+  auto adjustLimit = [&](int &value) {
+    if (!weftlimit::enabled(value, g.hzPantalla, k)) return false;
+    value = weftlimit::adjust(value, g.hzPantalla, k);
+    return true;
+  };
+  auto limitLabel = [&](int value) {
+    return std::to_string(weftlimit::display(value, g.hzPantalla)) + " FPS";
+  };
+  // Row 5 is reserved for video presentation. Ignore stale game targets.
+  if (fila == 5 && !g.video) return;
   /* (3.0.12) the menu's scope (row 8: this game or «Juegos (por defecto)»), «Volver al por defecto» (row 10) and, with the
      default as the scope, the default's own rows (9 its model; 2, 6 and 3 as the game's) to fg_defaults.h */
   if (!g.video && fila == 8 && k <= 1) {
-    g.scope = k, g.aviso.clear();
+    g.scope = k, g.neuralExpanded = false, g.aviso.clear();
     leerFgDefaults(g);
     ui.inputChanged = true;
     return;
@@ -2372,11 +2630,21 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     ui.inputChanged = true;
     return;
   }
-  if (!g.video && (fila == 9 || (g.scope == 1 && (fila == 2 || fila == 6 || fila == 3)))) {
-    fgdefaults::Scope d = fgdefaults::of(false, g_screenKey);
+  if (!g.video && (fila == 9 || (g.scope == 1 && (fila == 0 || fila == 2 || fila == 6 || fila == 3)))) {
+    auto d = fgChoices(g).gameDefaults(fgdefaults::of(false, g_screenKey));
     const bool weftDefault = fgdefaults::weftModel(d.model);
     std::string said;
-    if (fila == 9 && k <= 3) {
+    if (neuralControl) {
+      if (!weftDefault || !d.neural.select(k)) return;
+      if (!d.neural.automatic) g.neuralExpanded = false;
+      said = neuralLabel(d.neural);
+    } else if (stepLimit) {
+      if (!weftDefault || d.target != 3 || !adjustLimit(d.adaptiveFps)) return;
+      said = limitLabel(d.adaptiveFps);
+    } else if (fila == 0 && k <= 1) {
+      d.on = k == 1;
+      said = idioma::tr(d.on ? "Generación encendida" : "Generación apagada");
+    } else if (fila == 9 && k <= 3) {
       if ((k == 2 && !(g.mako && g.generador)) || (k == 3 && !(g.mako && g.lsfg))) return;
       d.model = (fgdefaults::Model)k;
       said = k == 0 ? std::string(idioma::tr("Automático")) + " (Weft)" : k == 1 ? std::string("Weft") : k == 2 ? std::string("MAKO FG") : std::string("LSFG");
@@ -2405,18 +2673,24 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   if (g.video) {
     std::string err;
     bool bien = false;
-    if (fila == 0 && k <= 1) {
-      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo",
-                                       ui.youtube ? (k == 1 ? std::to_string(g.videoMult) : "0") : (k == 1 ? "si" : "no"), &err);
-      if (bien && ui.youtube) bien = ajuste::fijarEnServeConf(videoprofile::kFramesLast, std::to_string(g.videoMult), &err);   /* (2.7.5) kept for the power button */
+    if (stepLimit) {
+      if ((g.videoModelo == 0 && g.generador) || g.videoObjetivo != 3) return;
+      auto vd = fgdefaults::of(true, g_screenKey);
+      if (!vd.screenOwn) vd.present = g.videoJit ? 2 : g.videoMailbox ? 1 : 0, vd.target = g.videoObjetivo;
+      if (vd.target != 3 || !adjustLimit(vd.adaptiveFps)) return;
+      bien = fgdefaults::store(true, g_screenKey, vd);
+      if (!bien) err = fgdefaults::path();
+      else g.videoAdaptiveFps = vd.adaptiveFps, g.aviso = limitLabel(vd.adaptiveFps);
+    } else if (fila == 0 && k <= 1) {
+      bien = fgmenu::editVideoPower(ui.youtube, k == 1, ui.youtube ? g.videoMult : 0, &err);
+      if (bien && k == 1 && !g.generador && g.videoModelo == 0) g.videoModelo = 1;
       if (bien) g.videoPuesta = k == 1, g.aviso = idioma::tr(k == 1 ? "Generación encendida" : "Generación apagada");
     } else if (fila == 2 && k == 0) {   /* (2.7.5) x0: off, the multiplier kept (codes as the games': 0 off, m - 1 for xm) */
       bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video_activo", ui.youtube ? "0" : "no", &err);
       if (bien) g.videoPuesta = false, g.aviso = idioma::tr("Generación apagada");
-    } else if (fila == 2 && k >= 1 && k <= (g.videoModelo != 0 ? fgpacing::kWeftMost - 1 : 3)) {   /* (2.7.5) x5 and x6 with Weft */
-      bien = ajuste::fijarEnServeConf(ui.youtube ? videoprofile::kFrames : "fg_video", std::to_string(k + 1), &err);
-      if (bien && !ui.youtube && !g.videoPuesta) bien = ajuste::fijarEnServeConf("fg_video_activo", "si", &err);
-      if (bien && ui.youtube) bien = ajuste::fijarEnServeConf(videoprofile::kFramesLast, std::to_string(k + 1), &err);
+    } else if (fila == 2 && k >= 1 && k <= (g.videoModelo != 0 || !g.generador ? fgpacing::kWeftMost - 1 : 3)) {   /* (2.7.5) x5 and x6 with Weft */
+      bien = fgmenu::editVideoPower(ui.youtube, true, k + 1, &err);
+      if (bien && !g.generador && g.videoModelo == 0) g.videoModelo = 1;
       if (bien) g.videoMult = k + 1, g.videoPuesta = true, g.aviso = idioma::trf("Generación x{}", {std::to_string(k + 1)});
     } else if (fila == 1 && k <= 2) {   /* (2.6.17) who generates: MAKO FG's host or Weft, in the viewer; (3.0.12) 2 «Automático» (Weft) */
       if (k == 0 && !g.generador) return;
@@ -2450,7 +2724,8 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
       return;
     }
     if (!bien) g.aviso = idioma::trf("no se pudo guardar: {}", {err});
-    std::printf("[fg-video] menu: %s%s\n",
+    if (stepLimit) std::printf("[fg-video] adaptive output target %d fps%s\n", g.videoAdaptiveFps, bien ? "" : " (save failed)");
+    else std::printf("[fg-video] menu: %s%s\n",
                 fila == 5 ? (k == 0 ? "Weft keeps to the multiplier" : k == 1 ? "Weft fills to the refresh" : k == 3 ? "Weft adapts its multiplier to the refresh" : "Weft fills to half the refresh") :
                 fila == 6 ? (k == 2 ? "Weft presents in FIFO, just in time" : k == 1 ? "Weft presents in Mailbox" : "Weft presents in FIFO") : fila == 1 ? (k == 2 ? "model Automatic (Weft)" : k == 1 ? "model Weft" : "model MAKO FG") :
                 fila == 4 ? "resolucion final del reescalado" : fila == 3 ? (k == 1 ? "reescalado encendido" : "reescalado apagado") : fila == 0 ? (k == 1 ? "encendida" : "apagada") : (k == 0 ? std::string("x0") : "x" + std::to_string(k + 1)).c_str(),
@@ -2460,7 +2735,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     ui.inputChanged = true;
     return;
   }
-  if (g.exe.empty()) return;
+  if (g.weftKey().empty() || (stepLimit && g.modelo != 2)) return;
   /* (2.6.17) row 7, where the frames are generated: in the viewer is choosing Weft as this game's model; in the game, going back
      to the model MAKO's profile names, or to the one there is to generate with. Where the game was launched without MAKO or
      through gamescope's WSI layer (g.blocked, launch_decision.h) it is the same choice, kept for the next launch: the launcher
@@ -2496,9 +2771,20 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
   fgnext::Verdict leaving;       /* (3.2.18) leaving Weft for a generator in the game: when it can start */
   weftprofile::Game wasRunning;  /* and Weft's line as it was, which goes on until the game closes if the other one has to wait */
   if ((fila == 1 && k == 2) || g.modelo == 2) {
-    weftprofile::Game w = weftprofile::of(g.exe, g_screenKey);
+    // A local preset can change generators while the menu is open.
+    weftprofile::Game w = ui.guestGameDepth ? syncGuestWeft(ui) : weftprofile::of(g.exe, g_screenKey);
+    if ((g.outsideOnly || !fgChoices(g).games()) && !w.selected) w.selected = true, w.on = false;
     std::string said, logged;
-    if (fila == 1 && k == 2) {
+    if (neuralControl) {
+      if (!w.selected || !w.neural.select(k)) return;
+      if (!w.neural.automatic) g.neuralExpanded = false;
+      said = neuralLabel(w.neural);
+      logged = w.neural.automatic ? "neural target " + std::to_string(w.neural.target) + "p" : "manual neural resolution";
+    } else if (stepLimit) {
+      if (!w.selected || w.target != 3 || !adjustLimit(w.adaptiveFps)) return;
+      said = limitLabel(w.adaptiveFps);
+      logged = "adaptive output target " + said;
+    } else if (fila == 1 && k == 2) {
       if (g.modelo == 2) return;
       w.selected = true, w.on = g.puesta, w.multiplier = std::max(2, std::min(4, g.multiplicador));
       said = "Weft", logged = "chosen as this game's model";
@@ -2535,7 +2821,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
     } else {
       return;
     }
-    if (!weftprofile::store(g.exe, w)) {
+    if (!weftprofile::store(g.weftKey(), w)) {
       g.aviso = idioma::trf("no se pudo guardar: {}", {weftprofile::path()});
       ui.inputChanged = true;
       return;
@@ -2548,7 +2834,7 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
         if (theirs.existe && theirs.puesta) mako::fijar(g.exe, {{"frame_generation_enabled", "false"}}, &err);
       }
       g.aviso = idioma::trf("{}: lo hace Weft, en el visor", {said});
-      std::printf("[weft] %s · %s · %s%s\n", g.exe.c_str(), logged.c_str(), weftprofile::path().c_str(),
+      std::printf("[weft] %s · %s · %s%s\n", g.weftKey().c_str(), logged.c_str(), weftprofile::path().c_str(),
                   err.empty() ? "" : (" · MAKO did not take its generation off: " + err).c_str());
       if (fila == 1) {   /* (3.2.18) Weft starts now: nothing waits, and what MAKO's generation had turned off in this game goes back */
         fgnext::clear(g.exe);
@@ -2706,17 +2992,24 @@ static void aplicarFg(VkUi &ui, int fila, int k) {
    game would catch the mouse again: the menu stayed open and out of reach (Rodolfo: «se pierde el foco del mismo, se va al juego»).
    With the veil the mouse is the menu's and the game goes on being the active one; the loop returns it when the menu closes, however it
    closes. Without the veil it does not come out */
-static void fgMenu(VkUi &ui, bool open, const char *source) {
+static void fgMenu(VkUi &ui, bool open, const char *source, bool left = false) {
   Hud::State &st = ui.hud.state();
   if (st.menuFg == open) return;
-  if (open && !ui.robando && sobreJuego(ui)) {
+  if (open && !ui.robando && viewerGame(ui)) {
     robarCursor(ui, "frame generation menu", true);
     if (!ui.robando) return;
     ui.menuTookMouse = true;
   }
   st.menuFg = open;
   ui.inputChanged = true;
-  if (open) st.menuNormal = st.menuRendimiento = false, leerFg(st.fg);
+  if (open) {
+    st.menuNormal = st.menuRendimiento = false;
+    st.gpu.left = left && st.gpu.available;
+    if (st.gpu.left) {
+      st.gpu.notice.clear();
+      readGpuMenu(st.gpu);
+    } else leerFg(st.fg);
+  }
   std::printf("[fg] frame generation menu %s (%s)\n", open ? "open" : "closed", source);
   std::fflush(stdout);
 }
@@ -2733,7 +3026,10 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     /* (2.6.17) one in grey is in the menu to say why it cannot be chosen (the gamepad's ring reaches it): it does nothing */
     if (!ui.hud.fgOptionEnabled(n / 8, n % 8)) return;
     /* (2.7.5) the multiplier row's first button is generation's power: off and on again at the multiplier kept */
-    if (n / 8 == 2 && n % 8 == 0) aplicarFg(ui, 0, (st.fg.video ? st.fg.videoPuesta : st.fg.puesta) ? 0 : 1);
+    if (n / 8 == 2 && n % 8 == 0) {
+      const bool on = st.fg.video ? st.fg.videoPuesta : st.fg.scope == 1 ? st.fg.defOn : st.fg.puesta;
+      aplicarFg(ui, 0, on ? 0 : 1);
+    }
     else aplicarFg(ui, n / 8, n % 8);
     return;
   }
@@ -2745,6 +3041,10 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       togglePoseCapture(ui);
       break;
 #endif
+    case Hud::HitExpandPill:
+      ui.hud.showOverlay();
+      ui.presentacionHecha = ui.inputChanged = true;
+      return;
     case Hud::Hit3D:
       ui.modoTocado = true;
       ui.hud.toggle3D();
@@ -2778,11 +3078,12 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       else if (st.depthSource > 0 && st.rendimiento) ui.modoRedPedido = 2, ui.depthSourceAsked = depthmem::kNative;
       else ui.modoRedPedido = st.rendimiento ? 2 : 1;   /* the Neural | Rendimiento switch goes to the other end */
       break;
-    case Hud::HitOemPill:   /* (v1.48) the OEM mode: its notice first; clicked again, off */
+    case Hud::HitOemPill:
+      if (ui.outsideOnly) break;   /* (v1.48) the OEM mode: its notice first; clicked again, off */
       ui.fromMemory = false;
       ui.oemAsked = st.depthSource == depthmem::kOem ? 2 : 1;
       break;
-    case Hud::HitOemYes: ui.oemAnswer = 1; break;
+    case Hud::HitOemYes: if (!ui.outsideOnly) ui.oemAnswer = 1; break;
     case Hud::HitOemNo: ui.oemAnswer = 2; break;
     case Hud::HitRed:
       ui.redPedida = (st.red == 1) ? 2 : 1;   /* the button goes from one network to the other */
@@ -2837,6 +3138,29 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
       std::printf("[rendimiento] menu del rayo %s\n", st.menuRendimiento ? "abierto" : "cerrado");
       std::fflush(stdout);
       break;
+    case Hud::HitParallaxOff:
+    case Hud::HitParallaxHorizontal:
+    case Hud::HitParallaxBoth:
+    case Hud::HitParallaxSteady: {
+      if (st.parallaxAxes < 0 || (!st.menuNormal && !st.menuRendimiento)) break;
+      const bool video = ui.motionVideo;
+      const auto &policy = video ? ui.motionSettings.video : ui.motionSettings.game;
+      auto displayed = policy;
+      displayed.axes = (parallaxaxes::Axes)st.parallaxAxes;
+      const auto values = parallaxaxes::change(video, displayed, (int)hit - (int)Hud::HitParallaxOff);
+      if (values.empty()) break;
+      std::string error;
+      if (ajuste::fijarEnServeConf(values, &error)) {
+        ui.motionSettings.update(values);
+        st.parallaxAxes = (int)policy.axes;
+        st.parallaxSteady = policy.steady;
+      } else {
+        ui.extraInfo = idioma::trf("no se pudo guardar: {}", {error});
+        ui.extraHasta = glfwGetTime() + 3.0;
+      }
+      ui.inputChanged = true;
+      break;
+    }
     case Hud::HitReliefPreset1:   /* (v1.68) the loop attends to it: it knows whose they are */
     case Hud::HitReliefPreset2:
     case Hud::HitReliefPreset3:
@@ -3009,7 +3333,7 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
       ~Centre() { ui.mouseToCentre = false; }
     } centre{ui};
     ui.mouseToCentre = true;
-    if (!ui.hud.overlayVisible() && sobreJuego(ui) && ui.hud.cuadroFps()) {
+    if (!ui.hud.overlayVisible() && viewerGame(ui) && ui.hud.cuadroFps()) {
       if (ui.robando) {
         ui.mouseForHub = false;
         ui.hud.state().menuFg = false;
@@ -3042,7 +3366,7 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
     return;
   } else if (accion == "fg" || accion == "fg+" || accion == "fg-") {
     Hud::State::Fg &g = ui.hud.state().fg;
-    if ((!g.mako && g.modelo != 2) || g.exe.empty()) {   /* (2.7.5) Weft, the viewer's own, needs no MAKO */
+    if ((!g.mako && g.modelo != 2) || g.weftKey().empty()) {   /* (2.7.5) Weft, the viewer's own, needs no MAKO */
       std::printf("[fg] %s: neither MAKO nor Weft, or no game below (%s)\n", accion.c_str(), origen);
       std::fflush(stdout);
       return;
@@ -3090,8 +3414,8 @@ static void atajoHub(VkUi &ui, const std::string &accion, const char *origen) {
       return;
     }
     const auto content = desktop ? shortcuttoggles::Content::Desktop
-                         : (forzado || ui.esJuego == 1) ? shortcuttoggles::Content::Game : shortcuttoggles::Content::Video;
-    const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado)) : ui.appJuego;
+                         : (forzado || ui.gameRelief()) ? shortcuttoggles::Content::Game : shortcuttoggles::Content::Video;
+    const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado)) : ui.effectProfile();
     /* (2.7.7) neural rendering on the screen where the key is pressed: when that is another viewer's screen (the Full 3D
        desktop while this one shows a video on the CRT, or the other way round), that viewer's pass */
     const neuralviewer::Claim *there = nullptr;
@@ -3175,7 +3499,7 @@ static void padFgMenu(VkUi &ui) {
                     controllerFrameGenAvailable(ui);
   if (want == st.menuFg) return;
   st.menuFg = want;
-  if (want) leerFg(st.fg);
+  if (want) st.gpu.left = false, leerFg(st.fg);
   ui.inputChanged = true;
 }
 
@@ -3210,6 +3534,7 @@ static void padOpen(VkUi &ui, const char *source) {
     cambioCapa(ui, true, source);
     ui.padOpening = false;
   }
+  if (st.overlayOn) ui.hud.showOverlay();  // Promote a pointer preview without taking the game cursor.
   resetGameGuide(ui);
   readControllerGuide(ui);
   st.pad = true;
@@ -3317,7 +3642,7 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
     return;
   }
   if (!st.pad) {
-    if (sobreJuego(ui) && !st.compactDepthCard && ui.gameGuide.step(e, now)) {
+    if (viewerGame(ui) && !st.compactDepthCard && ui.gameGuide.step(e, now)) {
       const bool expanded = ui.gameGuide.view() == pad::GameGuideView::Expanded;
       st.padGuideCollapsed = !expanded;
       padguide::remember(controllerGuidePath(ui), !expanded);
@@ -3384,10 +3709,10 @@ static void padEvent(VkUi &ui, const pad::Event &e, double now) {
       if (again) break;
       const int direction = e.button == pad::RB ? 1 : -1;
       if (st.fg.video) {   /* (2.7.5) as PgUp/PgDn: x2 to x6 (x4 with MAKO FG); off, on at the multiplier kept */
-        const int most = st.fg.videoModelo != 0 ? fgpacing::kWeftMost : 4;
+        const int most = st.fg.videoModelo != 0 || !st.fg.generador ? fgpacing::kWeftMost : 4;
         const int next = st.fg.videoPuesta ? std::clamp(st.fg.videoMult + direction, 2, most) : std::clamp(st.fg.videoMult, 2, most);
         if (next != st.fg.videoMult || !st.fg.videoPuesta) aplicarFg(ui, 2, next - 1);
-      } else if ((st.fg.mako || st.fg.modelo == 2) && !st.fg.exe.empty()) {   /* (2.7.5) and with Weft: up to x6 */
+      } else if (st.fg.controllerMenu()) {   /* (2.7.5) and with Weft: up to x6 */
         atajoHub(ui, direction > 0 ? "fg+" : "fg-", "gamepad");
       } else {
         ui.hud.padGroup(direction);
@@ -3496,8 +3821,8 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
     ui.gamepadProfiles = padprofiles::load();
     ui.readGamepadProfilesAt = now + 1.0;
   }
-  const auto view = st.fg.video || !ui.videoBackSource.empty() || (ui.managedVideo && ui.esJuego == 0) ? padprofiles::Video :
-                    sobreJuego(ui) ? padprofiles::Game : padprofiles::Desktop;
+  const auto view = st.fg.video || !ui.videoBackSource.empty() || (ui.managedVideo && seguroNoJuego(ui)) ? padprofiles::Video :
+                    viewerGame(ui) ? padprofiles::Game : padprofiles::Desktop;
   ui.pads->setBindings(st.pad || !ui.videoBackSource.empty() ? ui.gamepadProfiles[view] : pad::Bindings());
   if (st.padGuideBindings.input != ui.pads->bindings().input) {
     st.padGuideBindings = ui.pads->bindings();
@@ -3508,11 +3833,16 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
   const bool ownedVideoPill = st.pad && ui.managedVideo && ui.pads->ownsGrab();
   std::vector<pad::Event> evs;
   ui.pads->poll(now, evs);
+  const auto family = ui.pads->family(st.padFamily);
+  if (family != st.padFamily) {
+    st.padFamily = family;
+    ui.inputChanged = true;
+  }
   if (ui.closingVideoPill) return;  // Poll through release; drain the command channel before ungrabbing.
   const bool connected = ui.pads->count() > 0;
   if (!connected) evs.clear();
   if (!connected || !viewerOwnsGuide(ui)) ui.guideTap = {};
-  if (!connected || !sobreJuego(ui) || diagnostics || st.compactDepthCard) resetGameGuide(ui);
+  if (!connected || !viewerGame(ui) || diagnostics || st.compactDepthCard) resetGameGuide(ui);
   if (ui.gameGuideInViewer != capturingMonitor) {
     ui.gameGuideInViewer = capturingMonitor;
     if (ui.gameGuide.view() != pad::GameGuideView::Hidden) showGameGuide(ui);
@@ -3540,10 +3870,10 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
   /* (3.0.14) the wheel's pulse, once per game start, a moment after the game is in front (wheel_pulse.h): only with a controller, with the
      central button ours (not Steam's) and nothing of ours open; it goes at the first controller input, and it is not shown over the pill
      or the FPS box */
-  if (!sobreJuego(ui)) ui.wheelPulseArmed = -1.0, ui.wheelPulseDone = false;
+  if (!viewerGame(ui)) ui.wheelPulseArmed = -1.0, ui.wheelPulseDone = false;
   else if (ui.wheelPulseArmed < 0.0) ui.wheelPulseArmed = now;
-  if (ui.wheelPulse.playing() && (!evs.empty() || st.pad || panel || !sobreJuego(ui))) ui.wheelPulse.stop();
-  if (!ui.wheelPulseDone && connected && sobreJuego(ui) && !ui.steamGuide && !st.pad && !panel && !diagnostics && !st.compactDepthCard &&
+  if (ui.wheelPulse.playing() && (!evs.empty() || st.pad || panel || !viewerGame(ui))) ui.wheelPulse.stop();
+  if (!ui.wheelPulseDone && connected && viewerGame(ui) && !ui.steamGuide && !st.pad && !panel && !diagnostics && !st.compactDepthCard &&
       now - ui.wheelPulseArmed >= wheelpulse::kDelay) {
     ui.wheelPulseDone = true;
     if (wheelpulse::due()) {
@@ -3625,7 +3955,7 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
     ui.padGive = false;
     if (!ui.depthPadGrab) ui.pads->grab(false);
   }
-  if (st.pad && ui.managedVideo && ui.esJuego == 0) {
+  if (st.pad && ui.managedVideo && seguroNoJuego(ui)) {
     if (!ownedVideoPill || !ui.pads->ownsGrab()) {
       if (ui.pads->ownsGrab()) ui.pads->settle();
       return;
@@ -3772,7 +4102,7 @@ void onKeyVK(GLFWwindow *win, int key, int, int action, int mods) {
        escape cierra el juego»). It only reaches the viewer if it kept the keyboard (a click on the pill or the box): the
        menus are closed, the keyboard goes back to the game and the 3D goes on; it only ends when the game's window
        closes */
-    if (sobreJuego(*ui)) {
+    if (viewerGame(*ui)) {
       Hud::State &st = ui->hud.state();
       st.menuFg = st.menuNormal = st.menuRendimiento = false;
       if (st.oemAsk) ui->oemAnswer = 2;   /* (v1.48) the OEM mode's notice: its no */
@@ -4046,7 +4376,7 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   const bool pleno = ui->depthPointer.active || (!desktop && (!dejarPasar || ui->dragging != Hud::HitNone));
   float kx = 1.0f, ky = 1.0f;
   pointerScale(win, ui, kx, ky);
-  int cajas[7][4];
+  int cajas[8][4];
   int n = 0;
   const Hud::State &st = ui->hud.state();
   float px = 0.0f, py = 0.0f, pw = 0.0f, ph = 0.0f;
@@ -4098,6 +4428,9 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   if (!pleno && !desktop && n < 6 && ui->hud.fgStripBounds(&px, &py, &pw, &ph)) {
     cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
+  }
+  if (!pleno && !desktop && n < 7 && ui->hud.fgStripBounds(&px, &py, &pw, &ph, true)) {
+    cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n++]);
   }
   if (!pleno && st.depthDiagnostic) {
     const float radius = depthdiag::kGrabRadius * ui->hud.scale();
@@ -4558,6 +4891,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
   ViewerOpts opts = initialOpts;
   panelhandoff::Fd panelChannel(panelhandoff::inheritedChannel());
+  panelhandoff::Fd progressChannel(panelhandoff::inheritedChannel(desktopprogress::kName));
   opts.desktopReturn = opts.desktopReturn && panelChannel.get() >= 0;
   const bool managedCapture = kind == SourceKind::Capture && std::getenv("ODYSSEYVK_SERVE_VIEWER");
   const bool managedVideo = std::getenv("ODYSSEYVK_SERVE_VIDEO") != nullptr;
@@ -4612,7 +4946,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   }
   if (rig.blocked()) {
     glfwTerminate();
-    return 1;
+    return rig.lensAway() ? kLensAway : 1;   /* (3.5.10) the lens board is not Linux's: the service knows it is not a crash */
   }
   /* (v1.66) the window in HDR10 only serves with the screen in HDR and in 3D: with an SDR screen it would be the desktop that mixes the
      channels when converting it */
@@ -4685,6 +5019,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   std::unique_ptr<wallpaper::Activity> saverActivity;
   std::unique_ptr<screenlock::Watch> deskLock;
   bool deskMediaLocked = false;
+  desktopprogress::Reporter smokeDesktop;
+  bool desktopPresented = false;
   std::atomic<bool> saverVisible{false};
   desk3d::Session desk;
   WallVideo wallVideo([&] {
@@ -4936,7 +5272,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* The "which format does the video have" card is only of use if nobody chose it before: if the hub or the command line
      already said it (--sbs, --tb, --2d), we do not paint it again on top of the video. */
   ui.hud.state().ask = (kind == SourceKind::Capture) && !opts.noHud && !opts.fmtGiven;
-  ui.hud.state().overlayOn = !opts.noHud && !opts.desktop;   /* (2.0) Full 3D mode goes without a pill: what there is to choose is in the panel */
+  if (!opts.noHud && !opts.desktop) ui.hud.showOverlay(Hud::PillEntry::Startup);
+  else ui.hud.state().overlayOn = false;
   /* the «do not ask again» checkbox only comes out if the service said which application the video is of */
   ui.hud.state().recordarVisible = !opts.recordarApp.empty() && !opts.recordarModo.empty();
   ui.modoElegido = !opts.recordarModo.empty() ? opts.recordarModo
@@ -5043,8 +5380,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     return 1;
   }
   /* (v1.18) on the card that gives the 3D monitor's output (see VkDev::createDevice) */
-  const std::string outputPci = pciDeConector(opts.output.empty() ? rig.output : opts.output);
+  if (!opts.desktop && ui.esJuego < 0) sobreJuego(ui);
+  const auto &connector = opts.output.empty() ? rig.output : opts.output;
+  const std::string outputPci = ui.guestGameDepth ? guestgpu::connectedOutput(connector) : pciDeConector(connector);
   std::string pciMonitor = outputPci;
+  if (ui.guestGameDepth && pciMonitor.empty()) pciMonitor = compositorcard::compositorCardPci();
   /* (v1.18) Without 3D (the pill of an ordinary screen: `--2d` without a lens or scaler) the compositor's card rules and
      not the screen's: what is captured are the compositor's frames, and they are only imported on its card. MEASURED on 28
      Nov on Rodolfo's machine (DP-7 on the RTX 5080, the compositor on the RTX 4090): the flat viewer on the 5080 opened and
@@ -5052,7 +5392,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      dispositivo» («fuente 0.0/s»). In 3D it is not touched: there each woven frame has to come out of the monitor's card */
   /* (2.6.20) The compositor's card as the compositor reports it (linux-dmabuf main device), not boot_vga: KWin breaks ties by
      PCI path and keeps the card it started on, so boot_vga named the wrong card on Rodolfo's computer */
-  if (kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler)
+  if (!ui.guestGameDepth && kind == SourceKind::Capture && opts.no3d && opts.noLens && opts.noScaler)
     if (const std::string principal = compositorcard::compositorCardPci(); !principal.empty() && principal != pciMonitor) {
       std::printf("[vulkan] sin 3D: el visor va en la tarjeta del compositor (%s) y no en la de la pantalla (%s): ahi se importan los cuadros capturados\n",
                   principal.c_str(), pciMonitor.empty() ? "?" : pciMonitor.c_str());
@@ -5069,21 +5409,28 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   const std::string displayCard = pciMonitor;   /* the monitor's card (the compositor's, without 3D: see above) */
   {
     const std::vector<offload::Card> cards = integ::offloadCards();
-    const offload::Choice chosen = offload::of(offloadKey);
+    const auto config = integ::cargar();
     bool beamHere = false, beamOn = false;
     for (const pantallas::Pantalla &p : pantallas::lista())
       if (p.conector == offloadOutput) beamHere = pantallas::digitalFlatPanelForBeam(p);
-    /* on in what this session can show: the desktop's settings, or the videos' and the games' shared ones (a game's own
-       are not known yet: which game it is comes later) */
-    if (beamHere && chosen[offload::kBeam] == offload::kOther)
-      for (const char *app : {opts.desktop ? efectos::kDesktop : efectos::kVideos, opts.desktop ? efectos::kDesktop : ""})
-        beamOn = beamOn || efectos::cargar(app).haz.forOutput(true, false).puesto;
+    ui.hud.state().gpu.beam = beamHere && !ui.guestGameDepth;
+    std::string launchApp = ui.effectProfile();
+    if (!ui.guestGameDepth && launchApp.empty() && opts.recordarApp.rfind("steam_app_", 0) == 0) launchApp = opts.recordarApp.substr(10);
+    ui.hud.state().gpu.shield = !opts.desktop && integ::effectsViewerOnly(config, launchApp);
+    auto chosen = ui.hud.state().gpu.shield ? offload::viewerOnly() : offload::of(offloadKey);
+    if (ui.guestGameDepth) chosen = guestgpu::onDisplay(chosen);
+    if (beamHere && chosen[offload::kBeam] == offload::kOther) {
+      if ((!launchApp.empty() || ui.guestGameDepth) && !opts.desktop) beamOn = efectos::cargar(launchApp).haz.forOutput(false).puesto;
+      else for (const char *app : {opts.desktop ? efectos::kDesktop : efectos::kVideos, opts.desktop ? efectos::kDesktop : ""})
+        beamOn = beamOn || efectos::cargar(app).haz.forOutput(false).puesto;
+    }
     /* (3.0.28) what draws: «Tarjeta de render» (integ::renderCard: the card games are drawn on, the monitor's when none is
        chosen). Automatic never moves the viewer; «Visor completo» chosen on the other card does, and so does ShaderBeam chosen
        there while it is on for this screen (as since 2.6.20). For the desktop the compositor's card is not guessed here */
     offload::Load load;
     load.beam = beamOn, load.beamApplies = beamHere;
-    const offload::Plan plan = offload::plan(cards, integ::renderCard(integ::cargar().todos), displayCard, chosen, load);
+    const auto drawing = ui.guestGameDepth ? ui.guestRenderPci : integ::renderCard(launchApp.empty() ? config.todos : integ::efectivo(config, launchApp));
+    const offload::Plan plan = offload::plan(cards, drawing, displayCard, chosen, load);
     if (chosen[offload::kBeam] == offload::kOther && plan.second && !plan.viewerMoves)
       std::printf("[offload] ShaderBeam was chosen on the other card for this monitor, but %s: the viewer stays on the card of the monitor\n",
                   beamHere ? "ShaderBeam is off in its settings" : "ShaderBeam is not for this kind of screen");
@@ -5134,9 +5481,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
 
   VkWeave wv;
+  /* (3.5.6) Neural Forge's finished frames: made the first time an armed game is shown, closed before the device */
+  std::unique_ptr<forgesink::Importer> forgeImporter;
+  std::unique_ptr<forgesink::Source> forgeSource;
 #ifdef HAVE_CAPTURE
-  const auto acceptedCapture = [&](const CapturedFrame &frame) {
-    if (!traceFrames && (opts.desktop || ui.esJuego != 1)) return frame_trace::Capture{};
+  const auto acceptedCapture = [&](const CapturedFrame &frame, neuralviewer::Feed feed = neuralviewer::Feed::Capture, long producer = 0) {
+    // Source changes matter even for captures omitted from the optional frame trace.
+    neuralStage.original(opts.captureUuid, {feed, frame.sequence, producer});
+    // Frame identity is also needed by presentation feedback without a trace file.
+    // A held source and repeated presentations of a generated slot are one picture.
+    if (!traceFrames && opts.desktop) return frame_trace::Capture{};
     const frame_trace::Capture identity{frame.sequence, frame.processingStartedAt};
     wv.identifyPendingCapture(identity);
     if (traceFrames) frameTrace.accept(identity);
@@ -5147,6 +5501,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      every 2 s; only with a capture that is not a game. If it fails, it is turned off for the session */
   Stretch stretch;   /* (v1.70) */
   FgVideo fgVideo;
+  guestgpu::Balance guestBalance;
+  std::map<std::string, guestgpu::Memory> guestMemory;
+  std::map<std::string, std::string> guestUuids;
   /* (3.1.4) the game's motion vectors for Weft (src/game_motion.h, capa/motion_share.h), and Fluidez › Avanzado's «Menos
      cuadros generados en giros rápidos» (`weft_motion_guard`, on unless «no»). SPATIALHUB_WEFT_MOTION=0 leaves the vectors
      out (the layer then copies none either) */
@@ -5174,16 +5531,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (2.6.17) who generates: MAKO FG's host (videos only) or Weft (weft.h), which also goes over a game when it is that game's
      model (weft_profile.h); and whether the viewer presents Weft's frames in Mailbox (fg_pacing.h) */
   FgVideo::Engine fgEngine = FgVideo::Engine::Mako;
-  bool fgOverGame = false;
+  bool fgOverGame = false, fgManualBatch = false;
+  const char *gameSyncSetting = std::getenv("SPATIALHUB_WEFT_GAME_SYNC");
+  const bool syncGames = !gameSyncSetting || std::strcmp(gameSyncSetting, "0") != 0;
+  bool pacedGame = false;
+  int weftNeuralTarget = 0;
   /* how the viewer presents Weft's frames: 0 FIFO, 1 Mailbox, 2 FIFO just in time (fg_pacing.h, JustInTime), whose clock this is */
   int fgPresent = 0;
   fgpacing::JustInTime fgJit;
   bool fgJitBroken = false;
+  double fgJitHz = 0;
   /* (2.6.17) on a CRT (a screen under 100 Hz, or a 4:3 one) Weft fills to the refresh, always: a frame for each refresh, made
      for its moment, and no multiplier (fg_pacing.h, Filler). Rodolfo: «eso siempre en CRT» */
   bool fgFill = false;
   bool fgAdaptive = false;   /* (3.0.12) Weft's «Adaptativo» target (fg_pacing.h, Adaptive), and how it presents for it */
   int fgAdaptivePresent = 0;
+  double fgLimitHz = 0;
+  bool fgAdaptiveFill = false, fgPhysicalCrt = false, fgFullSix = false;
   int fgEvery = 1;   /* filling: a frame for each refresh, or for one in two (the target chosen on a screen that is not a CRT) */
   /* a new real frame (the one that just entered the lattice), to MAKO FG or to Weft */
   /* (2.7.5) THE NEURAL PASS (neural_stage.h), first of all on a frame that has just arrived: what it makes takes the source's
@@ -5207,6 +5571,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (neuralfovea::ultrawide(aspect))
       wideFollow = is3d || neuralfovea::read(offloadKey, aspect).webcam ? neuralfovea::Head : neuralfovea::Depth;
     neuralStage.setScreen(key, wideFollow);
+    neuralStage.viewerOnly(ui.guest != guestwin::Kind::None || ui.hud.state().gpu.shield);
     neuralStage.setOutput(g_pantallaVisor, label.empty() ? g_pantallaVisor : label, offloadKey, outputPci);
     g_neuralScreenKey = key;
     if (!key.empty()) std::printf("[neural-viewer] on %s: this screen's own sections (@%s)\n", g_pantallaVisor.c_str(), key.c_str()), std::fflush(stdout);
@@ -5219,7 +5584,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (forced != -2) return forced;
     if (opts.desktop) return neuralviewer::Desktop;
     sobreJuego(ui);
-    return ui.esJuego == 1 ? (int)neuralviewer::Game : ui.esJuego == 0 ? (int)neuralviewer::Video : -1;   /* -1: not known yet, nothing runs */
+    return ui.gameRelief() ? (int)neuralviewer::Game : ui.esJuego == 0 ? (int)neuralviewer::Video : -1;   /* -1: not known yet, nothing runs */
   };
   /* the settings, and who acts inside a game (never two neural passes on one picture): with every frame and once a turn */
   auto neuralLook = [&]() -> int {
@@ -5231,10 +5596,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     static double pidAt = -10.0;
     static long gamePid = 0;
     const double t = glfwGetTime();
-    if (t - pidAt >= 1.0 || t < pidAt) pidAt = t, gamePid = depthmem::layerPid();
-    neuralStage.look(content, content == neuralviewer::Game ? (ui.appJuego.empty() ? ui.gameKey : ui.appJuego) : std::string(), gamePid, t);
+    if (ui.outsideOnly) gamePid = 0;
+    else if (t - pidAt >= 1.0 || t < pidAt) pidAt = t, gamePid = depthmem::layerPid();
+    static const bool nativeModel = [] {
+      const char *s = std::getenv("SPATIALHUB_WEFT_NATIVE_NEURAL");
+      return s && s[0] == '1';
+    }();
+    const bool withWeft = !nativeModel && !fgVideoRoto && fgVideoMult >= 2 && fgEngine == FgVideo::Engine::Weft;
+    const bool highRateVideo = withWeft && content == neuralviewer::Video && !fgOverGame;
+    // Scale only the network on the real source, before interpolation. Game
+    // pacing has narrower GPU and display requirements than this option.
+    const bool optimizeGame = withWeft && syncGames && weftNeuralTarget > 0 && fgOverGame && content == neuralviewer::Game;
+    const VkImg *source = optimizeGame ? wv.fuenteReal() : nullptr;
+    neuralStage.gameModelScale(source ? weftneural::modelScale(source->w, source->h, weftNeuralTarget) : 0.f);
+    if (!highRateVideo) neuralStage.videoModelLimit(1.0f);
+    else if (const VkImg *frame = wv.fuenteReal())
+      neuralStage.videoModelLimit(neuralviewer::videoModelLimit(frame->w, frame->h, g_hzPanel));
+    neuralStage.look(content, content == neuralviewer::Game ? (ui.effectProfile().empty() ? ui.gameKey : ui.effectProfile()) : std::string(), gamePid, t);
     const int capturedContent = kind == SourceKind::Capture && !opts.desktop ? content : -1;
-    const bool budget = neuralviewer::budgetGameOriginals(capturedContent, g_directOn, neuralStage.gameHandoff() != neuraloffload::ViewerHandoff::None);
+    const bool budget = neuralviewer::budgetGameOriginals(capturedContent, g_directOn || g_forgeSinkOn,
+                                                          neuralStage.gameHandoff() != neuraloffload::ViewerHandoff::None);
     wv.setNeuralContent(content, budget ? g_hzPanel : -1.0);
     return content;
   };
@@ -5242,9 +5623,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     const int content = neuralLook();
     return content >= 0 && wv.neuralSource(content, format);
   };
-  auto fgVideoReal = [&](VkFormat formato, frame_trace::Capture capture = {}) {
+  auto fgVideoReal = [&](VkFormat formato, frame_trace::Capture capture = {}, uint64_t directNs = 0) {
     capture.neuralEdited = neuralReal(formato);
-    if (fgVideoMult < 2 || fgVideoRoto || !(fgOverGame ? sobreJuego(ui) : seguroNoJuego(ui))) return;
+    if (fgVideoMult < 2 || fgVideoRoto || !(fgOverGame ? (sobreJuego(ui) || ui.guestGameDepth) : seguroNoJuego(ui))) return;
     std::string efg;
     const VkImg *real = wv.fuenteReal();
     /* (v1.78) with ShaderBeam by itself, room for the ones made to measure (haz::madeTimes) */
@@ -5255,7 +5636,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                          fgFill);
     const std::vector<float> made = wv.hazPuesto() && byItself && wv.hazDrive().made ? haz::madeTimes(wv.hazDrive().into, wv.hazDrive().each) : std::vector<float>();
     /* (2.7.5) over a video, a frame that is the same picture as the one before is not a real frame (fgvideo.h) */
-    fgVideo.watchRepeats(!fgOverGame && !wv.hazEncendido());
+    if (bien) {
+      fgVideo.manualBatch(fgManualBatch && made.empty() ? fgVideoMult : 0);
+      if (fgFullSix) fgVideo.refreshRate(g_hzPanel);
+    }
+    fgVideo.watchRepeats(!fgOverGame && (!wv.hazEncendido() || wv.hazAjustes().automaticTiming() ||
+                                        (wv.hazAjustes().modo == haz::Crt && haz::wholeScan(wv.hazRefrescos()))));
     /* (3.0.12) the adaptive target: the multiplier is its ceiling, the screen's refresh its target. Just in time is FIFO's pace */
     if (bien && fgEngine == FgVideo::Engine::Weft)
       fgVideo.adaptive(fgAdaptive && !fgFill, g_hzPanel, g_hzPanel, fgAdaptivePresent == 1 ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo);
@@ -5263,22 +5649,38 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (bien && fgEngine == FgVideo::Engine::Weft) {
       float steps = 0.0f;
       const gamemotion::Field *field = nullptr;
-      if (fgOverGame && !gameMotionOff) {
+      /* (3.5.6) Neural Forge's finished frames reach us 3-5 frames after the game drew them: the game's motion and depth, paired
+         by time, would belong to later frames. Weft uses its own motion meanwhile (follow-up: pair through the present map) */
+      static bool forgeWeftSaid = false;
+      if (g_forgeSinkOn && fgOverGame && !gameMotionOff && !forgeWeftSaid) {
+        forgeWeftSaid = true;
+        std::printf("[forge-sink] Weft uses its own motion while Neural Forge's frames are shown\n");
+        std::fflush(stdout);
+      }
+      if (fgOverGame && !ui.outsideOnly && !ui.guestGameDepth && !gameMotionOff && !g_forgeSinkOn) {
         const double t = glfwGetTime();
         gameMotion.poll(t, true);
         field = gameMotion.take(t, fgVideo.pace() > 0.0 ? 1.0 / fgVideo.pace() : 1.0 / 30.0, &steps);
       }
-      fgVideo.gameMotion(fgOverGame, field, steps, weftMotionGuard);
+      fgVideo.gameMotion(fgOverGame, field, steps, weftMotionGuard && fgAdaptive);
       /* (3.2.22) and that frame's depth, by the number its field carries */
       const gamedepth::Map *depth = nullptr;
-      if (fgOverGame && !gameMotionOff && weftDepthMode != 0) {
+      if (fgOverGame && !ui.outsideOnly && !ui.guestGameDepth && !g_forgeSinkOn && weftDepthMode != 0) {
         /* The direct-frame lookup also identifies the game inside a captured Gamescope window over PipeWire. */
         const int32_t owner = !opts.desktop && !wv.mediaFuente() && opts.captureUuid == directPidWindow ? capturedDepthPid : 0;
         weftDepth.poll(glfwGetTime(), weftDepthMode == 2, owner);
         int fieldsOld = 0;
         uint64_t presents = 0;
-        const uint64_t number = gameMotion.takenDepth(owner, &fieldsOld, &presents);
-        if (number && weftDepth.take(number, fieldsOld, weftDepthMap, presents)) depth = &weftDepthMap;
+        const uint64_t number = gameMotionOff ? 0 : gameMotion.takenDepth(owner, &fieldsOld, &presents);
+        if (number && weftDepth.take(number, fieldsOld, weftDepthMap, presents)) {
+          depth = &weftDepthMap;
+        } else if (!number && !field && owner && (directNs || capture.sequence)) {
+          const auto at = std::chrono::duration_cast<std::chrono::nanoseconds>(capture.received.time_since_epoch()).count();
+          const uint64_t ns = directNs ? directNs : (at > 0 ? uint64_t(at) : 0);
+          const double fps = fgVideo.pace() > 0.0 ? fgVideo.pace() : 30.0;
+          if (weftDepth.takeTimed(ns, uint64_t(1.5e9 / std::clamp(fps, 15.0, 240.0)), weftDepthMap))
+            depth = &weftDepthMap;
+        }
       }
       fgVideo.gameDepth(depth);
     }
@@ -5305,8 +5707,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
   }
   /* ODYSSEYVK_PRUEBA_ESCENAS=1 (workshop): the desktop's variant of the shader over a test source, to dump what Full 3D
-     paints (its depth view, with --fixed-map) without a desktop session */
-  wv.withScenes(opts.desktop || opts.desktopReturn || entornoOdyssey("ODYSSEYVK_PRUEBA_ESCENAS") != nullptr);
+     paints (its depth view, with --fixed-map) without a desktop session. With "media", the video that can return to the
+     desktop: both sets of pipelines, drawing with the video's */
+  const char *sceneTest = entornoOdyssey("ODYSSEYVK_PRUEBA_ESCENAS");
+  const bool likeReturn = sceneTest && std::string_view(sceneTest) == "media";
+  wv.withScenes(opts.desktop || opts.desktopReturn || sceneTest, !opts.desktop && (!sceneTest || likeReturn));
   if (hdrChosen) {
     wv.setScreenHdr(rig.panelHdr != 0);
     hdrWatch.start(opts.output.empty() ? rig.output : opts.output, rig.panelHdr);
@@ -5342,6 +5747,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   /* (v1.16) what is counted and seen without ONNX Runtime too (the [fps] log line, the stutters, the FPS box, Depth and the
      support plane): before, it lived inside the network's block and without it it did not compile */
   long long convHechas = 0;
+  [[maybe_unused]] depth_continuity::GameProbe gameProbe;
+  [[maybe_unused]] unsigned seenMissingCuts = 0;
+  [[maybe_unused]] double videoGainUntil = -1.0;
   [[maybe_unused]] long long convFallos = 0;
   [[maybe_unused]] int netRestarts = 0;         /* (3.2.40) times the network's own process was started again, and when */
   [[maybe_unused]] double netRestartAt = -1e9;
@@ -5364,6 +5772,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   [[maybe_unused]] long long cuentaFuente = 0;   /* without the network it is not read */
   bool apoyoAuto = true;      /* A manual depth change overrides the network's support plane. */
   [[maybe_unused]] int profundidadVista = ui.hud.state().depth;   /* without the network it is not read */
+  plugindepth::Observers depthObservers;
+  depthObservers.open(!ui.hud.state().sin3D);
   // A flat capture only needs depth while an active effect or a preview reads it.
   const bool esShaderHub = !opts.desktop && ui.hud.state().pastilla2D;
   ui.serviceGuide = std::getenv("ODYSSEYVK_MAIN_HUB_GUIDE") != nullptr;
@@ -5387,6 +5797,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       std::fflush(stdout);
     }
     ui.extraInfo = idioma::tr("sin conversor de vídeo normal: se ve en 2D plano"), ui.extraHasta = glfwGetTime() + 10.0;
+#ifdef HAVE_ORT
+    /* (3.6.28) ONNX Runtime is opened at run time (ort_runtime.h): when it is the library that is not there, or one older
+       than this program, that is what is told, since downloading a network would not bring the converter back */
+    switch (DepthNet::runtime()) {
+      case DepthNet::Runtime::Missing: ui.extraInfo = idioma::tr("falta ONNX Runtime: el vídeo normal se ve en 2D plano"); break;
+      case DepthNet::Runtime::TooOld: ui.extraInfo = idioma::tr("ONNX Runtime desactualizado: el vídeo normal se ve en 2D plano"); break;
+      default: break;
+    }
+#endif
   };
 #ifdef HAVE_ORT
   DepthNet red;
@@ -5524,6 +5943,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        ocupado = false;
      }
      void bucle() {
+       std::vector<uint8_t> asEstimated;
        for (;;) {
          Trabajo t;
          {
@@ -5541,8 +5961,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          std::vector<uint8_t> mk, sal;
          int gw = 0, gh = 0, sLado = 0;
          if (ok) t.red->rejillaSaliencia(sal, sLado);   /* 4 KB: it is always copied, it is only uploaded if it is being looked at */
-         const std::vector<uint8_t> asEstimated = ok && t.red->usandoJuego() ? m : std::vector<uint8_t>{};   /* before signs, HUD and other layers */
-        const int nFoto = t.red->size();
+         // Only the still-image fine map needs an unmodified copy. Regular
+         // moving frames never compare the map with its pre-overlay values.
+         const int nFoto = t.red->size();
+         const uint8_t *fine = nullptr;
+         int fw = 0, fh = 0;
+         const bool hasFine = ok && g_cantosFinos && t.red->usandoJuego() &&
+                              m.size() == size_t(nFoto) * nFoto && t.copia.size() >= m.size() * 4 &&
+                              t.red->fineMap(&fine, &fw, &fh);
+         if (hasFine) asEstimated = m;
          const bool foto = ok && m.size() == (size_t)nFoto * nFoto && t.copia.size() >= m.size() * 4 && g_fotoMapa.exchange(false);
          if (foto) guardaFoto("crudo.pgm", m.data(), nFoto, 1), guardaFoto("guia.ppm", t.copia.data(), nFoto, 4);
          /* (v1.33) With the game's own depth, without the signs' detector: that depth is exact and the HUD carries its
@@ -5561,9 +5988,41 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               that crosses the cut stays still and stays resting, and the rest stops being still and leaves by itself within
               two maps. */
            frac = anclarTexto(t.copia.data(), t.sz, t.sz, m, t.red->autoPlane(), 8, &mk, &gw, &gh, &memoriaTexto,
-                              t.juego, t.red->sinRed() != 0 && !t.red->usandoJuego());
+                              t.juego, t.red->sinRed() != 0 && !t.red->usandoJuego() && !t.red->menuActive());
          }
          if (foto) guardaFoto("rotulos.pgm", m.data(), nFoto, 1);
+         /* (3.0.16) THE SCENE UNDER A MENU. The game's depth is the 3D scene's, drawn before the interface: a card or a
+            menu over the scene covers it in the picture but not in the depth, and what is behind the card pushed the card
+            forward in its shape. MEASURED with NINJA GAIDEN 2 Black's item card (7 Dec): Ryu and the creature under the
+            card's bottom half were an irregular near patch on the parchment, next to «Detalles». A near blob whose depth
+            steps have no colour edge in this same frame's copy goes back to the surface around it (covered_depth.h).
+            ODYSSEYVK_COVERED_DEPTH=0 leaves the game's depth as it comes */
+         static const bool kCovered = [] {
+           const char *e = entornoOdyssey("ODYSSEYVK_COVERED_DEPTH");
+           return !(e && e[0] == '0');
+         }();
+         if (ok && t.juego && t.red->usandoJuego() && kCovered && m.size() == (size_t)t.red->size() * t.red->size() &&
+             t.copia.size() >= m.size() * 4) {
+           const covered_depth::Result cr =
+               covered_depth::flattenHidden(m, t.red->size(), t.copia.data(), 4, {}, &coveredMemory);
+           const double ahoraS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+           const bool some = cr.share >= 0.005f;
+           if (some != coveredLogged || (some && ahoraS - coveredLogAt > 10.0)) {
+             if (some)
+               std::printf("[covered] %.1f%% of the game's depth is not in the picture (%d of %d near blobs, the least "
+                           "seen at %.0f%%): it goes back to the surface around it\n",
+                           cr.share * 100.0f, cr.hidden, cr.blobs, cr.worstSupport * 100.0f);
+             else
+               std::printf("[covered] the game's depth is all in the picture again\n");
+             std::fflush(stdout);
+             coveredLogged = some;
+             coveredLogAt = ahoraS;
+           }
+         } else if (!coveredMemory.weight.empty()) {
+           coveredMemory = covered_depth::Memory{};
+         }
+         // Apply screen-space overlays last. Hidden-scene cleanup must never
+         // interpret a flattened HUD patch as a piece of scene geometry.
          /* (v1.13, phase 3c) the game's HUD, with its exact mask (the layer reads the image where the game draws it): to
             the screen's plane, like a sign. Without it (another game, ODYSSEYVK_HUD=0) nothing changes */
          /* `hud_plano = no` in serve.conf (ODYSSEYVK_HUD_PLANO=0): the HUD keeps the relief of what it has behind */
@@ -5595,36 +6054,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            }
            if (!zs.empty()) aplanarZonas(m, t.red->size(), t.red->autoPlane(), zs);
          }
-         /* (3.0.16) THE SCENE UNDER A MENU. The game's depth is the 3D scene's, drawn before the interface: a card or a
-            menu over the scene covers it in the picture but not in the depth, and what is behind the card pushed the card
-            forward in its shape. MEASURED with NINJA GAIDEN 2 Black's item card (7 Dec): Ryu and the creature under the
-            card's bottom half were an irregular near patch on the parchment, next to «Detalles». A near blob whose depth
-            steps have no colour edge in this same frame's copy goes back to the surface around it (covered_depth.h).
-            ODYSSEYVK_COVERED_DEPTH=0 leaves the game's depth as it comes */
-         static const bool kCovered = [] {
-           const char *e = entornoOdyssey("ODYSSEYVK_COVERED_DEPTH");
-           return !(e && e[0] == '0');
-         }();
-         if (ok && t.juego && t.red->usandoJuego() && kCovered && m.size() == (size_t)t.red->size() * t.red->size() &&
-             t.copia.size() >= m.size() * 4) {
-           const covered_depth::Result cr =
-               covered_depth::flattenHidden(m, t.red->size(), t.copia.data(), 4, {}, &coveredMemory);
-           const double ahoraS = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-           const bool some = cr.share >= 0.005f;
-           if (some != coveredLogged || (some && ahoraS - coveredLogAt > 10.0)) {
-             if (some)
-               std::printf("[covered] %.1f%% of the game's depth is not in the picture (%d of %d near blobs, the least "
-                           "seen at %.0f%%): it goes back to the surface around it\n",
-                           cr.share * 100.0f, cr.hidden, cr.blobs, cr.worstSupport * 100.0f);
-             else
-               std::printf("[covered] the game's depth is all in the picture again\n");
-             std::fflush(stdout);
-             coveredLogged = some;
-             coveredLogAt = ahoraS;
-           }
-         } else if (!coveredMemory.weight.empty()) {
-           coveredMemory = covered_depth::Memory{};
-         }
          if (foto) {
            guardaFoto("mapa.pgm", m.data(), nFoto, 1);
            std::printf("[foto] el mapa de ahora, guardado en %s (%d x %d, %s, rotulos %.1f %%)\n", rutaEstadoOdyssey("foto-mapa").c_str(), nFoto,
@@ -5632,16 +6061,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            std::fflush(stdout);
          }
          /* and the per-eye distribution with the holes filled (before, the drawing thread did it) */
-         std::vector<uint8_t> rg;
+         // The viewer uploads this guide after collecting the completed job
+         // and before submitting another. Keep its storage and overwrite all
+         // bytes, avoiding a fresh allocation and zero fill on every map.
+         auto &rg = mapaRG;
          int rw = 0, rh = 0;
          if (ok) {
            const int n = t.red->size();
            const size_t plano = (size_t)n * (size_t)n;
-           const uint8_t *fine = nullptr;
-           int fw = 0, fh = 0;
            rw = rh = n;
-           if (m.size() == plano && asEstimated.size() == plano && g_cantosFinos && t.copia.size() >= plano * 4 &&
-               t.red->fineMap(&fine, &fw, &fh)) {
+           if (hasFine && m.size() == plano && asEstimated.size() == plano) {
              /* (v1.43) the game's depth with more points, with the colours of the small copy between points; where the signs,
                 the HUD or another layer changed the map, the map's */
              rw = fw, rh = fh;
@@ -5672,12 +6101,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                 point). The shader compares the current pixel with THESE colours to decide on which side of the edge it
                 falls: see afinar() in weave.frag. */
              rg.resize(plano * 4);
-             for (size_t i = 0; i < plano; i++) {
-               rg[4 * i] = m[i];
-               rg[4 * i + 1] = t.copia[4 * i];
-               rg[4 * i + 2] = t.copia[4 * i + 1];
-               rg[4 * i + 3] = t.copia[4 * i + 2];
-             }
+             depth_guide::pack(m.data(), t.copia.data(), rg.data(), plano);
            } else if (m.size() == plano) {
              rg.resize(plano * 2);
              if (hoyosActivo() && !g_cantosFinos) {
@@ -5686,14 +6110,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              } else {
                for (size_t i = 0; i < plano; i++) rg[2 * i] = rg[2 * i + 1] = m[i];
              }
-           }
-         }
+           } else rg.clear();
+         } else rg.clear();
          {
            std::lock_guard<std::mutex> g(candado);
+           // The input remains independent of the viewer's last small image.
+           // Return this allocation to the producer for its next snapshot.
+           trabajo.copia.swap(t.copia);
            mascara = std::move(mk), mw = gw, mh = gh, textoFrac = frac;
            saliencia = std::move(sal), salLado = sLado;
-           mapaRG = std::move(rg);
-          rgW = rw, rgH = rh;
+           rgW = rw, rgH = rh;
            mapa = ok ? std::move(m) : std::vector<uint8_t>{};
            error = ok ? std::string() : e;
            ms = t.red->lastMs();
@@ -5729,7 +6155,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      /* 0 = still working, 1 = map ready (in `fuera`), -1 = failure (in `errFuera`) */
      int recoger(std::vector<uint8_t> &fuera, float &msFuera, std::string &errFuera,
                  std::vector<uint8_t> *masc = nullptr, int *mw = nullptr, int *mh = nullptr,
-                 float *frac = nullptr, std::vector<uint8_t> *rgFuera = nullptr,
+                 float *frac = nullptr,
                  std::vector<uint8_t> *salFuera = nullptr, int *salLadoFuera = nullptr, int *rgWOut = nullptr, int *rgHOut = nullptr) {
        if (!ocupado)
          return 0;
@@ -5743,8 +6169,6 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          return -1;
        }
        fuera.swap(mapa);
-       if (rgFuera)
-         rgFuera->swap(mapaRG);
        if (rgWOut) *rgWOut = rgW, *rgHOut = rgH;
        if (masc)
          masc->swap(mascara);
@@ -5756,9 +6180,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
    uint64_t gameGuideProfile = 1;
    game_depth::GuideCapture readyGuide, submittedGuide;
    const auto currentGameView = [&]() -> game_depth::GuideCapture {
-     if (opts.desktop || wv.mediaFuente() || ui.esJuego != 1 || ui.oemOn || red.sinRed() || !red.gameDepthWanted() ||
+     if (opts.desktop || wv.mediaFuente() || ui.esJuego != 1 || ui.outsideOnly || ui.oemOn || red.sinRed() || !red.gameDepthWanted() ||
          gameDepthMode() != GameDepth::kNow) return {};
-     return {{wv.fuenteAncho(), wv.fuenteAlto()}, fuenteJuego(), gameGuideProfile};
+     game_depth::GuideCapture view{{wv.fuenteAncho(), wv.fuenteAlto()}, fuenteJuego(), gameGuideProfile};
+     if (g_forgeSinkOn)   /* (3.5.6) */
+       view.sourcePresent = g_forgeSourcePresent, view.sourceW = g_forgeSourceW, view.sourceH = g_forgeSourceH,
+       view.sourceArrivedNs = g_forgeSourceArrivedNs;
+     return view;
    };
   /* The two networks of button 1 / 2: the one the service sends (--model) and the other (--alt-model). What does not come by
      flag is filled in by convention if the file is in its folder. */
@@ -5783,7 +6211,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     modeloActivo = ui.rutaRed[2];
   /* (v1.16) with a video, the video network if the service sends it (Rodolfo: «can we try this for videos only?»). If it
      does not open (on the CPU, or without room on the card), arrancarRed goes on with the usual one */
-  if (!opts.modeloVideo.empty() && fileExists(opts.modeloVideo) && !sobreJuego(ui)) {
+  // Resolve the VM profile before selecting a video model.
+  const bool videoModelThere = !opts.modeloVideo.empty() && fileExists(opts.modeloVideo);
+  const bool videoModelOverGame = videoModelThere && sobreJuego(ui);
+  if (videoModelThere && guestwin::videoModelAllowed(videoModelOverGame, ui.guest, ui.guestVideo)) {
     std::printf("[conversor] con un video: la red de video (%s); si no abre, la de siempre\n", opts.modeloVideo.c_str());
     std::fflush(stdout);
     modeloActivo = opts.modeloVideo;
@@ -6141,6 +6572,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     float focusPlane() const { return 0.5f; }
     float autoPlane() const { return 0.5f; }
     void setBalance(float) {}
+    void setProviderLease(const std::string &) {}
     void setUsarJuego(bool) {}   /* (2.0) the game's own depth is the layer's, not the network's: nothing to say to it */
   } red;
   constexpr double exParalaje = 1.0;
@@ -6154,6 +6586,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   int intentosCamara = 0;
   double ultimoIntentoCamara = 0.0;
   double camaraPedidaEn = -1.0;   /* glfwGetTime() of the first request: how long the camera took, for the log */
+  /* (3.6.28) the tracker is in a module opened at run time (track_module.h). Without it the camera is not asked for at all: the
+     weave keeps the pose it has without tracking, the screen says why once and the panel's calibration is told too */
+  if (opts.track) {
+    std::string why;
+    if (trackmodule::state(&why) != trackmodule::State::Ready) {
+      std::fprintf(stderr, "[rastreo] no arranco: %s\n", why.c_str());
+      std::fflush(stderr);
+      opts.track = false;
+      headcal::markCamera("no-tracker");
+      ui.extraInfo = idioma::tr("sin seguimiento de la cabeza: reinstala o actualiza SpatialHub"), ui.extraHasta = glfwGetTime() + 15.0;
+    }
+  }
   g_camaraPedida = opts.track;   /* it is noted even if opening it fails: it is the sign for `ctl camera-preview` to yield */
   if (opts.track) {
     fo.device = opts.trackDevice;
@@ -6227,6 +6671,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      serve.conf (the panel's setting) or ODYSSEYVK_SIN_ANIMACIONES=1 remove them */
   {
     const auto conf = ajuste::leerServeConf();
+    ui.motionSettings.update(conf);
     const auto an = conf.find("animaciones");
     ui.hud.animaciones(!(an != conf.end() && an->second == "no") && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
   }
@@ -6362,7 +6807,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 
   double t0 = glfwGetTime(), clock = t0, lastPoll = 0.0, ultimoAviso = 0.0, ultimoRastreo = 0.0;
 #ifdef HAVE_OPENCV
-  EyePose desktopMotionPose, headBeforeRelock;
+  guestwin::Parallax guestMotion;
+  parallaxaxes::Motion sceneMotion;
+  double guestMotionAt = -1;
+  enum class MotionSource { None, Desktop, GuestGame, GuestVideo, Game, Video };
+  MotionSource motionSource = MotionSource::None;
+  EyePose measuredMotionPose, headBeforeRelock, lensBeforeRelock;
   long long seenRelocks = 0;
   double headRelockAt = -1.0;
 #ifdef HAVE_CAPTURE
@@ -6380,12 +6830,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   double capturePathLoggedAt = t0;
   double captureReadAgeTotal = 0.0, captureReadAgeMax = 0.0;
   uint64_t captureReads = 0;
+  /* (3.5.14) the loop's turns, and from a source frame's arrival (the capture's PipeWire thread, or the game's present for the
+     direct frames) to the present call that first shows it */
+  uint64_t loopTurns = 0, loopTurnsAtLog = 0;
+  loopwait::Delays pickupSubmitted;
+  frame_trace::Time pickupArrival{};
+  uint64_t idleSleeps = 0, idleWoken = 0, idleShort = 0;   /* the turns that slept, those a frame woke, those cut short */
+  /* (3.5.14) Full 3D: from the desktop's map being painted (its own thread) to the turn that takes it, and the sleeps it woke */
+  loopwait::Delays deskMapPickup;
+  uint64_t idleDeskWoken = 0;
   auto logCapturePath = [&](bool output, double now) {
     if (now <= capturePathLoggedAt) return;
     const auto counts = cap.bufferCounts();
     const double seconds = now - capturePathLoggedAt;
     std::printf("[capture path] %s: %.1f PipeWire buffers/s, %.1f usable/s, %llu invalid, %llu unchanged, %llu memory drops in %.2f s"
-                " | %llu DMA-BUF descriptor reuses, %.1f MiB/s copied, read delay %.2f/%.2f ms (mean/max, %llu reads)\n",
+                " | %llu DMA-BUF descriptor reuses, %.1f MiB/s copied, read delay %.2f/%.2f ms (mean/max, %llu reads)"
+                " | %.0f loop turns/s (%.0f slept, %.0f woken by a frame, %.0f cut short), submitted %.2f/%.2f/%.2f ms after arrival"
+                " (mean/p99/max, %llu frames)\n",
                 output ? "monitor" : "window", (double)(counts.received - captureBuffersAtLog.received) / seconds,
                 (double)(counts.usable - captureBuffersAtLog.usable) / seconds,
                 (unsigned long long)(counts.invalid - captureBuffersAtLog.invalid),
@@ -6394,11 +6855,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                 (unsigned long long)(counts.dmaBufReuses - captureBuffersAtLog.dmaBufReuses),
                 (counts.memoryBytesCopied - captureBuffersAtLog.memoryBytesCopied) / (seconds * 1048576.0),
                 captureReads ? captureReadAgeTotal / captureReads : 0.0, captureReadAgeMax,
-                (unsigned long long)captureReads);
+                (unsigned long long)captureReads, (double)(loopTurns - loopTurnsAtLog) / seconds, (double)idleSleeps / seconds,
+                (double)idleWoken / seconds, (double)idleShort / seconds, pickupSubmitted.mean(),
+                pickupSubmitted.percentile(0.99), pickupSubmitted.most(), (unsigned long long)pickupSubmitted.count());
+    if (opts.desktop)
+      std::printf("[capture path] desktop map: taken %.2f/%.2f/%.2f ms after it was painted (mean/p99/max, %llu maps), %.0f sleeps/s woken by it\n",
+                  deskMapPickup.mean(), deskMapPickup.percentile(0.99), deskMapPickup.most(),
+                  (unsigned long long)deskMapPickup.count(), (double)idleDeskWoken / seconds);
+    deskMapPickup.reset();
+    idleDeskWoken = 0;
     captureBuffersAtLog = counts;
     capturePathLoggedAt = now;
     captureReadAgeTotal = captureReadAgeMax = 0.0;
     captureReads = 0;
+    loopTurnsAtLog = loopTurns;
+    idleSleeps = idleWoken = idleShort = 0;
+    pickupSubmitted.reset();
   };
 #endif
   /* The hub's global shortcuts (v0.75, atajos.h): so that Ctrl+Shift+1..8 and F1 arrive even if the video or the game has
@@ -6437,6 +6909,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
      size and output. */
   bool apartado = false;      /* the compositor has us out of the way */
   bool panelApagado = false;  /* we already gave the panel back to 2D while we were aside */
+  videopause::Window browserWindow;
   bool elHubDiceOculto = false;
   double desdeApartado = 0.0, ultimoChequeoVentana = 0.0;
   rig.esperar();
@@ -6479,6 +6952,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
   };
   double windowSampleAt = -1.0, checkVideoStackAt = 0.0, monitorFrameAt = -1.0, monitorSampleAt = -1.0;
+  long weftAtSample = -1;
   uint64_t windowCountAtSample = 0, monitorCountAtSample = 0, monitorFramesUsed = 0;
   bool monitorRejected = false, askedViewerExclusion = false;
   bool gameCaptureRecovery = false;
@@ -6520,10 +6994,27 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (windowSampleAt < 0.0) {
       windowSampleAt = now;
       windowCountAtSample = cap.frameCount();
+      weftAtSample = fgFullSix ? fgVideo.reales() : -1;
       checkVideoStackAt = now;
     }
     if (monitorRejected || (!gameCaptureRecovery && now - windowSampleAt < 5.0) || now < checkVideoStackAt) return;
     checkVideoStackAt = now + 0.25;
+    // Changing streams twice around the video menu cost ~630 ms each
+    // time even with a healthy 71 fps window. Stay on the narrow capture
+    // while it delivers, without skipping any monitor visibility checks.
+    if (!monitorVideo && !gameCaptureRecovery && !fgOverGame && fgVideoMult >= 2) {
+      const uint64_t frames = cap.frameCount();
+      const double rate = frames >= windowCountAtSample ? double(frames - windowCountAtSample) / (now - windowSampleAt) : 0.0;
+      const double accepted = fgFullSix && weftAtSample >= 0 && fgVideo.reales() >= weftAtSample
+                              ? double(fgVideo.reales()-weftAtSample) / (now-windowSampleAt) : 0.0;
+      if (capture_cadence::keepVideoWindow(fgVideo.abierto() && fgEngine == FgVideo::Engine::Weft,
+                                           monitorVideoEnv && monitorVideoEnv[0] == '1', g_hzPanel, rate, accepted)) {
+        windowSampleAt = now;
+        windowCountAtSample = frames;
+        weftAtSample = fgFullSix ? fgVideo.reales() : -1;
+        return;
+      }
+    }
     bool viewerExcluded = false;
     for (const auto &own : ui.wm.windows()) {
       if (own.pid != static_cast<uint32_t>(::getpid()) ||
@@ -6591,6 +7082,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     returnAt = glfwGetTime();
     resetGameGuide(ui);
     opts.desktop = true;
+    wv.drawDesktop(true);
     ui.managedVideo = ui.closingVideoPill = false;
     ui.videoBackSource.clear();
     ui.videoGuidePreference.reset();
@@ -6606,6 +7098,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     ui.youtubeStrength = 0;
     ui.exitVideo = false;
     ui.esJuego = -1;
+    ui.guest = guestwin::Kind::None;
+    ui.guestGameDepth = ui.guestVideo = false;
+    ui.guestViewLease.clear();
+    ui.guestSteam.clear();
+    ui.guestKey.clear();
+    guestMotion = {};
+    sceneMotion = {};
+    guestMotionAt = -1;
+    ui.guestRenderPci.clear();
+    ui.providerLease.clear();
     ui.appJuego.clear();
     ui.peli = ui.peliHz = false;
     g_cadencia = {};
@@ -6691,7 +7193,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       return false;
     }
     const std::string appId = strLower(source.appId);
-    const bool gameOrPlayer = ui.esJuego == 1 || pareceReproductor(appId);
+    const bool gameOrPlayer = ui.gameRelief() || ui.guestVideo || pareceReproductor(appId);
     if (gameOrPlayer || !pareceNavegador(appId) || source.title.empty()) {
       playback.follow({});
       return gameOrPlayer;
@@ -6741,9 +7243,20 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
   ScreenFeedback screenFeedback;
+  desktopsync::Control desktopSync;
+  const auto syncRequest = desktopsync::setting(std::getenv("SPATIALHUB_DESKTOP_SYNC"));
+  VkPhysicalDeviceProperties syncDevice{};
+  if (syncGames || syncRequest != desktopsync::Mode::Normal) vkGetPhysicalDeviceProperties(dev.phys(), &syncDevice);
+  auto syncMode = desktopsync::Mode::Normal;
   if (ui.region.surf) screenFeedback.open(glfwGetWaylandDisplay(), ui.region.surf);
   bool trackingOutput = false, trackingWeft = false, trackingBeam = false;
+  int trackingVideo = 0;  // 0 off, 1 original video, 2 frame generation
 #endif
+  haz::OutputScan scan;
+  haz::ScanProtection scanProtection;
+  haz::AutoBfi bfiControl;
+  int bfiScans = 1;
+  bool bfiVideoFifo = false;
   // A GLFW monitor handle becomes invalid as soon as its output disappears.
   const auto outputConnected = [&] {
     int count = 0;
@@ -6790,10 +7303,175 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
     return true;
   };
+#ifdef HAVE_CAPTURE
+  /* (3.5.14) The compositor's card for the cross-card gate of captured DMA-BUF frames, asked off the render loop:
+     compositorCard() may connect to Wayland and wait up to 1 s. Until it answers, frames are imported as before. A card the
+     compositor reported is looked at again every 2 s (KWin moves only when its card disappears); a boot_vga guess or nothing
+     is not asked for again, since only the compositor's own word makes a frame foreign (compositor_card.h, drawnElsewhere) */
+  struct CompositorWatch {
+    compositorcard::Card card;
+    std::future<compositorcard::Card> pending;
+    double askedAt = -10.0;
+    bool answered = false;
+    void poll(double now) {
+      if (pending.valid()) {
+        if (pending.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        card = pending.get(), answered = true;
+        return;
+      }
+      if (answered && (card.source != compositorcard::Source::Wayland || (now >= askedAt && now - askedAt < 2.0))) return;
+      askedAt = now;
+      try {
+        pending = std::async(std::launch::async, [] { return compositorcard::compositorCard(); });
+      } catch (const std::exception &) {
+        card = {}, answered = true;   /* no thread: the import is tried, and twelve failures still go to memory */
+      }
+    }
+  } compositorWatch;
+  if (kind == SourceKind::Capture) compositorWatch.poll(glfwGetTime());
+#endif
   bool desktopWaitBeforeCapture = false;
+  bool desktopMailbox = false;
+  const char *sessionDesktop = std::getenv("XDG_CURRENT_DESKTOP");
+  const bool kwinSession = std::getenv("WAYLAND_DISPLAY") && sessionDesktop && std::strstr(sessionDesktop, "KDE");
+  /* (3.5.14) a turn that draws nothing sleeps here (loop_wait.h): on the capture's wakeup, and no later than what the turn
+     knows is due or than `most` */
+  loopwait::Turn idleTurn;
+  /* (3.5.14) Full 3D: the next turn takes a map the desktop's session paints (the moving wallpaper's gate is open). The map and
+     the reveal strips come from the session's threads, which wake the sleep too (desk_session.h, wakeFd) */
+  [[maybe_unused]] bool deskMapTakes = false;
+  /* (3.6.2) the sockets of the sources that bring their own frames, Neural Forge's finished frames and a Guesthouse VM's
+     mirror: a message on them (a frame, a ring, the pointer) ends the sleep too. Each is set only by a turn that read its
+     socket, so a socket nobody reads this turn never keeps the sleep from starting; -1 = none */
+  int forgeWakeFd = -1, guestWakeFd = -1;
+  const auto sleepIdle = [&](const loopwait::Turn &turn, double most) {
+    pollfd fds[4] = {{-1, POLLIN, 0}, {-1, POLLIN, 0}, {forgeWakeFd, POLLIN, 0}, {guestWakeFd, POLLIN, 0}};
+#ifdef HAVE_CAPTURE
+    if (kind == SourceKind::Capture && haveCap) {
+      cap.drainWake();
+      if (cap.currentFrameCount() != turn.seen) return;   /* published after this turn looked: round at once */
+      fds[0].fd = cap.wakeFd();
+    }
+    if (opts.desktop) {
+      desk.drainWake();
+      if (deskMapTakes && desk.fresh()) return;   /* painted after this turn took the last one: round at once */
+      fds[1].fd = desk.wakeFd();
+    }
+#endif
+    const double s = loopwait::seconds(glfwGetTime(), turn, most);
+#ifdef HAVE_CAPTURE
+    idleSleeps++, idleShort += s < most ? 1 : 0;
+    if (loopwait::sleep(fds, 4, s)) {
+      if (fds[0].revents || fds[2].revents || fds[3].revents) idleWoken++;
+      if (fds[1].revents) idleDeskWoken++;
+    }
+#else
+    loopwait::sleep(fds, 4, s);
+#endif
+  };
+  std::string activeProvider;
+  double nextProviderView = 0;
+  uint32_t providerColor = 0;
+  double shieldAt = -10.0;
+  std::string shieldApp;
+  bool profileShield = false;
   while (!glfwWindowShouldClose(win) && !ui.quit) {
+    // Resolve protection before processing input, saved modes or any frame
+    // source. Recheck the profile even if there is only one GPU.
+    if (!opts.desktop && ui.esJuego < 0) sobreJuego(ui);
+    const double checkTime = glfwGetTime();
+#ifdef HAVE_CAPTURE
+    if (opts.desktop && desktopPresented && !gTerm)
+      smokeDesktop.tick(progressChannel.get(), checkTime, !deskMediaLocked && !glfwGetWindowAttrib(win, GLFW_ICONIFIED));
+#endif
+    std::string appForGuard = ui.effectProfile();
+    if (appForGuard.empty() && opts.recordarApp.rfind("steam_app_", 0) == 0)
+      appForGuard = opts.recordarApp.substr(10);
+    if (appForGuard.empty() && ui.esJuego == 1) appForGuard = ui.gameKey;
+    if (appForGuard != shieldApp || checkTime - shieldAt >= 1.0 || checkTime < shieldAt) {
+      shieldAt = checkTime;
+      shieldApp = appForGuard;
+      profileShield = !opts.desktop && !shieldApp.empty() && integ::effectsViewerOnly(integ::cargar(), shieldApp);
+    }
+    const bool useProvider = ui.guestGameDepth && !profileShield && !ui.providerLease.empty();
+    if (useProvider ? ui.providerLease != activeProvider : !activeProvider.empty()) {
+      activeProvider = useProvider ? ui.providerLease : std::string();
+      red.setProviderLease(activeProvider);
+      nextProviderView = 0;
+    }
+    const auto &viewLease = ui.guestViewLease.empty() ? activeProvider : ui.guestViewLease;
+    if (!viewLease.empty()) {
+      const auto colors = ui.hud.providerColors();
+      const auto rgb = colors[0];
+      if (checkTime >= nextProviderView || providerColor != rgb) {
+        const auto tick = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto &state = ui.hud.state();
+        providerdepth::Input::publishView(viewLease, {state.sin3D || state.pastilla2D, rgb, uint64_t(tick), colors[1], colors[2]});
+        nextProviderView = checkTime + 0.75;
+        providerColor = rgb;
+      }
+    }
+    bool platformAllows = true;
+    ui.outsideOnly = viewerguard::outside(profileShield, ui.guest != guestwin::Kind::None, platformAllows);
+    auto &frameMenu = ui.hud.state().fg;
+    if (frameMenu.outsideOnly != ui.outsideOnly) {
+      frameMenu.outsideOnly = ui.outsideOnly;
+      ui.inputChanged = true;
+      g_fgVideoMirarYa = true;
+      if (ui.outsideOnly) {
+        frameMenu.scope = frameMenu.pendingWhy = 0;
+        frameMenu.mako = frameMenu.enJuego = false;
+        if (!frameMenu.video && !frameMenu.weftKey().empty()) leerFg(frameMenu);
+      }
+    }
+    neuralStage.viewerOnly(ui.outsideOnly);
+    if (ui.outsideOnly) {
+      viewerguard::suppressGameDepth(ui);
+#ifdef HAVE_ORT
+      red.setPermitirJuego(false);
+#endif
+    }
+    idleTurn = loopwait::Turn{};
+    forgeWakeFd = guestWakeFd = -1;
+#ifdef HAVE_CAPTURE
+    deskMapTakes = false;
+    ++loopTurns;
+#endif
     wv.pollCaptureCopies();
-    if (desktopWaitBeforeCapture && opts.desktop && !gTerm && wv.fuenteReal()) wv.acquireDesktopImage();
+    bool acquireDesktopEarly = desktopWaitBeforeCapture;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+    const bool syncGame = syncGames && !opts.desktop && kwinSession && !ui.peli && !ui.outsideOnly &&
+        !ui.guestGameDepth && !fgVideoRoto && fgOverGame && fgVideo.abierto() && screenFeedback.available() &&
+        weftgamesync::eligible(fgVideo.engine() == FgVideo::Engine::Weft, fgVideoMult, fgManualBatch, fgFill, fgAdaptive) &&
+        desktopsync::compatibleBeam(wv.hazPuesto(), wv.hazAjustes().modo == haz::Crt, wv.hazRefrescos()) &&
+        desktopsync::supported(syncDevice.vendorID, syncDevice.deviceID, wv.width(), wv.height(), hz);
+    if (syncGame != pacedGame) {
+      pacedGame = syncGame;
+      std::printf("[weft] high-refresh game pacing %s (native display output)\n", pacedGame ? "on" : "off");
+      std::fflush(stdout);
+    }
+    const bool monitorDesktop = syncRequest != desktopsync::Mode::Normal && kwinSession && opts.desktop &&
+        desktopPresented && !gTerm && !deskMediaLocked && !desktopWaitBeforeCapture && !desktopMailbox &&
+        !wv.mailbox() && !fgVideo.abierto() && wv.fuenteReal() && screenFeedback.available() &&
+        desktopsync::compatibleBeam(wv.hazPuesto(), wv.hazAjustes().modo == haz::Crt, wv.hazRefrescos()) &&
+        desktopsync::supported(syncDevice.vendorID, syncDevice.deviceID, wv.width(), wv.height(), hz) &&
+        !glfwGetWindowAttrib(win, GLFW_ICONIFIED);
+    if (monitorDesktop || syncMode != desktopsync::Mode::Normal) {
+      const auto mode = desktopSync.step(monitorDesktop ? syncRequest : desktopsync::Mode::Normal, checkTime, hz,
+                                         screenFeedback.total(), monitorDesktop ? screenFeedback.cleanSeconds(hz) : 0);
+      if (mode != syncMode) {
+        std::printf("[desktop-sync] %s at %.1f confirmed fps\n", mode == desktopsync::Mode::Early ? "early" :
+                    mode == desktopsync::Mode::Partial ? "partial" : "normal", double(screenFeedback.total()));
+        syncMode = mode;
+      }
+      if (mode == desktopsync::Mode::Early) acquireDesktopEarly = true;
+      if (mode == desktopsync::Mode::Partial) {
+        const double left = desktopsync::delay(tirPresentaUlt, glfwGetTime(), hz, ui.inputChanged);
+        if (left > 0) std::this_thread::sleep_for(std::chrono::duration<double>(left));
+      }
+    }
+#endif
+    if (acquireDesktopEarly && opts.desktop && !gTerm && wv.fuenteReal()) wv.acquireDesktopImage();
     /* (2.6.17) Weft presenting just in time (fg_pacing.h, JustInTime): the last picture is waited for until it is on screen, which
        says when the refreshes are, and the turn sleeps so that its work ends a margin before the next one. Everything below (the
        real frame, the head, the frame generated for this refresh, the weave) is taken after that sleep: as late as it can be */
@@ -6802,9 +7480,33 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* (2.6.31) stood down (the turn's work does not fit in a refresh): plain FIFO, whose turns do not wait for the picture
          before them to be on screen */
       /* (2.7.x) the picture as many presents back as the screen's own delay (a compositor's refresh: fg_pacing.h) */
-      const int shown = fgJit.standingDown() ? 0 : wv.waitPresented(fgJit.behind());
+      /* (3.6.30) a trial, off unless ODYSSEYVK_WEFT_JIT_DOWN_WAIT=N (1 to 4): stood down because the work does not fit, the
+         turn waits all the same, for the picture N presents further back than that, which leaves N pictures queued and no
+         more. In plain FIFO the queue is as long as the swapchain lets it be. MEASURED with tools/present_queue_probe.cpp
+         (RTX 4090 under KWin, 60 Hz, a Wayland window with three images as here): turns shorter than a refresh keep four
+         pictures not yet on screen, five refreshes from a turn's inputs to the screen; with N = 1, two refreshes at the
+         same pictures a second (60.0 against 59.7 with one turn in five of 1.45 refreshes), and with turns longer than a
+         refresh nothing changes. An X11 window queues one picture either way. It is not on by itself because it is not
+         measured in the viewer over a game (ODYSSEYVK_WEFT_STEPS=1): a card that is itself behind presents less with it
+         (weft_test pacing), and the screen's own delay is only learned from turns that were held, so a viewer that
+         stands down in its first second takes it as none and N counts from the last picture */
+      static const int downWait = [] {
+        const char *e = entornoOdyssey("ODYSSEYVK_WEFT_JIT_DOWN_WAIT");
+        return e && *e ? std::clamp(std::atoi(e), 0, 4) : 0;
+      }();
+      const bool down = fgJit.standingDown();
+      const bool downHeld = down && downWait > 0 && !fgJit.downForLate();
+      const int shown = !down ? wv.waitPresented(fgJit.behind()) : downHeld ? wv.waitPresented(fgJit.behind() + downWait) : 0;
       if (shown < 0) fgJit.unknown();
-      else if (shown > 0) fgJit.shown(glfwGetTime(), period, wv.presentedId());
+      else if (shown > 0 && !down) fgJit.shown(glfwGetTime(), period, wv.presentedId());
+      else if (shown > 0) fgJit.known();
+      if (static int saidHeld = -1; downHeld && fgJit.behind() + downWait != saidHeld) {
+        saidHeld = fgJit.behind() + downWait;
+        std::printf("[weft] just in time: stood down, trial (ODYSSEYVK_WEFT_JIT_DOWN_WAIT=%d): each turn waits for the picture %d presents back (the screen's own "
+                    "delay taken as %d refresh(es))\n",
+                    downWait, saidHeld, fgJit.behind());
+        std::fflush(stdout);
+      }
       if (static int saidBehind = 0; fgJit.behind() != saidBehind) {
         saidBehind = fgJit.behind();
         std::printf("[weft] just in time: the screen says a picture is shown %d refresh(es) after the one it was aimed at (a compositor's own delay, "
@@ -6867,7 +7569,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (v1.16, from Noa3's PR #2) the scaler did not confirm the 3D (on starting or on coming back to the screen): weaving
        does not go on over a panel in 2D; it leaves through the usual path, which gives the panel back and orders it off */
     if (rig.fallo()) {
-      std::printf("[sesion] el scaler no confirmo el modo 3D: se sale devolviendo el panel, la lente y el scaler\n");
+      if (rig.lensLost())
+        std::printf("[sesion] the lens board cannot be used: leaving and giving the panel and the scaler back\n");
+      else
+        std::printf("[sesion] the scaler did not confirm 3D mode: leaving and giving the panel, the lens and the scaler back\n");
       std::fflush(stdout);
       hardwareListo = false;
       break;
@@ -7092,7 +7797,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (ui.esJuego >= 0 && ui.esJuego != juegoVisto) {
         juegoVisto = ui.esJuego;
         atajos.ponerJuego(ui.esJuego >= 0);   /* (2.7.5) a video too: End and Page Up/Down are frame generation there as well */
-        if (ui.esJuego == 1) std::printf("[atajos] las de un juego: %s\n", atajos.resumen().c_str());
+        if (ui.gameRelief()) std::printf("[atajos] game shortcuts: %s\n", atajos.resumen().c_str());
       }
     }
     /* (v1.57) what a game inside gamescope does with the shape it is given (aspect.h): the bars of the image, along two lines from
@@ -7229,14 +7934,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         else playback.follow({});
 #endif
         mediaEffectsAllowed = !opts.desktop && (forzado || (allowCaptureEffects && ui.esJuego >= 0));
-        const bool esVideoEf = mediaEffectsAllowed && !forzado && ui.esJuego == 0;
+        const bool esVideoEf = mediaEffectsAllowed && !forzado && ui.esJuego == 0 && !ui.guestGameDepth;
         /* (2.7.5) the Full 3D desktop runs its own ReShade chain (effects/desktop.conf) on the whole composed frame it captures,
            before the weave and with the desktop's depth, like a game's in the viewer. Rodolfo: «sirve bien DLSS pero no los
            efectos de ReShade» (the desktop's page listed them and the viewer never loaded them) */
         const bool desktopEf = opts.desktop && !forzado;
         const std::string app = forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
                                 : desktopEf ? std::string(efectos::kDesktop)
-                                        : (esVideoEf ? std::string(efectos::kVideos) : ui.appJuego);
+                                        : (esVideoEf ? std::string(efectos::kVideos) : ui.effectProfile());
         const long long f = mediaEffectsAllowed || desktopEf ? efectos::firma(app) : 0;
         /* (v1.18) the videos' upscaling (reescala.h): its settings, the measurement of how many pixels each texel of the
            video takes and, if anything changes, the chain again. Only over a video */
@@ -7355,7 +8060,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const bool rendAhora = esShaderHub && shaderhub::rendimiento();
         /* (3.2.38) not while the game's frames come straight from the game: the effects' layer sits under ours and sees no
            present then, so the viewer applies them; back in the game as soon as the frames go through its window again */
-        const bool inGameNow = g_effectsInGame && !g_directOn && !forzado && !esVideoEf && !desktopEf;
+        const bool inGameNow = !ui.outsideOnly && !ui.guestGameDepth && g_effectsInGame && !g_directOn && !g_forgeSinkOn && !forzado && !esVideoEf && !desktopEf;   /* (3.5.6) also Neural Forge's frames */
         const int effectsSource = mediaEffectsAllowed ? 1 : desktopEf ? 2 : 0;
         if (effectsSource != juegoEf || f != firmaEf || app != appEf || (rendAhora ? 1 : 0) != rendEf || g_reescala.firma != firmaRsEf ||
             inGameNow != inGameEf || (inGameNow && g_renderEffects != renderEf)) {
@@ -7477,6 +8182,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
 #ifdef HAVE_ORT
+    if (ui.outsideOnly) ui.alternarModelo = false;
     if (ui.alternarModelo) {
       ui.alternarModelo = false;
       const bool antes = red.gameDepthWanted();
@@ -7536,10 +8242,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* `capa = ocultar|mostrar|alternar`: the same key sent through a file. It serves the case in which another window
              kept the screen's keyboard (a full-screen page that piled up on top of the viewer, a game that grabs the
              keyboard): there the key does not reach us, but we read the file just the same every tenth of a second. */
+          if (!vistazoInicial && !palabras.empty()) ui.motionSettings.update(palabras);
           const auto ordenCapa = palabras.find("capa");
           if (const auto action = palabras.find("mando_pastilla"); !vistazoInicial && !opts.desktop && action != palabras.end())
             requestControllerPill(ui, action->second);
-          if (!vistazoInicial && !opts.desktop && !esShaderHub && ui.esJuego != 1 && palabras.count("mando_formato_3d")) {
+          if (!vistazoInicial && !opts.desktop && !esShaderHub && seguroNoJuego(ui) && palabras.count("mando_formato_3d")) {
             applyHit(ui, ui.hud.state().modo3d >= 2 ? Hud::HitModoNormal : Hud::HitModoDividido);
             ui.inputChanged = true;
           }
@@ -7859,8 +8566,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           /* (v1.16) `modelo_video = RUTA|no`: the panel set or removed the video network. It is valid with a video and only
              if it arrives with the viewer running (not the one left in the file from another time) */
-          if (const auto ov = palabras.find("modelo_video"); ov != palabras.end() && !vistazoInicial && !sobreJuego(ui)) {
-            const std::string v = ov->second;
+          /* (3.5.10) the same decision as at launch: only identified videos use the video model. sobreJuego goes
+             first, as it is what fills ui.guest */
+          const auto videoWord = palabras.find("modelo_video");
+          const bool videoOrder = videoWord != palabras.end() && !vistazoInicial;
+          const bool videoOrderOverGame = videoOrder && sobreJuego(ui);
+          if (videoOrder && !videoOrderOverGame && !ui.guestVideo && ui.guest != guestwin::Kind::None) {
+            std::printf("[conversor] the vm class keeps the image depth network: the video one is not used over a virtual "
+                        "machine's screen\n");
+            std::fflush(stdout);
+          }
+          if (videoOrder && guestwin::videoModelAllowed(videoOrderOverGame, ui.guest, ui.guestVideo)) {
+            const std::string v = videoWord->second;
             const std::string normal = !opts.modelPath.empty() && !esRedDeVideo(opts.modelPath) ? opts.modelPath : ui.rutaRed[2];
             const std::string quiere = !v.empty() && strLower(v) != "no" && fileExists(v) ? v : normal;
             if (!quiere.empty() && quiere != red.modelPath()) {
@@ -7972,6 +8689,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        buffer or, without it, DLSS's), with the rules of oem.h. Its no leaves everything as it was. Off, the mode it was in.
        (v1.51) The notice comes up until it is accepted once (depthmem::oemAccepted); then it goes straight in. Asked for along
        with a source (the memory of the game), the source goes first: choosing one takes the OEM mode off */
+    // Commands and game memory can arrive after the HUD was drawn.
+    if (ui.outsideOnly) viewerguard::suppressGameDepth(ui);
     if ((ui.oemAsked || ui.oemAnswer) && !(ui.oemAsked == 1 && ui.depthSourceAsked)) {
       const int asked = ui.oemAsked;
       int answer = ui.hud.state().oemAsk ? ui.oemAnswer : 0;
@@ -8020,6 +8739,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (!ui.fromMemory) ui.hud.state().oemAsk = false;
       /* (v1.48) the choice is the game's: nothing in serve.conf */
       if (!ui.fromMemory) depthmem::store(ui.gameKey, depthmem::nameOf(src));
+      gameProbe = {};  // A manual choice cancels a pending automatic probe.
       ponerFuenteJuego(src == 3 ? 2 : 1);
       red.setUsarJuego(src != 2);
       if (!ui.fromMemory) {
@@ -8028,8 +8748,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         ui.extraHasta = glfwGetTime() + 3.0;
       }
       ui.inputChanged = true;
-      std::printf("[depth] source: %s%s\n", src == 1 ? "DLSS" : src == 2 ? "the network" : "native (the game's buffer)",
-                  ui.fromMemory ? " (what this game was left in)" : "");
+      /* (4.0) the choice, and what there is: a game's depth only comes with SpatialHub's layer sharing it (ui.layerPresent, looked at
+         once a second). MEASURED on 23 Dec 2026: «native (the game's buffer)» was logged for a game with no layer in it */
+      std::printf("[depth] source: %s%s%s\n", src == 1 ? "DLSS" : src == 2 ? "the network" : "native (the game's buffer)",
+                  ui.fromMemory ? " (what this game was left in)" : "",
+                  src != 2 && !ui.layerPresent ? " · the game shares no depth now (SpatialHub's layer is not in it, or is in for its frames alone): "
+                                                 "the network makes the map until it does"
+                                               : "");
       std::fflush(stdout);
     }
     /* (v1.12) Neural | Rendimiento from the pill, live: the converter is reopened with the same path and
@@ -8362,6 +9087,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        the mouse to reach the video is for us to leave: we turn the panel's 3D off and minimise ourselves. While we are
        aside there is no point in going on weaving frames, and on receiving the focus again everything is turned on once
        more. */
+    /* (3.5.6) not while Neural Forge hands the game's frames to this viewer (two GPUs): its window gets only the first frame of
+       each swapchain, so the user would be left with a still or blank picture while the game runs. Our bridge gives the game
+       back to its window at once; Neural Forge's sink cannot, so the viewer stays and says why */
+    if (ui.entregar && g_forgeHoldsGame) {
+      ui.entregar = false;
+      ui.extraInfo = idioma::tr("Neural Forge entrega el juego a este visor: su ventana no se actualiza, así que el visor no se aparta.");
+      ui.extraHasta = glfwGetTime() + 8.0;
+      std::printf("[pantalla] not handed over: Neural Forge hands the game's frames to this viewer and the game's window would stay still\n");
+      std::fflush(stdout);
+    }
     if (ui.entregar) {
 #ifdef HAVE_CAPTURE
       if (opts.desktop) hideDesktopMedia();
@@ -8369,6 +9104,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       ui.entregar = false;
       ui.entregada = true;
       g_direct.beat(false, g_hzPanel), g_directOn = false;   /* (3.2.38) the game goes back to its window now, not two seconds later */
+      if (forgeSource) forgeSource->pause(true), g_forgeSinkOn = false;   /* (3.5.6) Neural Forge drops at its own pool meanwhile */
       escribirEntregada();
       rig.rateOwed = !monitorHzBack(), rig.shutDown();
       glfwIconifyWindow(win);
@@ -8495,15 +9231,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       if (now - ultimoChequeoVentana >= 0.2) {
         ultimoChequeoVentana = now;
         std::string marca;
-        char estado[32] = {0};
-        double reloj = 0.0;
-        if (readSmallFile(rutaEstadoOdyssey("ventana"), marca) &&
-            std::sscanf(marca.c_str(), "%31s %lf", estado, &reloj) >= 1 && now - reloj < 5.0) {
-          marcaFresca = true;
-          elHubDiceOculto = !std::strcmp(estado, "oculta");
-        } else {
-          elHubDiceOculto = false;
-        }
+        // Hub timestamps use CLOCK_MONOTONIC. GLFW time is relative to this process.
+        const double stamp = monotonicSeconds();
+        if (readSmallFile(rutaEstadoOdyssey("ventana"), marca)) browserWindow.update(marca, stamp);
+        marcaFresca = stamp < browserWindow.validUntil;
+        elHubDiceOculto = marcaFresca && browserWindow.hidden;
       }
       /* without the hub's mark (loose viewer, without a service) we trust GLFW */
       const bool escondida = returnAt < 0.0 && (elHubDiceOculto || (!marcaFresca && glfwGetWindowAttrib(win, GLFW_ICONIFIED) != 0));
@@ -8537,7 +9269,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            unminimised going through a window for one second, the service marks the viewer hidden, and on coming back the
            viewer asked for the focus here: the game lost it again (08.117), was minimised, was taken out, went through a
            window again... three turns of 2.7 s, each one with MAKO redoing its swapchain */
-        if (ui.esJuego != 1 || ui.robando) glfwFocusWindow(win);
+        if (!ui.gameRelief() || ui.robando) glfwFocusWindow(win);
         glfwPollEvents();
         if (!outputConnected()) continue;
         int nW = 0, nH = 0;
@@ -8644,12 +9376,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         beamNeedsRefresh = false;
         tHaz = glfwGetTime();
         static const char *forzado = entornoOdyssey("ODYSSEYVK_EFECTOS_JUEGO");
-        const bool esVideoHaz = !forzado && ui.esJuego == 0;
+        const bool esVideoHaz = !forzado && ui.esJuego == 0 && !ui.guestGameDepth;
         ui.hud.state().effectsButton = mediaEffectsAllowed && !opts.noHud && kind == SourceKind::Capture;
         const bool useBeamProfile = mediaEffectsAllowed || opts.desktop;
         const std::string app = opts.desktop ? std::string(efectos::kDesktop)
                                 : forzado ? (std::string(forzado) == "todos" ? std::string() : std::string(forzado))
-                                        : (esVideoHaz ? std::string(efectos::kVideos) : ui.appJuego);
+                                        : (esVideoHaz ? std::string(efectos::kVideos) : ui.effectProfile());
         static long long firmaHaz = -2;
         static std::string lastBeamApp;
         static haz::Ajustes beamProfile;
@@ -8661,9 +9393,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         const BeamDisplay &display = effectDisplay;
         const bool variableRefresh = display.variable() || desktopRefresh == BeamRefreshPolicy::Variable;
-        const haz::Ajustes hazLeido = beamProfile.forOutput(useBeamProfile && display.defaultOn(), variableRefresh);
-        // Automatic CRT consumes one panel refresh per cycle, so it can take every generated frame.
-        g_hazPedido = mediaEffectsAllowed ? (hazLeido.puesto && !hazLeido.followsOutput() ? 1 : 0) : (ui.esJuego < 0 ? -1 : 0);
+        const haz::Ajustes hazLeido = beamProfile.forOutput(variableRefresh);
+        // Only manual CRT/BFI may require disabling an external generator.
+        g_hazPedido = mediaEffectsAllowed ? (hazLeido.puesto && !hazLeido.automaticTiming() ? 1 : 0) : (ui.esJuego < 0 ? -1 : 0);
         /* ODYSSEYVK_SHADERBEAM_HZ_PANEL=165 (workshop): the panel's Hz for the beam, to measure it in the separate
            compositor (which goes at its own) with the G90XF's arithmetic */
         static const double kHzPanelHaz = [] {
@@ -8674,7 +9406,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         g_hzPanel = hz > 0 ? (double)hz : 60.0;
         if (kHzPanelHaz > 0.0) {
           g_hzPanel = kHzPanelHaz;
-        } else if (hazLeido.puesto && hazLeido.followsOutput()) {
+        } else if (hazLeido.puesto || (ui.esJuego == 0 && !opts.desktop && !ui.peli)) {
           if (const GLFWvidmode *activeMode = glfwGetVideoMode(mon); activeMode && activeMode->refreshRate > 0)
             g_hzPanel = activeMode->refreshRate;
           if (display.hz > 0.0 && std::abs(display.hz - g_hzPanel) < 1.0) g_hzPanel = display.hz;
@@ -8686,10 +9418,75 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
 #endif
         }
-        ui.hud.state().crtAutoHz = hazLeido.puesto && hazLeido.followsOutput() ? g_hzPanel : 0.0;
-        if (wv.ponerHaz(hazLeido, g_hzPanel)) ui.inputChanged = true;
+        const bool automatic = hazLeido.puesto && hazLeido.followsOutput();
+        const bool generated = fgVideo.abierto() && fgVideoMult >= 2;
+        const bool weftVideo = generated && !fgOverGame && ui.esJuego == 0 && fgVideo.engine() == FgVideo::Engine::Weft;
+        const bool eligible = automatic && !opts.desktop && mediaEffectsAllowed && !ui.peli &&
+                              (weftVideo || (!wv.mailbox() && !(generated && (fgFill || fgAdaptive || fgPresent == 1))));
+        double arrivals = g_haz.pace.rateNow(now, 1.0);
+        if (ui.esJuego == 1 && g_gamePresentFps > 0) arrivals = std::max(arrivals, double(g_gamePresentFps));
+        double visible = generated ? g_shownPerSec : arrivals, presented = -1.0;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+        if (trackingOutput && trackingBeam && screenFeedback.total() >= 0.0f) {
+          presented = screenFeedback.total();
+          visible = screenFeedback.real() + screenFeedback.generated();
+        }
+#endif
+        // The generator's actual input is filtered for browser redraws. A
+        // source-rate change must be able to release a slower scan, too.
+        const double demand = generated ? g_realPerSec * (weftVideo ? 1 : fgVideo.multiplicador()) : arrivals;
+        const int context = ui.esJuego < 0 ? 0 : (ui.esJuego ? 100 : 10) + (generated ? fgVideo.multiplicador() : 1);
+        // CRT auto needs space for the generated pictures too. BFI keeps
+        // its separate fixed-cadence protection based on the original source.
+        const double scanDemand = weftVideo ? haz::weftDemand(g_hzPanel, demand, fgVideoMult, ui.hud.state().fg.videoObjetivo) : demand;
+        const int scans = scan.update(now, g_hzPanel, context, visible, scanDemand, presented, eligible, weftVideo, hazLeido.depura);
+        bool canBfi = false;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+        canBfi = hazLeido.puesto && hazLeido.automaticBfi() && !opts.desktop && mediaEffectsAllowed &&
+                 !ui.peli && screenFeedback.available() && g_hzPanel >= haz::AutoBfi::minPanel;
+#endif
+        // Reserve FIFO for video while this mode is selected. Switching
+        // swapchains on each probe would itself cause missed refreshes.
+        const bool fifo = canBfi && ui.esJuego == 0;
+        if (fifo != bfiVideoFifo) bfiVideoFifo = fifo, fgVideoMirado = -10.0;
+        bfiControl.configure(now, g_hzPanel, context, demand,
+                             canBfi && !wv.mailbox() && (!generated || weftVideo || (!fgFill && !fgAdaptive && fgPresent != 1)));
+        if (!hazLeido.automaticBfi() || !canBfi) bfiScans = 1;
+        if (wv.ponerHaz(hazLeido, g_hzPanel, hazLeido.automaticBfi() ? bfiScans : scans)) {
+          ui.inputChanged = true;
+          fgVideoMirado = -10.0;
+        }
+        const bool scanning = wv.hazPuesto() && hazLeido.modo == haz::Crt && wv.hazRefrescos() > 1.05f && !opts.desktop;
+        const float level = scanProtection.sample(now, g_hzPanel, scanning, presented);
+        if (!hazLeido.automaticBfi()) {
+          if (level != wv.hazModulation()) ui.inputChanged = true;
+          wv.hazSetModulation(level);
+          bfiControl = {};
+        }
+        ui.hud.state().crtAutoHz = automatic ? haz::hzReales(g_hzPanel, wv.hazRefrescos()) : 0.0;
       }
     }
+
+    if (wv.hazPuesto() && wv.hazAjustes().automaticBfi()) {
+      double clean = 0, rate = -1;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+      if (trackingBeam) {
+        clean = screenFeedback.cleanSeconds(g_hzPanel);
+        rate = screenFeedback.total();
+      }
+#endif
+      const bool playing = !opts.desktop && !ui.peli && !wv.mailbox() && mediaEffectsAllowed &&
+                           g_hazStopped < 0.0 && lastArrival > 0.0 && now - lastArrival < 0.20;
+      const int next = bfiControl.update(now, clean, rate, playing);
+      if (next != bfiScans) {
+        bfiScans = next;
+        wv.ponerHaz(wv.hazAjustes(), g_hzPanel, bfiScans);
+        fgVideoMirado = -10.0;
+        ui.inputChanged = true;
+      }
+      wv.setBfiDepth(bfiControl.depth());
+      wv.hazSetModulation(bfiScans > 1 ? bfiControl.depth() : 0.0f);
+    } else bfiControl = {};
 
     if (!(wv.hazEncendido() && wv.hazAjustes().porSiSolo()) && g_beamHz.asked && !g_peliHz.puesto) {   /* (v1.71) off: the monitor goes back to its own */
       std::string told;
@@ -8714,7 +9511,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       else if (wv.hazCuenta() != counted) lost = grid.lost(now, g_hzPanel);
       counted = wv.hazCuenta();
       /* over a game without a pace, the Hz of its settings: what there was before it went by itself */
-      const haz::Drive d = g_haz.step(now, g_hzPanel, mult, ui.esJuego == 1 ? (double)wv.hazAjustes().hz : 0.0, wv.hazBeam().at());
+      const haz::Drive d = g_haz.step(now, g_hzPanel, mult, ui.gameRelief() ? (double)wv.hazAjustes().hz : 0.0, wv.hazBeam().at());
       static std::string said;
       char line[200];
       if (d.ready && g_haz.beat.made)
@@ -8879,6 +9676,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* (v1.18) and in Movie Mode, at a fixed pace: the arriving frame is noted and taken when its clock is due (paso.h) */
       static uint64_t llegadaVista = 0;
       const uint64_t captureFrames = cap.currentFrameCount();
+      idleTurn.seen = captureFrames;
       if (g_paso.activo && captureFrames > 0 && captureFrames != lastFrameCount && captureFrames != llegadaVista) {
         llegadaVista = captureFrames;
         g_cadencia.cuadro(now), g_paso.llegada(now);
@@ -8899,7 +9697,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          taken. Only games the launcher armed have the region: for the rest this looks for a file twice a second */
       bool directOn = false;
       static bool directWasOn = false;
-      if (!opts.desktop && sobreJuego(ui)) {
+      /* (3.5.6) Neural Forge's finished frames are the chosen source this turn. Its sink leaves the game's window still after
+         that window's first frame, and its frames come at the model's pace, so the window's stream is left alone meanwhile, as
+         with our bridge: no watchdog asking for it again, no nudges, no compose request, no switch to the monitor's stream */
+      bool forgeActs = false;
+      static bool forgeWasActing = false;
+      bool forgeShown = false;   /* (3.5.6) an armed game was shown this turn */
+      static double forgeShownAt = -10.0;
+      if (!opts.desktop && !ui.outsideOnly && sobreJuego(ui)) {
         directframes::Reader &direct = g_direct;
         static long directPid = 0;
         static double directPidAt = -10.0, directSaidAt = 0.0;
@@ -8920,7 +9725,107 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              once per second or on a window switch, before matching either shared region. */
           capturedDepthPid = directPid > 0 && (directPid == pid || gsmode::gamescopeAbove(directPid) == pid) ? (int32_t)directPid : 0;
         }
-        if (directPid > 0 && direct.open(directPid)) {
+        /* (3.5.6) NEURAL FORGE'S FINISHED FRAMES (forge_sink_source.h). Only for a game the launcher armed for them (its environment
+           names our socket in NEURAL_FORGE_SECOND_GPU_SINK); in a game with both renderers, only while the switch file says
+           Neural Forge's frames are shown. While they are the source our bridge stays idle (no beat), so our layer passes every
+           present down to Neural Forge. The bridge stays armed as the way back: when the game presents for 5 s and Neural
+           Forge's frames do not come (a swapchain its sink refuses, or Neural Forge turned off), the viewer gives up on them for
+           that game and asks for the bridge (forge_sink_choice.h); without the bridge's region the window is shown. The
+           listener stays up whatever the choice, so a switch to Neural Forge finds the connection already made */
+        static long forgeArmedPid = 0, forgeStallPid = 0;
+        static double forgeArmedAt = -10.0, forgeFramesAt = -10.0, forgeWantedSince = -1.0;
+        static bool forgeArmed = false, forgeBoth = false, forgeFramesForge = false, forgeGaveUpSaid = false;
+        static forgesink::Stall forgeStall;
+        static uint64_t forgeSerial = 0;
+        if (directPid != forgeArmedPid || now - forgeArmedAt >= 2.0 || now < forgeArmedAt) {
+          forgeArmedAt = now, forgeArmedPid = directPid;
+          const neuralingame::Loaded loaded = directPid > 0 ? neuralswitch::loadedIn(directPid) : neuralingame::Loaded{};
+          forgeArmed = loaded.sink, forgeBoth = loaded.both;
+        }
+        if (directPid != forgeStallPid) forgeStall = forgesink::Stall(), forgeStallPid = directPid, forgeGaveUpSaid = false;
+        if (forgeArmed) {
+          forgeShown = true, forgeShownAt = now;
+          if (!forgeSource) forgeImporter = forgesink::makeVkImporter(dev, wv), forgeSource = std::make_unique<forgesink::Source>(*forgeImporter);
+          forgeSource->want(true, directPid, now);
+          forgeSource->pump(now);
+          if (forgeBoth && (now - forgeFramesAt >= 0.2 || now < forgeFramesAt))
+            forgeFramesAt = now, forgeFramesForge = neuralswitch::framesFor(directPid) == neuralswitch::Frames::Forge;
+          forgesink::ChoiceIn choice;
+          choice.armed = true, choice.both = forgeBoth, choice.framesForge = forgeFramesForge;
+          choice.sinkFlowing = forgeSource->flowing(now);
+          choice.directRegionOpen = directPid > 0 && direct.open(directPid);
+          const bool forgeWanted = forgesink::forgeWanted(choice);
+          if (!forgeWanted) forgeWantedSince = -1.0;
+          else if (forgeWantedSince < 0.0) forgeWantedSince = now;
+          choice.secondsSinceWanted = forgeWantedSince < 0.0 ? 0.0 : now - forgeWantedSince;
+          forgeStall.step(now, forgeWanted, choice.sinkFlowing, choice.directRegionOpen && direct.gameAlive(directframes::nowNs()) && !direct.on());
+          choice.gaveUp = forgeStall.gaveUp();
+          if (!forgeStall.gaveUp()) forgeGaveUpSaid = false;
+          else if (!forgeGaveUpSaid) {
+            forgeGaveUpSaid = true;
+            std::printf("[forge-sink] the game presented for %.0f s without Neural Forge's finished frames (%s): its frames come through our "
+                        "bridge until the next switch to Neural Forge\n",
+                        forgesink::kForgeGiveUp, forgeSource->stateLine().c_str());
+            std::fflush(stdout);
+          }
+          const bool forgeTakes = forgesink::chooseGameFrames(choice) == forgesink::GameFrames::ForgeSink;
+          forgeActs = forgeTakes;   /* the bridge stays idle only while Neural Forge's frames are the source */
+          forgeSource->pause(!forgeTakes);
+          if (forgeActs) {
+            direct.beat(false, g_hzPanel);   /* our layer stays passive: no readerWants, every present reaches Neural Forge */
+            directSaid = -1;
+            g_directFrames.clear();
+          }
+          if (forgeTakes) lastFrameCount = captureFrames;   /* the window's own picture is not taken meanwhile */
+          forgesink::Taken taken;
+          std::string ferr;
+          const bool allowed = forgeTakes && wv.hazTomaCuadro() && tocaPaso && wv.neuralAcceptCapture();
+          const forgesink::Source::Take got = forgeSource->take(allowed, taken, ferr, now);
+          if (got == forgesink::Source::Take::Queued) {
+            CapturedFrame id{};
+            id.sequence = ++forgeSerial;
+            id.processingStartedAt = frame_trace::Clock::now() - std::chrono::duration_cast<frame_trace::Clock::duration>(
+                                                                     std::chrono::duration<double>(std::max(0.0, now - taken.receivedAt)));
+            fgVideoReal((VkFormat)taken.format, acceptedCapture(id, neuralviewer::Feed::Forge, directPid));
+            pickupArrival = id.processingStartedAt;   /* (3.6.2) the [capture path] line: from its FRAME to the present call */
+            fallosImport = 0;
+            newSource = true;
+            if (ultimoNuevo == 0.0) marcaArranque("primer cuadro capturado");
+            ultimoNuevo = lastArrival = now;
+            reintentos = 0;
+            if (g_hazStopped < 0.0) g_haz.arrived(taken.receivedAt, now, g_hzPanel);   /* ShaderBeam's pace: when the frame came */
+            g_forgeSourcePresent = taken.sourcePresent, g_forgeSourceW = (uint32_t)taken.w, g_forgeSourceH = (uint32_t)taken.h;
+            const uint64_t waitedNs = (uint64_t)(std::max(0.0, std::min(10.0, now - taken.receivedAt)) * 1e9);
+            const uint64_t takenNs = PresentMapReader::monotonicNs();
+            g_forgeSourceArrivedNs = takenNs > waitedNs ? takenNs - waitedNs : 0;
+            /* how long after the game's own present: the layer's present map has its time */
+            static PresentMapReader forgePresents;
+            if (const volatile ShPresentMapHead *map = forgePresents.open(directPid)) {
+              ShPresentEntry at{};
+              const uint64_t t = takenNs;
+              if (shPresentFind(map, taken.sourcePresent, g_forgeSourceW, g_forgeSourceH, t, 1000000000ull, &at) && t >= at.presentNs)
+                forgeSource->noteDelivery((double)(t - at.presentNs) / 1e6);
+            }
+            forgeSource->noteDepth(g_forgeDepthPaired.load(std::memory_order_relaxed), g_forgeDepthTotal.load(std::memory_order_relaxed));
+          } else if (got == forgesink::Source::Take::Failed && !importWarned) {
+            importWarned = true;
+            std::fprintf(stderr, "[forge-sink] a frame could not be copied: %s\n", ferr.c_str());
+          }
+          g_forgeSinkOn = forgeTakes && forgeSource->flowing(now);
+          g_forgeHoldsGame = forgesink::forgeHoldsGame(forgesink::chooseGameFrames(choice), forgeSource->connected());
+          g_forgeSinkFrames = forgeSource->stateLine();
+          /* (3.6.2) for a turn that sleeps (loop_wait.h): Neural Forge's socket wakes it (a FRAME, a RETIRE, a new connection),
+             and what nothing signals is looked at again soon: a frame offered whose ready value the card has not reached yet
+             or that found no free copy slot, the pools aside whose copies are polled, packets still to send */
+          forgeWakeFd = forgeSource->wakeFd();
+          if (forgeTakes && tocaPaso && forgeSource->offered()) idleTurn.offered = true;
+          if (forgeSource->owesTurn()) idleTurn.unsignalled = true;
+        } else {
+          g_forgeHoldsGame = false;
+        }
+        if (forgeActs) {
+          /* Neural Forge's frames, or its window while they do not come: never our bridge */
+        } else if (directPid > 0 && direct.open(directPid)) {
           direct.beat(true, g_hzPanel);   /* the paths that hand the screen over stop asking themselves (g_direct) */
           g_directOn = directOn = direct.on();   /* the first accepted direct frame already uses the viewer's latency budget */
           /* (3.2.38) the window's flow is not read meanwhile, but its count is kept up: when the frames go back through the
@@ -8983,7 +9888,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               const double age = double(ageNs) / 1e9;
               CapturedFrame id{};
               id.sequence = df.seq, id.processingStartedAt = received();
-              fgVideoReal(df.format == SH_DIRECT_RGBA8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(id));
+              fgVideoReal(df.format == SH_DIRECT_RGBA8 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM,
+                          acceptedCapture(id, neuralviewer::Feed::Direct, directPid), df.presentNs);
+              pickupArrival = id.processingStartedAt;
               fallosImport = 0;
               newSource = true;
               if (ultimoNuevo == 0.0) marcaArranque("primer cuadro capturado");
@@ -9012,12 +9919,126 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
         } else {
           directSaid = -1;
-          g_directFrames.clear();
+          /* (4.0) no region: «-» for a game nobody armed; for one the launcher armed, why its frames still come through its
+             window (direct_frames.h, NoRegion: the layer is not in the game, or has no region on that device) */
+          static directframes::NoRegion noRegion;
+          if (noRegion.step(directPid, now)) {
+            std::printf("[direct] this game was armed for the direct frames and has no region for them: its frames come through its window, which "
+                        "between cards is copied on the CPU (slow, and cut in bands) · %s\n", noRegion.state.c_str());
+            std::fflush(stdout);
+          }
+          g_directFrames = noRegion.state;
         }
       }
-      if (directWasOn && !directOn) ultimoNuevo = now;   /* (3.2.38) back to the window: its watchdog starts counting from here */
-      directWasOn = directOn, g_directOn = directOn;
-      if (!directOn && captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
+      static bool forgeKeptSaid = false;
+      if (!forgeShown) {
+        g_forgeSinkOn = false, g_forgeHoldsGame = false;
+        /* (3.5.6) not showing the armed game: the connection is kept, paused (RETIREs still answered, Neural Forge drops frames
+           at its own pool), while Neural Forge is connected. Letting it go would not give the game back to its window, which
+           Neural Forge's sink never updates, and showing the game again finds its frames at once. Without a connection the
+           listener goes after 5 s */
+        if (forgeSource && forgesink::keepWhenHidden(forgeSource->connected(), now - forgeShownAt)) {
+          forgeSource->pause(true), forgeSource->pump(now);
+          forgeWakeFd = forgeSource->wakeFd();   /* (3.6.2) a RETIRE meanwhile is answered without waiting for the nap */
+          if (forgeSource->owesTurn()) idleTurn.unsignalled = true;
+          if (forgeSource->connected() && !forgeKeptSaid && !forgesink::keepWhenHidden(false, now - forgeShownAt)) {
+            forgeKeptSaid = true;
+            std::printf("[forge-sink] the viewer no longer shows the game, but Neural Forge still hands its frames here: kept, paused "
+                        "(the game's window does not show them)\n");
+            std::fflush(stdout);
+          }
+        } else if (forgeSource) {
+          forgeSource->want(false, 0, now), g_forgeSinkFrames.clear();
+        }
+      } else {
+        forgeKeptSaid = false;
+      }
+      /* (3.2.38) back to the window: its watchdog starts counting from here. (3.5.6) The same when Neural Forge's frames stop
+         being the source */
+      if ((directWasOn && !directOn) || (forgeWasActing && !forgeActs)) ultimoNuevo = now;
+      directWasOn = directOn, g_directOn = directOn, forgeWasActing = forgeActs;
+      /* A Guesthouse VM (src/guesthouse_link.h): while the captured window is the screen of a Guesthouse machine whose daemon
+         serves a mirror (Guesthouse started with GUESTHOUSE_MIRROR=1), the VM's frames come from that daemon, whole, instead
+         of through the window. Each ring's slots are imported on this card once (udmabufs of their memfds, else by their
+         address), and each frame is copied on the card with no CPU copy (src/guesthouse_mirror_vk.h; one CPU copy a frame
+         where the card cannot import them). The window is looked
+         at once a second: its process (`guesthouse-screen MACHINE`) names the machine, and Guesthouse's notes name its slot.
+         SPATIALHUB_GUESTHOUSE_MIRROR names a mirror.sock by hand, whatever the window, and "0" turns the link off */
+      bool guestOn = false;
+      {
+        static double guestLookedAt = -10.0;
+        static std::string guestWindow, guestSocket, guestMachine;
+        /* (3.6) one source per window: a game armed for Neural Forge's finished frames (forgeShown) is never a VM, even with
+           SPATIALHUB_GUESTHOUSE_MIRROR naming a socket by hand. The other way round holds by itself: a VM's window has the vm
+           class, so sobreJuego is false and neither our bridge nor Neural Forge's sink is looked for over it */
+        if (directOn || forgeShown || opts.desktop) {
+          guestSocket.clear(), guestMachine.clear(), guestWindow.clear();
+        } else if (now - guestLookedAt >= 1.0 || now < guestLookedAt || guestWindow != opts.captureUuid) {
+          guestLookedAt = now, guestWindow = opts.captureUuid;
+          std::string appId;
+          long pid = 0;
+#ifdef HAVE_WAYLAND_WM
+          WindowInfo w{};
+          if (!opts.captureUuid.empty() && monitorVentanas(ui) && ui.wm.find(opts.captureUuid, w)) appId = w.appId, pid = (long)w.pid;
+#endif
+          guestSocket = ghmirror::chooseSocket(std::getenv("SPATIALHUB_GUESTHOUSE_MIRROR"), appId, pid, &guestMachine);
+        }
+        ghmirror::ViewerLink *&guestLink = ghmirror::viewerLink();
+        if (!guestLink && (!guestSocket.empty() || !guestMachine.empty())) {
+          const auto &ext = dev.deviceExtensions();
+          const auto enabled = [&](const char *name) { return std::find(ext.begin(), ext.end(), name) != ext.end(); };
+          ghmirror::Target target;
+          target.instance = dev.instance(), target.phys = dev.phys(), target.device = dev.device(), target.family = dev.queueFamily();
+          target.hostAlignment = enabled(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME) ? dev.hostPointerAlign() : 0;
+          target.dmaBufMemory = enabled(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) && enabled(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+          target.foreign = enabled(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+          target.dev = &dev;
+          guestLink = new ghmirror::ViewerLink(
+              target,
+              [&wv](const BufferFrame &b, std::string *e) {
+                const VkWeave::MemoryUpload r = wv.sourceFromBuffer(b, e);
+                return r == VkWeave::MemoryUpload::Queued ? ghmirror::Copier::Result::Queued
+                       : r == VkWeave::MemoryUpload::Busy ? ghmirror::Copier::Result::Busy
+                                                          : ghmirror::Copier::Result::Failed;
+              },
+              [](const std::string &line) { std::printf("[guesthouse] %s\n", line.c_str()), std::fflush(stdout); });
+          /* on the VM's own card (Guesthouse's machine.json amd_gpu, else setup.json card.pci) its buffers are asked for, in
+             the layouts this card imports; on another card, memory. GUESTHOUSE_MEMORY_FRAMES=1 or 0 chooses by hand */
+          const std::string card = ghmirror::pciOf(dev.phys());
+          guestLink->link.setSlotRule([card](const std::string &machine, long daemonPid) { return ghmirror::slotRule(machine, daemonPid, card); },
+                                      dev.modificadoresDe(VK_FORMAT_B8G8R8A8_UNORM));
+        }
+        if (guestLink) {
+          ghmirror::Options options;
+          options.refreshMillihertz = g_hzPanel > 0.0 ? uint32_t(g_hzPanel * 1000.0 + 0.5) : 0u;
+          const bool mayTake = wv.hazTomaCuadro() && tocaPaso && wv.neuralAcceptCapture();
+          /* a VM picture of another shape than the output is shown whole, with black bars, instead of stretched */
+          guestLink->link.setOutput(fbW > 0 ? uint32_t(fbW) : 0u, fbH > 0 ? uint32_t(fbH) : 0u);
+          /* a resize of the output (VkWeave::resize: the swapchain, HDR, a restored window) drops the source, and a still guest
+             sends no frame, while this path keeps the window's watchdog quiet: the last frame goes in again */
+          if (wv.fuenteAncho() == 0) guestLink->link.sourceLost();
+          const ghmirror::Turn turn = guestLink->link.turn(guestSocket, guestMachine, mayTake, now, options);
+          if (turn.took) {
+            CapturedFrame id{};
+            id.sequence = turn.sequence, id.processingStartedAt = frame_trace::Time(std::chrono::nanoseconds(turn.arrivedNs));
+            fgVideoReal(VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(id, neuralviewer::Feed::Guest));
+            if (turn.arrivedNs) pickupArrival = id.processingStartedAt;   /* (3.6.2) the [capture path] line, from the daemon's frame */
+            newSource = true;
+            if (ultimoNuevo == 0.0) marcaArranque("primer cuadro capturado");
+            lastArrival = now, reintentos = 0;
+          }
+          guestOn = turn.on;
+          /* the window's flow is not read meanwhile, and stands still on purpose: a guest that draws nothing sends nothing */
+          if (guestOn) lastFrameCount = captureFrames, ultimoNuevo = now;
+          /* (3.6.2) for a turn that sleeps (loop_wait.h): the mirror's socket wakes it (a frame, a ring, the pointer). A frame in
+             hand not taken yet is looked at again soon, and so is a copy that still reads its slot: the daemon sends the next
+             frame only once that slot goes back, which the first turn after the copy's end does */
+          guestWakeFd = guestLink->link.wakeFd();
+          if (tocaPaso && guestLink->link.offered()) idleTurn.offered = true;
+          if (guestLink->link.holding()) idleTurn.unsignalled = true;
+        }
+      }
+      if (!directOn && !guestOn && captureFrames > 0 && captureFrames != lastFrameCount && wv.hazTomaCuadro() && tocaPaso) {
         CapturedFrame cf;
         if (cap.lastFrame(cf) && wv.neuralAcceptCapture()) {
           const uint64_t previousCapture = lastFrameCount;
@@ -9056,6 +10077,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           gf.modifier = cf.modifier;
           gf.fourcc = cf.fourcc;
           gf.dmabuf = cf.dmabuf;
+          /* (3.5.14) drawn on another card than this viewer's, as the compositor itself reports it (sourceFromDma) */
+          if (gf.dmabuf) compositorWatch.poll(now);
+          gf.foreign = gf.dmabuf && compositorcard::drawnElsewhere(compositorWatch.card, dev.pci());
           if (!sizeWarned && (cf.w != fbW || cf.h != fbH)) {
             sizeWarned = true;
             std::fprintf(stderr,
@@ -9113,6 +10137,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             });
             if (upload == VkWeave::MemoryUpload::Queued) {
               fgVideoReal(yaRgb ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_B8G8R8A8_UNORM, acceptedCapture(cf));
+              pickupArrival = cf.processingStartedAt;
               fallosImport = 0;
               newSource = true;
               static bool dicho = false;
@@ -9155,14 +10180,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                (linux-dmabuf main device; boot_vga only when it does not say), cached by compositorCard() */
             const bool twelfth = ++fallosImport == 12;
             const std::string compositorCard = twelfth && !memoriaPedida ? compositorcard::compositorCardPci() : std::string();
-            if (twelfth && !memoriaPedida && !compositorCard.empty() && !pciMonitor.empty() && compositorCard != pciMonitor) {
+            /* (3.5.14) the viewer's own card when the screen's is not known (a virtual output, as in the private KWin bench,
+               where every frame failed for the whole session) */
+            const std::string viewerCard = pciMonitor.empty() ? dev.pci() : pciMonitor;
+            if (twelfth && !memoriaPedida && !compositorCard.empty() && !viewerCard.empty() && compositorCard != viewerCard) {
               memoriaPedida = true;
-              g_captureMemory = {"other-card", compositorCard, pciMonitor};
+              g_captureMemory = {"other-card", compositorCard, viewerCard};
               std::fprintf(stderr, "[captura] warning: capture falls back to memory (slower, about 37 instead of 164 fps "
                                    "measured): the compositor composites on the card at %s and this viewer is on %s, so its "
                                    "DMA-BUF frames cannot be imported here (%s). Turning the 3D monitor on before logging in, "
                                    "or KWIN_DRM_DEVICES with its card first, puts the compositor on its card\n",
-                           compositorCard.c_str(), pciMonitor.c_str(), err.c_str());
+                           compositorCard.c_str(), viewerCard.c_str(), err.c_str());
               std::fflush(stderr);
               cap.stop();
               cap.soloMemoria(true);
@@ -9187,11 +10215,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             cap.releaseDma(cf.sequence);
             fallosImport = 0;
             newSource = true;
+            pickupArrival = cf.processingStartedAt;
             const VkFormat format = VkDev::vkFormatFor(gf.fourcc);
             fgVideoReal(format == VK_FORMAT_UNDEFINED ? VK_FORMAT_B8G8R8A8_UNORM : format, acceptedCapture(cf));
           }
         }
       }
+      /* (3.5.14) for a turn that sleeps (loop_wait.h): a window frame there and not taken (its upload slots busy, the beam's
+         or the network's turn not come), the direct frames that nothing signals, and Movie Mode's next tick, attended even
+         without a frame. (3.6.2) Neural Forge's or a Guesthouse VM's frame offered above stays offered */
+      idleTurn.offered = idleTurn.offered || (!directOn && captureFrames > lastFrameCount && tocaPaso);
+      idleTurn.unsignalled = idleTurn.unsignalled || directOn;
+      if (g_paso.activo) idleTurn.by(g_paso.proximo);
 #ifdef HAVE_WAYLAND_WM
       if (newSource) videoCaptureChanging = false;
       if (monitorVideo && newSource) {
@@ -9263,16 +10298,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            through Xwayland as «2-3 new frames per second», which is this very stop seen through the nudges, 0.35 s apart */
         if (kNudge && now - seqLook >= 0.02) {
           seqLook = now;
-          if (const uint64_t sequence = sobreJuego(ui) ? gameDepthSeq() : 0; sequence != seqSeen) {
+          if (const uint64_t sequence = !ui.outsideOnly && sobreJuego(ui) ? gameDepthSeq() : 0; sequence != seqSeen) {
             seqSeen = sequence;
             seqAt = sequence != 0 ? now : -10.0;
           }
         }
         const bool gameDraws = kNudge && now - seqAt < 0.10;
         const bool live = !videoCaptureChanging && !monitorVideo && cap.streamCreated() && ultimoNuevo > 0.0;
-        if (!live) stoppedAt = -1.0;
+        /* (3.5.6) while Neural Forge's frames are the source the window stands still on purpose, and a gap between its frames
+           (the model's pace: 17 to 21 a second were reported for a game at 60) is not a stopped window stream */
+        if (!live || forgeActs) stoppedAt = -1.0;
+#ifdef HAVE_WAYLAND_WM
+        if (forgeActs) gameCaptureRecovery = false;
+#endif
         if (stoppedAt < 0.0) {
-          if (gameDraws && live && now - std::max(ultimoNuevo, lastArrival) > 0.12) {
+          if (gameDraws && live && !forgeActs && now - std::max(ultimoNuevo, lastArrival) > 0.12) {
             logCapturePath(false, now);
             stoppedAt = std::max(ultimoNuevo, lastArrival);
             nudgeAt = stoppedAt;
@@ -9362,9 +10402,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             if (opts.desktopReturn && !opts.desktop) ui.exitVideo = true;
             else ui.quit = true;
           }
-        } else if (directOn) {
+        } else if (directOn || forgeActs) {
           /* (3.2.38) the frames come straight from the game: the window's stream stands still on purpose and is not asked for
-             again (before, one stall of the game left it being torn down and asked for every second) */
+             again (before, one stall of the game left it being torn down and asked for every second). (3.5.6) The same while
+             Neural Forge's finished frames are the source: its sink leaves the window still, and a hitch of the game, a new
+             generation of its pool or its reconnection (up to 5 s) leaves more than 2 s without a frame */
+        } else if (!opts.desktop && !guestOn && ultimoNuevo > 0 && now - ultimoNuevo > 2 &&
+                   !browserWindow.pausedWindow.empty() &&
+                   browserWindow.keepStream(opts.captureUuid, monotonicSeconds(), lastFrameCount > 0,
+                                            seguroNoJuego(ui), cap.stateText())) {
+          // No damage while paused is normal. Keep processing input and
+          // overlays, and preserve the usual retry for a lost stream or resume.
         } else if ((lastFrameCount == 0 && now - t0 > 5.0 && reintentos < 12) ||
                    (ultimoNuevo > 0.0 && now - ultimoNuevo > 2.0 && !ui.robando &&
                     /* (2.0) a desktop in which nothing moves sends nothing: only if the stream itself was cut */
@@ -9440,11 +10488,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        4K60 video in the browser that extra GPU was precisely what was missing for the flow not to choke. Without --always
        we present at 30 per second as a ceiling when the frame does not change (the panel already shows the same). */
     bool algoNuevo = newSource || ui.inputChanged;
+    bool depthObservationBlocked = false;
 #ifdef HAVE_CAPTURE
     [[maybe_unused]] bool desktopPreviewOn3D = false;
     if (opts.desktop) {   /* (2.0) Full 3D mode: where its windows are now */
       if (returnAt >= 0.0 && newSource) desktopImageReady = wv.fuenteAncho() == W && wv.fuenteAlto() == H;
       const bool desktopLocked = deskLock->blocksPlayback();
+      depthObservationBlocked = desktopLocked;
       const bool desktopCovered = desktopLocked || desk.backgroundPaused();
       const bool unlocked = deskMediaLocked && !desktopLocked;
       if (desktopLocked != deskMediaLocked) {
@@ -9503,13 +10553,19 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static double desktopSourceAt = now;
       if (newSource) desktopSourceAt = now;
       // Let a moving wallpaper advance with the new window map. A covered or finished video may stop sending frames.
-      const bool updateDesktopMap = deskBackdrop != desk3d::kMoving || newSource ||
-          ((returnAt < 0.0 || desktopImageReady) && now - desktopSourceAt >= 0.05);
-      if (updateDesktopMap && desk.take(deskMap, dw, dh, gazeBounds)) {
+      const bool mapWaitsOver = (returnAt < 0.0 || desktopImageReady) && now - desktopSourceAt >= 0.05;
+      const bool updateDesktopMap = deskBackdrop != desk3d::kMoving || newSource || mapWaitsOver;
+      /* (3.5.14) for a turn that sleeps: whether a map painted meanwhile is taken at once (sleepIdle), or else when the moving
+         wallpaper stops holding it for the next source frame */
+      deskMapTakes = deskBackdrop != desk3d::kMoving || mapWaitsOver;
+      double mapLate = 0.0;
+      if (updateDesktopMap && desk.take(deskMap, dw, dh, gazeBounds, &mapLate)) {
+        deskMapPickup.add(mapLate);
         // Desktop geometry and SBS compositing use the exact-map shader even without a neural model.
         wv.setCantosFinos(true);
         wv.setExactDepth(5.0f);
         if (wv.setDepthMapRG(deskMap.data(), dw, dh, &e2)) {
+          depthObservers.submit(SHP_DEPTH_DESKTOP, deskMap, dw, dh, desktopLocked);
           desktopMapReady = algoNuevo = true;
           wv.setGazeFront(gazeBounds);
         } else {
@@ -9517,20 +10573,28 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fprintf(stderr, "[full3d] the map could not be uploaded: %s\n", e2.c_str());
         }
       }
+      if (!deskMapTakes && (returnAt < 0.0 || desktopImageReady) && desk.fresh()) idleTurn.by(desktopSourceAt + 0.05);
       // Discard stale reveal strips at once. Stage new strips on the same cadence as the window map.
-      if (auto reveal = misplaced ? nullptr : desk.reveal();
-          (updateDesktopMap || !reveal) && wv.setDesktopReveal(std::move(reveal))) algoNuevo = true;
+      auto reveal = misplaced ? nullptr : desk.reveal();
+      const bool rearReady = bool(reveal);
+      if ((updateDesktopMap || !reveal) && wv.setDesktopReveal(std::move(reveal))) algoNuevo = true;
+      std::array<float, 8> dragRects{};
+      auto coverage = misplaced ? nullptr : desk.seeThrough(dragRects);
+      const bool maskReady = bool(coverage);
+      if (wv.setDesktopSeeThrough(std::move(coverage), dragRects) || wv.seeThroughBusy()) algoNuevo = true;
       /* its videos: the small copy of the screen to find them and, in between, the part of the one whose depth is due */
       static std::vector<uint8_t> deskSmall;
       static desk3d::Session::Part part;
       static bool partAsked = false;
       static double lookedAt = 0.0;
-      if (!desktopLocked && lastFrameCount > 0 && !wv.converterReady() && !wv.prepareConverter(518, &e2)) std::fprintf(stderr, "[full3d] the small copy: %s\n", e2.c_str());
+      // Drain an already submitted region (desk.due reserves its worker), then
+      // skip all desktop readbacks and face scans while a game owns the outputs.
+      if (!desktopCovered && lastFrameCount > 0 && !wv.converterReady() && !wv.prepareConverter(518, &e2)) std::fprintf(stderr, "[full3d] the small copy: %s\n", e2.c_str());
       if (!desktopLocked && wv.converterReady()) {
         if (wv.tomarChico(deskSmall)) {
           if (partAsked) {
             desk.give(part, deskSmall, wv.converterSize());
-          } else {
+          } else if (!desktopCovered) {
             desk.look(deskSmall, wv.converterSize());
             if (facewatch::due(now, neuralStage.wantsFaces(neuralviewer::Desktop), false, {})) {
               const double aspect = wv.fuenteAncho() / double(std::max(1, wv.fuenteAlto()));
@@ -9539,7 +10603,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
           partAsked = false;
         }
-        if (!wv.chicoPendiente() && newSource) {
+        if (!desktopCovered && !wv.chicoPendiente() && newSource) {
           if (now - lookedAt >= 1.0 / 15.0) lookedAt = now, wv.pedirChico(&e2);
           else if (desk.due(part)) partAsked = wv.pedirChico(&e2, part.at);
         }
@@ -9561,7 +10625,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static meshes::File deskSolids;
         std::string e3;
         deskIdle.step(0);
-        if (unlocked || now - lookedAt > 0.4) {   /* they are chosen in the panel's tab: the files say it */
+        if (!desktopCovered && (unlocked || wasCovered || now - lookedAt > 0.4)) {   /* they are chosen in the panel's tab: the files say it */
           lookedAt = now;
           auto at = [](const std::string &f) {
             struct stat s;
@@ -9765,6 +10829,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         wv.setScene(visibleScene, !desktopCovered && (!needsWallpaperFrame || wallFrameReady) ? amount : 0.0f, ordinaryVideoWallpaper);
         if (desktopCovered != wasCovered) wasCovered = desktopCovered, algoNuevo = true;
         if (visibleScene && now - drawnAt >= 1.0 / 60.0) drawnAt = now, algoNuevo = true;
+        /* (3.5.14) for a turn that sleeps: the scene's next picture, and the wallpaper's video, whose frames nothing signals */
+        if (visibleScene) idleTurn.by(drawnAt + 1.0 / 60.0);
+        if (wallVideo.playing()) idleTurn.unsignalled = true;
       }
       if (desk.screenGone() && !ui.quit) {
         std::printf("[full3d] the screen is no longer there: out\n");
@@ -9773,7 +10840,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       static double deskTold = 0.0;
       if (now - deskTold > 20.0) {
-        if (deskTold > 0.0) std::printf("[full3d] %s\n", desk.told().c_str()), std::fflush(stdout);
+        if (deskTold > 0.0)
+          std::printf("[full3d] %s, desktop mask %s, rear strips %s, output %s\n", desk.told().c_str(),
+                      maskReady ? "ready" : "off", rearReady ? "ready" : "off", misplaced ? "misplaced" : "aligned"),
+          std::fflush(stdout);
         deskTold = now;
       }
     }
@@ -9815,7 +10885,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const bool activa = ia != sc.end() ? ia->second == "si" : (m0 >= 2 && m0 <= fgpacing::kWeftMost);
         {   /* (v1.18) what the menu shows over a video */
           Hud::State::Fg &fgV = ui.hud.state().fg;
-          if (fgV.videoPuesta != activa || fgV.videoMult != m) fgV.videoPuesta = activa, fgV.videoMult = m, ui.inputChanged = true;
+          const bool shownOn = activa && !fgmenu::missingVideoHost(sc);
+          if (fgV.videoPuesta != shownOn || fgV.videoMult != m) fgV.videoPuesta = shownOn, fgV.videoMult = m, ui.inputChanged = true;
         }
         /* (v1.18) with «Movie Mode» no frame is generated: the video, at its 24, like the film */
         /* (v1.18) with ShaderBeam on in the videos the generation goes on (Rodolfo: «si funciona la generacion en el video
@@ -9828,7 +10899,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         {   /* (3.1.4) */
           const auto wg = sc.find("weft_motion_guard");
           const bool guard = wg == sc.end() || (wg->second != "no" && wg->second != "0");
-          if (guard != weftMotionGuard) std::printf("[weft] fewer generated frames in fast motion: %s\n", guard ? "on" : "off"), std::fflush(stdout);
+          if (guard != weftMotionGuard) std::printf("[weft] adaptive mode, fewer generated frames in fast motion: %s\n", guard ? "on" : "off"), std::fflush(stdout);
           weftMotionGuard = guard;
         }
         const auto vm = sc.find("fg_video_modelo"), vp = sc.find("fg_video_presentacion");
@@ -9840,57 +10911,67 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         asked.video.mailbox = vp != sc.end() && vp->second == "mailbox", asked.video.justInTime = vp == sc.end() || vp->second == "justo";
         asked.video.presentByDefault = vp == sc.end();   /* (3.0.12) nothing said: just in time, the first time's (fg_defaults.h) */
         asked.video.target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : vo->second == "adaptativo" ? 3 : 0;
-        if (const fgdefaults::Scope vd = fgdefaults::of(true, g_screenKey); vd.screenOwn)
+        const auto vd = fgdefaults::of(true, g_screenKey);
+        asked.video.adaptiveFps = vd.adaptiveFps;
+        if (vd.screenOwn)
           asked.video.mailbox = vd.present == 1, asked.video.justInTime = vd.present == 2, asked.video.target = vd.target, asked.video.presentByDefault = false;
         asked.notGame = seguroNoJuego(ui), asked.movie = ui.peli;
         {
           Hud::State::Fg &fgV = ui.hud.state().fg;
           const int model = !asked.video.weft ? 0 : vm == sc.end() || vm->second == "auto" ? 2 : 1;
-          if (fgV.videoModelo != model || fgV.videoMailbox != asked.video.mailbox || fgV.videoJit != asked.video.justInTime || fgV.videoObjetivo != asked.video.target)
-            fgV.videoModelo = model, fgV.videoMailbox = asked.video.mailbox, fgV.videoJit = asked.video.justInTime, fgV.videoObjetivo = asked.video.target, ui.inputChanged = true;
+          if (fgV.videoAdaptiveFps != vd.adaptiveFps || fgV.videoModelo != model || fgV.videoMailbox != asked.video.mailbox || fgV.videoJit != asked.video.justInTime || fgV.videoObjetivo != asked.video.target)
+            fgV.videoAdaptiveFps = vd.adaptiveFps, fgV.videoModelo = model, fgV.videoMailbox = asked.video.mailbox, fgV.videoJit = asked.video.justInTime, fgV.videoObjetivo = asked.video.target, ui.inputChanged = true;
         }
-        if ((asked.overGame = sobreJuego(ui))) {
+        asked.overGame = viewerGame(ui);
+        weftNeuralTarget = 0;
+        if (asked.overGame) {
           /* (3.2.18) with another generator waiting for the game's next launch, Weft goes on as it was until the game closes */
-          const weftprofile::Game w = fgnext::runningWeft(ui.hud.state().fg.exe, g_screenKey);
+          const weftprofile::Game w = ui.guestGameDepth ? syncGuestWeft(ui)
+                                                        : fgnext::runningWeft(ui.hud.state().fg.exe, g_screenKey);
+          if (w.selected && w.on && w.neural.automatic) weftNeuralTarget = w.neural.target;
           asked.game.weft = w.selected, asked.game.on = w.on, asked.game.multiplier = w.multiplier, asked.game.mailbox = w.mailbox, asked.game.justInTime = w.justInTime,
-          asked.game.target = w.target, asked.game.presentByDefault = w.presentDefault;
+          asked.game.target = w.target, asked.game.presentByDefault = w.presentDefault, asked.game.adaptiveFps = w.adaptiveFps;
         }
         /* (2.6.17) a CRT gets its frames filled to the refresh, whatever the multiplier chosen; ShaderBeam, which draws a CRT on
            another kind of screen, keeps its own places. And on the other screens, if it was chosen as what the output keeps to:
            the refresh, or half of it */
         const bool crt = asked.crt = fgpacing::fillsToRefresh(W, H, g_hzPanel);
-        asked.beam = wv.hazEncendido();
-        /* (2.7.5) the multiplier capped at the refresh (fgpacing::capped): the real frames Weft is given, measured while it is open */
-        static bool capped = false;
-        static const char *noCap = entornoOdyssey("ODYSSEYVK_WEFT_NO_CAP");   /* batches past the refresh, to compare */
-        asked.realFps = fgEngine == FgVideo::Engine::Weft ? g_realPerSec : 0.0f, asked.hz = noCap && noCap[0] == '1' ? 0.0 : g_hzPanel, asked.capped = capped;
+        // Automatic scanning adapts to Weft. Do not let its previous
+        // divisor override a newly requested adaptive, fill or Mailbox route.
+        if (bfiVideoFifo && !asked.overGame && asked.video.weft) asked.video.mailbox = false;
+        asked.beam = !wv.hazAjustes().automaticTiming() && fgpacing::beamReservesRefreshes(wv.hazEncendido(), wv.hazRefrescos());
+        // Only explicit output targets follow the panel. Never change a
+        // manual multiplier when its production exceeds the refresh rate.
+        asked.hz = g_hzPanel;
         fgpacing::Route routed = fgpacing::route(asked);
-        /* (2.7.5) and only when two looks in a row (4 s) say so: a source on the edge does not go back and forth with each one.
-           A source not measured (0) keeps it as it was */
-        static int capLooks = 0;
-        if (routed.capped != capped && routed.multiplier && ++capLooks < 2) asked.realFps = 0.0f, routed = fgpacing::route(asked);
-        else capLooks = 0;
-        if (routed.capped != capped && routed.multiplier) {
-          if (routed.capped)
-            std::printf("[weft] x%d at %.1f real frames is %.0f pictures a second, the %.0f Hz screen takes %.0f: filling to the refresh instead, every refresh "
-                        "its own frame\n",
-                        routed.multiplier, asked.realFps, asked.realFps * routed.multiplier, g_hzPanel, g_hzPanel);
-          else
-            std::printf("[weft] x%d at %.1f real frames is under the refresh again (%.0f of %.0f Hz): batches of %d\n", routed.multiplier, asked.realFps,
-                        asked.realFps * routed.multiplier, g_hzPanel, routed.multiplier);
-          std::fflush(stdout);
+        // Use the same Weft instance. Once the beam owns a whole number
+        // of refreshes, produce one picture per scan, not one per strip.
+        if (!routed.overGame && routed.weft && routed.multiplier >= 2 && wv.hazPuesto() &&
+            (wv.hazAjustes().modo == haz::Crt || wv.hazAjustes().automaticBfi()) && haz::wholeScan(wv.hazRefrescos())) {
+          const double scanHz = haz::hzReales(g_hzPanel, wv.hazRefrescos());
+          if (routed.fill || (routed.adaptive && g_realPerSec * routed.multiplier >= scanHz * 0.99)) {
+            routed.fill = true;
+            routed.adaptive = false;
+            routed.every = 1;
+          }
+          routed.present = 0;
         }
-        capped = routed.capped && routed.multiplier;
         const int quiere = routed.multiplier, every = routed.every;
         const FgVideo::Engine engine = routed.weft ? FgVideo::Engine::Weft : FgVideo::Engine::Mako;
         const bool overGame = routed.overGame, fill = routed.fill, jit = routed.present == 2, mailbox = routed.present == 1;
-        if (routed.adaptive != fgAdaptive) {
-          std::printf("[weft] %s\n", routed.adaptive ? ("adaptive: the multiplier picked per moment to reach " + std::to_string((int)std::lround(g_hzPanel)) + " Hz, up to x" +
-                                                          std::to_string(routed.multiplier)).c_str()
-                                                     : "adaptive: off, the multiplier chosen");
+        if (routed.limitHz != fgLimitHz || routed.adaptive != fgAdaptive) {
+          fgLimitHz = routed.adaptive ? routed.limitHz : 0;
+          fgVideo.videoPriority().clear();
+          if (routed.adaptive) std::printf("[weft] adaptive: %.3f Hz, source rate priority\n", fgLimitHz > 0 ? fgLimitHz : double(g_hzPanel));
+          else std::printf("[weft] adaptive: off\n");
           std::fflush(stdout);
         }
         fgAdaptive = routed.adaptive, fgAdaptivePresent = routed.present;
+        fgAdaptiveFill = fill && routed.adaptive;
+        fgFullSix = (fgpacing::manualVideoSix(asked) || fgpacing::manualGameSix(asked)) && !fill;
+        fgManualBatch = routed.weft && quiere >= 2 && !routed.adaptive && !fill && !asked.beam;
+        fgPhysicalCrt = !overGame && crt && fill;
+        if (!fgAdaptiveFill && !fgPhysicalCrt) fgVideo.videoPriority().clear();
         if (Hud::State::Fg &fgV = ui.hud.state().fg; fgV.fillRefresh != fgpacing::fillsToRefresh(W, H, g_hzPanel))
           fgV.fillRefresh = !fgV.fillRefresh, ui.inputChanged = true;
         /* (2.6.20) Offload, «Weft» (offload.h): its analysis on the card opposite to the one that draws what is under the
@@ -9900,32 +10981,165 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         {
           static std::string told = "-";
           static double figuresTold = 0.0;
-          /* (3.0.28) how busy each card is, for Automatic (offload::decide), read every 5 s (NVML: no process is started) */
+          // Reuse the viewer's monitor sample. Match the guest by PCI/UUID:
+          // two identical board names can have completely different loads.
           static std::vector<offload::Card> cards;
           static double cardsRead = -10.0;
-          if (now - cardsRead >= 5.0) {
+          const bool fresh = now - cardsRead >= (ui.guestGameDepth ? 2.0 : 5.0);
+          if (fresh) {
             cardsRead = now, cards = integ::offloadCards();
-            for (const monitor::Tarjeta &t : monitor::leer().tarjetas)
-              for (offload::Card &c : cards)
-                if (!t.nombre.empty() && !c.name.empty() && (c.name.find(t.nombre) != std::string::npos || t.nombre.find(c.name) != std::string::npos)) c.busy = t.uso;
+            const auto sample = monitor::leer();
+            guestMemory.clear();
+            for (auto &card : cards) {
+              if (ui.guestGameDepth) {
+                TarjetaVisor identity;
+                identity.pci = card.pci;
+                auto &uuid = guestUuids[card.pci];
+                if (uuid.empty()) uuid = uuidOfPci(dev.instance(), card.pci);
+                identity.uuid = uuid;
+                for (const auto &reading : sample.tarjetas) {
+                  if (!identity.esMonitor(reading.clave)) continue;
+                  card.busy = reading.uso;
+                  if (reading.usadaMiB >= 0 && reading.totalMiB >= reading.usadaMiB)
+                    guestMemory[card.pci] = {reading.totalMiB - reading.usadaMiB, reading.totalMiB};
+                  break;
+                }
+              } else {
+                for (const auto &reading : sample.tarjetas)
+                  if (!reading.nombre.empty() && !card.name.empty() &&
+                      (card.name.find(reading.nombre) != std::string::npos || reading.nombre.find(card.name) != std::string::npos))
+                    card.busy = reading.uso;
+              }
+            }
           }
           const std::string viewerCard = dev.pci().empty() ? pciMonitor : dev.pci();
-          std::string drawing = viewerCard;
-          if (asked.overGame) {
-            const std::string named = tarjetaDelJuego(ui), sent = integ::pciJuego();
-            for (const offload::Card &c : cards)
-              if (!named.empty() && !c.name.empty() && (c.name == named || named.find(c.name) != std::string::npos)) drawing = c.pci;
-            if (named.empty() && !sent.empty()) drawing = sent;
+          std::string drawing = viewerCard, app;
+          bool shield = false;
+          if (ui.guestGameDepth) {
+            // The plugin supplies the configured renderer. Keep app empty
+            // so the panel cannot edit a local executable or its launcher.
+            if (offload::byPci(cards, ui.guestRenderPci)) drawing = ui.guestRenderPci;
+            shield = integ::effectsViewerOnly(integ::cargar(), "");
+          } else if (asked.overGame) {
+            // The captured window may belong to the compositor instead of the game.
+            const auto settings = integ::cargar();
+            app = ui.appJuego;
+            if (app.empty() && opts.recordarApp.rfind("steam_app_", 0) == 0) app = opts.recordarApp.substr(10);
+            if (app.empty()) app = ui.gameKey;
+            shield = integ::effectsViewerOnly(settings, app);
+            const auto effective = app.empty() ? settings.todos : integ::efectivo(settings, app);
+            const auto it = effective.find("tarjeta_render");
+            drawing = offload::gameDevice(cards, neuralStage.gamePci(), it == effective.end() ? "" : it->second,
+                                          tarjetaDelJuego(ui), integ::pciJuego());
+            if (drawing.empty()) drawing = viewerCard;
           }
           offload::Load load;
           load.w = W, load.h = H, load.hz = g_hzPanel, load.fps = g_realPerSec > 1.0f ? g_realPerSec : 60.0, load.mult = std::max(1, quiere);
-          load.mailbox = mailbox, load.weft = routed.weft && quiere > 0, load.beam = asked.beam;
-          const offload::Plan plan = offload::plan(cards, drawing, viewerCard, offload::of(offloadKey), load);
+          if (fgAdaptiveFill) {
+            const int needed = std::max(1, (int)std::ceil((fgLimitHz > 0 ? fgLimitHz : double(g_hzPanel)) / std::max(1.0, double(load.fps))));
+            load.mult = needed;
+          }
+          load.mailbox = mailbox, load.weft = routed.weft && quiere > 0, load.beam = wv.hazEncendido();
+          neuralStage.viewerOnly(ui.outsideOnly || shield);
+          auto choice = shield ? offload::viewerOnly() : offload::of(offloadKey, "");
+          // The running Vulkan device is fixed. A pending beam move is for the
+          // next viewer. Do not silently undo a live Weft selection in this one.
+          // Full x6 batches are due at once. A helper whose result
+          // arrives later costs a second analysis and can reset the ring.
+          // Preserve explicit GPU choices. Adaptive and games keep balancing.
+          if (fgFullSix && offload::weftPlacement(choice) == offload::kAuto)
+            choice = offload::withWeft(choice, offload::kOutput);
+          const auto output = displayCard.empty() ? viewerCard : displayCard;
+          auto &gpu = ui.hud.state().gpu;
+          const auto layout = offload::layoutOf(cards, drawing, output);
+          const bool available = asked.overGame && !opts.desktop && layout.second && !offloadKey.empty();
+          const bool appChanged = gpu.app != app || gpu.shield != shield;
+          if (gpu.available != available || appChanged) ui.inputChanged = true;
+          gpu.shield = shield;
+          gpu.app = app;
+          gpu.available = available;
+          if (available) {
+            gpu.screen = offloadKey;
+            const auto *viewer = offload::byPci(cards, viewerCard);
+            const auto gameName = offload::cardLabel(cards, layout.render);
+            const auto viewerName = offload::cardLabel(cards, viewer ? *viewer : layout.output);
+            const bool confirmed = !neuralStage.gamePci().empty() && neuralStage.gamePci() == layout.render.pci;
+            const bool namesChanged = gpu.gameName != gameName || gpu.viewerName != viewerName || gpu.gameConfirmed != confirmed;
+            gpu.gameName = gameName;
+            gpu.viewerName = viewerName;
+            gpu.gameConfirmed = confirmed;
+            gpu.split = layout.split;
+            gpu.output = offload::cardLabel(cards, layout.output);
+            gpu.other = offload::cardLabel(cards, layout.other);
+            gpu.viewerMoved = viewerCard != output;
+            gpu.wholeAllowed = !asked.beam && !fill && !gpu.viewerMoved;
+            gpu.weft = offload::weftPlacement(choice);
+            gpu.shader = choice[offload::kBeam];
+            gpu.beamPinned = choice[offload::kViewer] == offload::kOther;
+            const auto active = !load.weft ? std::string(idioma::tr("Apagado")) :
+                fgVideo.composeWorking() ? fgVideo.offloadCard() :
+                fgVideo.offloadWorking() ? viewerName + " + " + fgVideo.offloadCard() :
+                gpu.viewerMoved ? gpu.other : gpu.output;
+            if (gpu.left && ui.hud.state().menuFg) {
+              if (appChanged || namesChanged) readGpuMenu(gpu);
+              // "Auto" remains a choice, not a device. Resolve the live card
+              // separately, including games with only the viewer module.
+              std::string activeNeural;
+              if (gpu.neural && neuralStage.wants(neuralviewer::Game)) {
+                const auto claims = neuralviewer::claimsNow();
+                const auto *mine = neuralviewer::claimOf(claims, (long)::getpid());
+                if (mine && mine->viewerPci == viewerCard &&
+                    neuralviewer::activeGamePass(neuralviewer::statusNow(3.0, mine->pid), *mine, app, neuralStage.output()))
+                  activeNeural = idioma::trf("Ahora: {}", {viewerName});
+              }
+              if (active != gpu.activeWeft || activeNeural != gpu.activeNeural || appChanged || namesChanged) ui.inputChanged = true;
+              gpu.activeNeural = activeNeural;
+            }
+            gpu.activeWeft = active;
+            if (shield) gpu.weft = gpu.shader = gpu.viewerMoved ? offload::kOther : offload::kOutput;
+            gpu.weftFallback = !shield && load.weft && gpu.weft == offload::kOther && !gpu.viewerMoved && !fgVideo.composeWorking();
+          }
+          choice.set(offload::kBeam, offload::kAuto).set(offload::kViewer, offload::kOutput);
+          if (viewerCard != output) choice = offload::withWeft(choice, offload::kOutput);
+          const bool guestAuto = ui.guestGameDepth && offload::weftPlacement(choice) == offload::kAuto;
+          if (guestAuto && available && !outputPci.empty() && viewerCard == outputPci && load.weft && !ui.guestRenderPci.empty() &&
+              ui.guestRenderPci == layout.output.pci) {
+            using guestgpu::Work;
+            const Work before = guestBalance.work();
+            guestgpu::Feedback sample;
+            if (before == Work::Whole) {
+              const auto f = fgVideo.composeFigures();
+              sample = {fgVideo.composeWorking(), f.shown, f.late + f.skipped, f.first};
+            } else if (before == Work::Analysis) {
+              const auto f = fgVideo.offloadFigures();
+              sample = {fgVideo.offloadWorking(), fgVideo.offloadUsed(), fgVideo.offloadLate(), f.total};
+            }
+            const bool canCompose = !fill && !asked.beam;
+            const auto memory = guestMemory[layout.other.pci];
+            const auto work = guestBalance.sample(cardsRead, layout, load, memory, canCompose, sample);
+            if (work != before) {
+              std::printf("[offload] Guesthouse auto: %s -> %s, render %s %d%%, helper %s %d%%, %ld MiB free, "
+                          "previous route %.2f ms, %ld on time, %ld late\n",
+                          guestgpu::name(before), guestgpu::name(work), drawing.c_str(), layout.output.busy,
+                          layout.other.pci.c_str(), layout.other.busy, memory.freeMiB, sample.firstMs, sample.completed, sample.late);
+            }
+            choice.set(offload::kAnalysis, work == Work::Local ? offload::kOutput : offload::kOther);
+            choice.set(offload::kCompose, work == Work::Whole && canCompose ? offload::kOther : offload::kOutput);
+          } else {
+            guestBalance = {};
+            // With separate output and rendering, keep the one-way path.
+            // An old companion without a PCI address cannot identify a spare GPU.
+            if (guestAuto) choice = offload::withWeft(choice, offload::kOutput);
+          }
+          const offload::Plan plan = offload::plan(cards, drawing, viewerCard, choice, load);
           /* Weft whole there only in batches without ShaderBeam's moments (option_conflicts.h, compose-beam), not filling to the refresh */
           const bool whole = plan.weftCompose && !fill && !asked.beam;
           const std::string target = (plan.weftRemote || plan.weftCompose) && routed.weft && quiere ? plan.card.pci : std::string();
           fgVideo.offloadTo(target, -1, whole);   /* the next real frame opens it again if this changed */
           fgVideo.refreshRate(g_hzPanel);
+          const auto why = plan.decision.why[offload::kAnalysis];
+          const bool pauseHelper = target.empty() && (why == offload::kOtherBusy || why == offload::kRenderIdle);
+          fgVideo.autoVideoFlow(!overGame && !whole && routed.weft && quiere && choice[offload::kAnalysis] == offload::kAuto, pauseHelper);
           if (target + (whole ? "+" : "") != told) {
             told = target + (whole ? "+" : "");
             static const char *const kWhy[] = {"",         "chosen",        "one card",          "one way: render and output differ", "a picture per refresh would cross",
@@ -9990,11 +11204,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           }
         }
         if (quiere != fgVideoMult || (quiere && (engine != fgEngine || overGame != fgOverGame || fill != fgFill || every != fgEvery))) {
-          if (engine == FgVideo::Engine::Weft && quiere && fill)
+          if (fgAdaptiveFill)
+            std::printf("[weft] adaptive output on the %.3f Hz presentation clock, %s, source priority\n", fgLimitHz > 0 ? fgLimitHz : double(g_hzPanel), mailbox ? "Mailbox" : jit ? "JIT" : "FIFO");
+          else if (fgFullSix)
+            std::printf("[weft] full x6, paced submissions, five interpolations per pair, %s on %.3f Hz\n", mailbox ? "Mailbox" : jit ? "JIT" : "FIFO", g_hzPanel);
+          else if (engine == FgVideo::Engine::Weft && quiere && fill)
             std::printf("[weft] filling to %s (%.2f Hz, %dx%d%s) over %s, presenting in FIFO\n", every == 2 ? "half the refresh" : "the refresh", g_hzPanel,
-                        W, H, crt ? ", a CRT: always" : "", overGame ? ("the game " + ui.hud.state().fg.exe).c_str() : "a video");
+                        W, H, crt ? ", a CRT: always" : "", overGame ? ("the game " + ui.hud.state().fg.weftKey()).c_str() : "a video");
           else if (engine == FgVideo::Engine::Weft && quiere)
-            std::printf("[weft] x%d over %s, presenting in %s\n", quiere, overGame ? ("the game " + ui.hud.state().fg.exe).c_str() : "a video",
+            std::printf("[weft] x%d over %s, presenting in %s\n", quiere, overGame ? ("the game " + ui.hud.state().fg.weftKey()).c_str() : "a video",
                         jit ? "FIFO, just in time" : mailbox ? "Mailbox" : "FIFO");
           else
             std::printf("[fg-video] %s\n", quiere ? ("x" + std::to_string(quiere)).c_str() : "apagada");
@@ -10006,7 +11224,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           fgVideoRoto = false;
         }
         const int present = routed.present;
-        if (present == 2 && fgPresent != 2) {
+        // A display-mode change invalidates the old deadlines and the
+        // learned queue depth. Per-refresh VRR hints never reset JIT.
+        if (present == 2 && (fgPresent != 2 || (!overGame && std::abs(fgJitHz-g_hzPanel) > 0.25))) {
+          fgJitHz = g_hzPanel;
           fgJit.reset(), fgJitBroken = false;
           static const char *byHand = entornoOdyssey("ODYSSEYVK_WEFT_JIT_MARGIN_MS");
           if (byHand && *byHand) fgJit.force(std::max(0.0, std::atof(byHand)) / 1000.0);
@@ -10020,15 +11241,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         {
           Hud::State::Fg &fgV = ui.hud.state().fg;
           const bool live = quiere > 0 && engine == FgVideo::Engine::Weft && fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
-          const bool inTime = present == 2 && wv.presentIds();
-          const float real = live ? g_realPerSec : 0.0f, made = live ? g_genVideoPorSeg : 0.0f, cost = live ? (float)fgVideo.costMs() : 0.0f;
+          const bool inTime = present == 2 && wv.presentIds() && !fgJit.standingDown();
+          const float real = live ? g_realPerSec : 0.0f, cost = live ? (float)fgVideo.costMs() : 0.0f;
+          float made = live ? g_genVideoPorSeg : 0.0f;
+          float visible = live ? g_shownPerSec : 0.0f;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+          if (live && (trackingWeft || trackingVideo == 2) && screenFeedback.total() >= 0.0f) {
+            made = screenFeedback.generated();
+            visible = made + screenFeedback.real();
+          }
+#endif
           const float margin = inTime ? (float)(fgJit.marginNow() * 1000.0) : 0.0f;
           const int misses = inTime ? (int)fgJit.misses : 0;
           const bool moved = live != fgV.weftLive || inTime != fgV.weftJit || std::fabs(real - fgV.weftReal) > 0.4f || std::fabs(made - fgV.weftMade) > 0.4f ||
                              std::fabs(cost - fgV.weftCost) > 0.04f || std::fabs(margin - fgV.weftMargin) > 0.04f || misses != fgV.weftMisses;
           /* (3.0.12) the generated frames' share, and the adaptive target's multiplier now */
-          const float share = live ? (float)fgVideo.generatedShare() : -1.0f;
-          const int adaptiveMult = live && fgVideo.adaptiveOn() ? fgVideo.adaptiveMultiplier() : 0;
+          // Use the same presentation window for both terms. A requested
+          // x6 ceiling is neither a measured 83% share nor a measured x6.
+          const float share = !live ? -1.0f : !overGame ? (visible > 0 ? std::clamp(made / visible,0.f,1.f) : -1.0f)
+                                                       : float(fgVideo.generatedShare());
+          const int adaptiveMult = live && fgAdaptive ? -1 : 0;
           const bool movedShare = std::fabs(share - fgV.weftShare) > 0.02f || adaptiveMult != fgV.weftAdaptiveMult;
           fgV.weftShare = share, fgV.weftAdaptiveMult = adaptiveMult;
           if (moved || movedShare) {
@@ -10044,8 +11276,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          does not decide how Weft presents. Before, any ShaderBeam kept FIFO and said nothing: Rodolfo chose Mailbox in Raji,
          the log said «presenting in Mailbox» and the swapchain stayed FIFO (6 Dec 2026) */
       const bool weftOpen = fgVideo.abierto() && fgVideo.engine() == FgVideo::Engine::Weft;
-      const bool beamHoldsFifo = wv.hazEncendido() && wv.hazRefrescos() > 1.05f;
-      wv.setMailbox(fgPresent == 1 && weftOpen && !beamHoldsFifo);
+      const bool beamHoldsFifo = fgpacing::beamReservesRefreshes(wv.hazEncendido(), wv.hazRefrescos());
+      const bool desktopPresent = desktopMailbox && opts.desktop && !fgVideo.abierto();
+      wv.setMailbox(!beamHoldsFifo && (desktopPresent || (fgPresent == 1 && weftOpen)));
       {
         static bool saidBeamFifo = false;
         const bool held = fgPresent == 1 && weftOpen && beamHoldsFifo;
@@ -10058,9 +11291,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         Hud::State::Fg &fgV = ui.hud.state().fg;
         const bool jitDown = fgPresent == 2 && wv.presentIds() && fgJit.standingDown();
-        const bool beamOn = wv.hazEncendido();
-        if (fgV.beamHoldsFifo != beamHoldsFifo || fgV.beamOn != beamOn || fgV.weftJitDown != jitDown || std::fabs(fgV.weftShown - g_shownPerSec) > 0.4f) {
-          fgV.beamHoldsFifo = beamHoldsFifo, fgV.beamOn = beamOn, fgV.weftJitDown = jitDown, fgV.weftShown = g_shownPerSec;
+        const bool beamOn = beamHoldsFifo;
+        float weftShown = g_shownPerSec;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+        if ((trackingWeft || trackingVideo == 2) && screenFeedback.total() >= 0.0f)
+          weftShown = screenFeedback.real() + screenFeedback.generated();
+#endif
+        if (fgV.beamHoldsFifo != beamHoldsFifo || fgV.beamOn != beamOn || fgV.weftJitDown != jitDown || std::fabs(fgV.weftShown - weftShown) > 0.4f) {
+          fgV.beamHoldsFifo = beamHoldsFifo, fgV.beamOn = beamOn, fgV.weftJitDown = jitDown, fgV.weftShown = weftShown;
           if (fgV.modelo == 2 || fgV.video) ui.inputChanged = ui.inputChanged || ui.hud.state().menuFg;
         }
       }
@@ -10076,10 +11314,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const char *e = entornoOdyssey("ODYSSEYVK_WEFT_STEPS");
         return e && e[0] == '1';
       }();
-      const bool locking = wv.mailbox() && weftOpen && !lockOff && !fgFill;
+      const bool locking = wv.mailbox() && weftOpen && !lockOff && !fgFill && !fgManualBatch;
       fgVideo.lockMailbox(locking, g_hzPanel, g_mailboxDrawMs);
+      static const bool latencyTrial = [] {
+        const char *value = std::getenv("SPATIALHUB_WEFT_LATENCY");
+        return value && std::strcmp(value, "1") == 0;
+      }();
+      fgVideo.latencyFifo(latencyTrial && weftOpen && fgOverGame && !fgFill && !wv.mailbox() && !wv.hazEncendido() ? g_hzPanel : 0.0);
       wv.setPresentIds(((fgPresent == 2 && !fgJitBroken) || locking || stepsLog) && weftOpen);
-      if (!fgVideo.abierto()) g_genVideoPorSeg = g_realPerSec = 0.0f, g_turnFg = false;
+      static double tGen = 0.0;
+      if (!fgVideo.abierto()) {
+        gameMotion.pause();
+        g_genVideoPorSeg = g_shownPerSec = g_realPerSec = 0.0f;
+        g_turnNew = g_turnHeld = g_turnFg = false;
+        g_turnView = nullptr;
+        tGen = 0.0;
+      }
       if (fgVideo.abierto()) {
         bool cambio = false;
         /* (v1.18) with its image: the effects also pass over the generated ones (see setFuenteGenerada) */
@@ -10098,7 +11348,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (wv.hazPuesto() && wv.hazTomaCuadro()) batch = newSource, madeFrom = wv.hazDrive().into;
         /* (2.7.5) over a video, the frame that came last turn: taken as real now, or let go as the same picture again */
         /* (3.1.4) the layer's fields, as they become whole: when each was first seen is what pairs it with its real frame */
-        gameMotion.poll(glfwGetTime(), !gameMotionOff && fgOverGame && fgEngine == FgVideo::Engine::Weft && fgVideo.abierto());
+        if (fgOverGame && fgEngine == FgVideo::Engine::Weft && !ui.outsideOnly && !ui.guestGameDepth && !gameMotionOff && !g_forgeSinkOn)
+          gameMotion.poll(glfwGetTime(), true);
+        else gameMotion.pause();
         if (static double motionTold = 0.0; fgOverGame && fgVideo.abierto() && glfwGetTime() - motionTold > 30.0) {
           motionTold = glfwGetTime();
           const FgVideo::MotionFigures mf = fgVideo.motionFigures();
@@ -10121,11 +11373,36 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::printf("[weft] off for this session: %s\n", e.c_str());
           std::fflush(stdout);
         }
+        bool fgTimed = false;   /* (3.5.14) the next generated frame's moment is known (below) */
         if (!fgVideo.abierto()) {
           vistaFg = VK_NULL_HANDLE;
         } else if (fgVideo.fills()) {
           /* (2.6.17) Weft on a CRT: this refresh's frame, made now for its moment */
-          vistaFg = fgVideo.vistaRefresh(now, g_hzPanel, &cambio, fgEvery);
+          const bool scanPaced = !fgOverGame && wv.hazPuesto() &&
+                                 (wv.hazAjustes().modo == haz::Crt || wv.hazAjustes().automaticBfi()) &&
+                                 haz::wholeScan(wv.hazRefrescos());
+          if (!scanPaced || wv.hazNuevoCiclo()) {
+            const double clock = scanPaced ? haz::hzReales(g_hzPanel, wv.hazRefrescos()) : g_hzPanel;
+            // Sample after capture and neural work. The selection time
+            // matters when FIFO wakes two turns in the same refresh.
+            const double at = (!fgOverGame || pacedGame) && !scanPaced ? glfwGetTime() : now;
+            vistaFg = fgVideo.vistaRefresh(at, clock, &cambio, scanPaced ? 1 : fgEvery,
+                                         0, fgAdaptiveFill && wv.mailbox(), fgLimitHz);
+            // Display-paced Mailbox uses the display clock, but submissions
+            // are nonblocking. A newly due picture may replace a pending
+            // commit immediately. Polling without a new slot cannot.
+            if (fgAdaptiveFill && wv.mailbox()) {
+              if (cambio) g_fgSlotDue = true;
+              if (!scanPaced && vistaFg && (!wv.hazPuesto() ||
+                  (wv.hazAjustes().automaticTiming() && wv.hazRefrescos() <= 1.0f && !wv.hazDepura()))) {
+                g_fgNextDue = fgVideo.nextFillDue();
+                if (g_fgNextDue > at) {
+                  idleTurn.by(g_fgNextDue);
+                  fgTimed = true;
+                }
+              }
+            }
+          }
         } else if (wv.hazPuesto() && wv.hazAjustes().porSiSolo() && wv.hazDrive().made) {
           if (wv.hazNuevoCiclo()) vistaFg = batch ? fgVideo.vistaEn(haz::madePlace(wv.hazDrive().into, madeFrom, wv.hazDrive().each), &cambio) : VK_NULL_HANDLE;
         } else if (byPlace) {
@@ -10139,19 +11416,36 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (3.0.22) locked to the refresh, by the clock as it is now, not as it was when the turn began: a turn that took a real
              frame (the capture, Weft's batch) has spent milliseconds already, and the point due by now is the one whose moment is
              nearest to when this picture lands (MEASURED in NINJA GAIDEN 2: the locked points went out 1.6 ms late on average) */
-          const double lookNow = fgVideo.lockClasses() > 0 ? glfwGetTime() : now;
-          vistaFg = fgVideo.vista(fgpacing::lookAt(wv.mailbox() ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo, lookNow, g_hzPanel,
-                                                   onePer || fgVideo.engine() == FgVideo::Engine::Weft),
-                                  &cambio);
+          const double lookNow = fgFullSix || fgVideo.lockClasses() > 0 ? glfwGetTime() : now;
+          const bool clockSix = fgFullSix && fgVideo.pacedSix();
+          const double look = clockSix ? lookNow : fgpacing::lookAt(wv.mailbox() ? fgpacing::Present::Mailbox : fgpacing::Present::Fifo, lookNow, g_hzPanel,
+                                               onePer || fgVideo.engine() == FgVideo::Engine::Weft);
+          const bool variable = effectDisplay.variable() || desktopRefresh == BeamRefreshPolicy::Variable;
+          double slotHz = clockSix ? g_hzPanel : 0.0;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+          if (clockSix && variable && trackingVideo == 2) slotHz = screenFeedback.variableHz(slotHz);
+#endif
+          vistaFg = fgVideo.vista(look, &cambio, slotHz, wv.mailbox(), variable);
           if (wv.mailbox() && fgVideo.engine() == FgVideo::Engine::Weft) g_fgSlotDue = g_fgSlotDue || cambio, g_fgNextDue = fgVideo.nextDue(lookNow);
+          /* (3.5.14) a slot is taken once it is due by `look`: a turn that sleeps wakes when that is so for the next one. The last
+             real frame's batch over, the next comes with the capture's wakeup */
+          const double next = fgVideo.nextDue(look);
+          if (next > 0.0) idleTurn.by(next - (look - lookNow));
+          fgTimed = true;
         }
+        /* (3.5.14) the generated frames due at every refresh or at the beam's cycle have no moment a turn could sleep until, and
+           a batch's flow from the other card no signal */
+        if (fgVideo.abierto() && (!fgTimed || fgVideo.flowOwed())) idleTurn.unsignalled = true;
+        // On a mid-scan allocation change the previously selected view
+        // might belong to the destroyed ring. Never bind that descriptor.
+        frame_trace::Generated identity;
+        const VkImage image = fgVideo.imagenDe(vistaFg, &identity);
+        if (vistaFg && !image) vistaFg = VK_NULL_HANDLE;
         const VkImageView vg = vistaFg;
 #ifdef HAVE_CAPTURE
-        frame_trace::Generated identity;
-        const VkImage image = fgVideo.imagenDe(vg, &identity);
         wv.setFuenteGenerada(vg, image, fgVideo.ancho(), fgVideo.alto(), identity);
 #else
-        wv.setFuenteGenerada(vg, fgVideo.imagenDe(vg), fgVideo.ancho(), fgVideo.alto());
+        wv.setFuenteGenerada(vg, image, fgVideo.ancho(), fgVideo.alto());
 #endif
         if (cambio) algoNuevo = true;
         /* (2.7.x) what this turn would show, counted when it is presented (below, after wv.frame): in Mailbox the loop goes round
@@ -10159,13 +11453,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            165 Hz screen (Raji, x4, 6 Dec 2026) */
         g_turnView = (const void *)vg, g_turnNew = g_turnNew || newSource, g_turnHeld = fgVideo.holding(), g_turnFg = true;
         {   /* (v1.18) for the videos' monitor: the generated ones shown, each second */
-          static double tGen = 0.0;
           static long gen0 = 0, shown0 = 0, real0 = 0;
           const long shown = g_pictures.shown, generated = g_pictures.generated;
-          if (tGen <= 0.0 || now - tGen > 5.0) tGen = now, gen0 = generated, shown0 = shown, real0 = fgVideo.reales();
+          if (tGen <= 0.0 || now - tGen > 5.0 || fgVideo.reales() < real0) {
+            tGen = now, gen0 = generated, shown0 = shown, real0 = fgVideo.reales();
+            g_genVideoPorSeg = g_shownPerSec = g_realPerSec = 0.0f;
+          }
           else if (now - tGen >= 1.0) {
             g_genVideoPorSeg = (float)((double)(generated - gen0) / (now - tGen)), g_shownPerSec = (float)((double)(shown - shown0) / (now - tGen));
             g_realPerSec = (float)((double)(fgVideo.reales() - real0) / (now - tGen));
+            if (fgAdaptiveFill || fgPhysicalCrt) {
+              auto &priority = fgVideo.videoPriority();
+              double delivered = -1.0;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+              if (trackingOutput) delivered = screenFeedback.total();
+#endif
+              const bool was = priority.limited;
+              if (priority.sample(now, g_realPerSec, fgLimitHz > 0 ? fgLimitHz : double(g_hzPanel), delivered, fgPhysicalCrt) != was)
+                std::printf("[weft] base %.1f fps, %.1f presents/s: %s\n", g_realPerSec, delivered,
+                            priority.limited ? "easing interpolation" : "full cadence");
+            }
             tGen = now, gen0 = generated, shown0 = shown, real0 = fgVideo.reales();
           }
         }
@@ -10180,14 +11487,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           /* (2.7.21) the source's rate the batches are paced by (fgpacing::Cadence) */
           char paced[64] = "";
           if (fgVideo.engine() == FgVideo::Engine::Weft && !fgVideo.fills()) std::snprintf(paced, sizeof paced, ", paced at %.2f", fgVideo.pace());
+          if (!fgOverGame && fgVideo.fills()) {
+            const bool gated = wv.hazPuesto() && haz::wholeScan(wv.hazRefrescos());
+            const double goal = gated ? haz::hzReales(g_hzPanel, wv.hazRefrescos()) : g_hzPanel / std::max(1, fgEvery);
+            if (fgAdaptiveFill && !gated)
+              std::snprintf(paced, sizeof paced, ", adaptive clock %.2f Hz%s", fgLimitHz > 0 ? fgLimitHz : goal, fgVideo.videoPriority().limited ? " (source priority)" : "");
+            else std::snprintf(paced, sizeof paced, ", target %.2f Hz%s", goal, gated ? " (beam)" : "");
+          }
           /* (2.7.x) the real frames that came, the generated ones and all the distinct pictures that were presented, against the
              screen's refresh and the way it presents: x3 and x4 over a game at 72 both end at the refresh */
-          if (tCuenta > 0.0)
-            std::printf("[fg-video] x%d · per second: %.1f real frames came%s%s, %.1f generated and %.1f distinct pictures were presented (%.0f Hz, %s%s) · "
+          const std::string mode = fgAdaptive ? "adaptive" : "x" + std::to_string(fgVideo.multiplicador());
+          if (tCuenta > 0.0 && fgVideo.reales() >= r0 && fgVideo.arrivals() >= a0)
+            std::printf("[fg-video] %s · per second: %.1f real frames came%s%s, %.1f generated and %.1f distinct pictures submitted (%.0f Hz, %s%s) · "
                         "the effects went over %.1f generated\n",
-                        fgVideo.multiplicador(), (double)(fgVideo.reales() - r0) / (now - tCuenta), repeats, paced, (double)(g_pictures.generated - g0) / (now - tCuenta),
-                        (double)(g_pictures.shown - s0) / (now - tCuenta), g_hzPanel, wv.mailbox() ? "Mailbox" : wv.presentIds() ? "FIFO just in time" : "FIFO",
-                        wv.presentIds() && fgJit.standingDown() ? ", stood down" : "", (double)(wv.efectosEnGenerados() - e0) / (now - tCuenta));
+                        mode.c_str(), (double)(fgVideo.reales() - r0) / (now - tCuenta), repeats, paced, (double)(g_pictures.generated - g0) / (now - tCuenta),
+                        (double)(g_pictures.shown - s0) / (now - tCuenta), g_hzPanel, wv.mailbox() ? "Mailbox" : fgPresent == 2 && wv.presentIds() ? "FIFO just in time" : "FIFO",
+                        fgPresent == 2 && wv.presentIds() && fgJit.standingDown() ? ", stood down" : "", (double)(wv.efectosEnGenerados() - e0) / (now - tCuenta));
           std::fflush(stdout);
           tCuenta = now, r0 = fgVideo.reales(), g0 = g_pictures.generated, s0 = g_pictures.shown, e0 = wv.efectosEnGenerados(), a0 = fgVideo.arrivals(),
           d0 = fgVideo.repeats();
@@ -10197,10 +11512,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_OPENCV
     if (rastreoVivo) algoNuevo = true;
 #endif
-    if (wv.hazPuesto() && (!wv.hazAjustes().followsOutput() || wv.hazDepura())) algoNuevo = true;
-    if (!opts.alwaysRender && kind == SourceKind::Capture && !algoNuevo &&
-        now - ultimoPresente < 1.0 / 30.0)
+    if (wv.hazPuesto() && (wv.hazRefrescos() > 1.0f || !wv.hazAjustes().automaticTiming() ||
+                          bfiControl.repaint() || wv.hazDepura())) algoNuevo = true;
+    if (!opts.alwaysRender && kind == SourceKind::Capture && !algoNuevo && now - ultimoPresente < 1.0 / 30.0) {
+      /* (3.5.14) this went straight round, without the nap below (loop_wait.h): it sleeps until the source has something new
+         or something is due, the floor of 30 pictures a second among them */
+      idleTurn.by(ultimoPresente + 1.0 / 30.0);
+      sleepIdle(idleTurn, loopwait::kMost);
       continue;
+    }
     tirTrabajo0 = glfwGetTime();
     stretch.mark("taking the frame and the generated ones");
     if (newSource) {   /* the gaps between the game's (or the video's) frames: if they are large, it is the one that stutters */
@@ -10314,8 +11634,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         const bool subido = conGuia.empty() ? wv.setDepthMap(mfMapa.data(), mfW, mfH, &errmf)
                                             : wv.setDepthMapGuia(conGuia.data(), mfW, mfH, &errmf);
-        if (subido) mfMapa.clear();
-        else std::fprintf(stderr, "[mapa fijo] no se pudo subir: %s\n", errmf.c_str());
+        if (subido) {
+          depthObservers.submit(SHP_DEPTH_FIXED, mfMapa, mfW, mfH, depthObservationBlocked);
+          mfMapa.clear();
+        } else std::fprintf(stderr, "[mapa fijo] upload failed: %s\n", errmf.c_str());
       }
     }
     /* in legacy mode, if the camera lost the face the lattice is dropped and the video is seen as it is: without anyone
@@ -10742,7 +12064,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (2.7.9) «Caras con detalle»: faces in what is shown, on the same small copy as the depth's (face_watch.h). While the
        depth reads it, the depth's own copies are looked at too (below); else one is asked for here, ten times a second */
     const bool depthCopies = !readingFormat && convActivo && redHaceFalta && red.ready() && wv.converterReady();
-    const int faceContent = opts.desktop ? 0 : ui.esJuego == 1 ? 2 : 1;
+    const int faceContent = opts.desktop ? 0 : ui.gameRelief() ? 2 : 1;
     const double faceAspect = wv.fuenteAlto() > 0 ? (double)wv.fuenteAncho() / wv.fuenteAlto() : 16.0 / 9.0;
     {
       static bool facesAsked = false;
@@ -10752,11 +12074,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       } else if (facesAsked) {
         if (wv.tomarChico(faceCopy)) {
           facesAsked = false;
-          facewatch::offer(faceCopy.data(), wv.converterSize(), wv.converterSize(), faceAspect, faceContent, faceContent == 2 ? ui.appJuego : std::string(), now);
+          facewatch::offer(faceCopy.data(), wv.converterSize(), wv.converterSize(), faceAspect, faceContent, faceContent == 2 ? ui.effectProfile() : std::string(), now);
         } else if (!wv.chicoPendiente()) {
           facesAsked = false;
         }
-      } else if (!opts.desktop && wv.hasSource() && facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.appJuego)) {
+      } else if (!opts.desktop && wv.hasSource() && facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.effectProfile())) {
         std::string ferr;
         if ((wv.converterReady() || wv.prepareConverter(518, &ferr)) && wv.pedirChico(&ferr)) facesAsked = true;
       }
@@ -10826,7 +12148,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         const double v = e ? std::atof(e) : -1.0;
         return v >= 0.0 && v <= 100.0 ? v / 1000.0 : -1.0;
       }();
-      const bool fromGame = red.usandoJuego() && gameDepthMode() == GameDepth::kNow;
+      const bool fromGame = !ui.outsideOnly && red.usandoJuego() && gameDepthMode() == GameDepth::kNow;
       bool gameMapDue = false;
       if (fromGame) {
         const uint64_t s = gameDepthSeq();
@@ -10875,8 +12197,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         std::string cerr;
         const bool leido = chico.size() == (size_t)wv.converterSize() * (size_t)wv.converterSize() * 4u;
         if (leido) {
-          if (facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.appJuego))   /* (2.7.9) the depth's copy, for the faces too */
-            facewatch::offer(chico.data(), wv.converterSize(), wv.converterSize(), faceAspect, faceContent, faceContent == 2 ? ui.appJuego : std::string(), now);
+          if (facewatch::due(now, neuralStage.wantsFaces(faceContent), faceContent == neuralviewer::Game, ui.effectProfile()))   /* (2.7.9) the depth's copy, for the faces too */
+            facewatch::offer(chico.data(), wv.converterSize(), wv.converterSize(), faceAspect, faceContent, faceContent == 2 ? ui.effectProfile() : std::string(), now);
           if (watchFormat && videoFormat.format == 0 && !wv.mediaFuente())
             checkVideoFormat(chico, wv.converterSize());
           /* The two planes' hardness can be raised or lowered with `g`/`v` in the middle of the film: it is passed to the
@@ -10885,7 +12207,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           red.setPlanos(ui.tune.planos);
           red.setMuestras(ui.tune.muestras);
           red.setPredictCameraTurn(ui.appJuego == "1091500");
-          red.setPermitirJuego(sobreJuego(ui));   /* DLSS's depth, if the layer writes it (v1.13) */
+          red.setVideoPlayback(!opts.desktop && !ui.outsideOnly && seguroNoJuego(ui));
+          red.setPermitirJuego(!ui.outsideOnly && sobreJuego(ui));   /* DLSS's depth, if the layer writes it (v1.13) */
           submittedGuide = readyGuide.sameView(currentGameView()) ? readyGuide : game_depth::GuideCapture{};
           hiloRed.arrancar(&red, chico.data(), wv.converterSize(), textoAncla, wv.converterGain(),
                            apoyoAuto ? -1.0f : wv.converterRef(), sobreJuego(ui), submittedGuide);
@@ -10899,9 +12222,9 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       std::vector<uint8_t> mascara;
       int masW = 0, masH = 0;
       float fracTexto = 0.0f;
-      std::vector<uint8_t> mapaRG, salRejilla;
+      std::vector<uint8_t> salRejilla;
       int salLado = 0, rgW = 0, rgH = 0;
-      const int estado = hiloRed.recoger(mapa, msHecho, errHecho, &mascara, &masW, &masH, &fracTexto, &mapaRG,
+      const int estado = hiloRed.recoger(mapa, msHecho, errHecho, &mascara, &masW, &masH, &fracTexto,
                                          &salRejilla, &salLado, &rgW, &rgH);
       const bool obsolete = estado == 1 && red.associatedGameFrame() && !submittedGuide.currentFor(currentGameView());
       if (obsolete || estado < 0) {
@@ -10918,14 +12241,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const char *e = std::getenv("ODYSSEYVK_EXACT_DEPTH");
           return !(e && e[0] == '0');
         }();
+        // The upload takes its own copy synchronously. Do not retain this
+        // reference beyond the current turn or across another job.
+        const auto &mapaRG = hiloRed.mapaRG;
         const bool subido = rgW > 0 && mapaRG.size() == (size_t)rgW * (size_t)rgH * 4u
                                 ? wv.setDepthMapGuia(mapaRG.data(), rgW, rgH, &cerr)
                                 : mapaRG.size() == mapa.size() * 2
                                       ? wv.setDepthMapRG(mapaRG.data(), red.size(), red.size(), &cerr)
                                       : wv.setDepthMap(mapa.data(), red.size(), red.size(), &cerr);
         if (subido) {
+          // Observe the processed CPU plane before eye distribution or color guidance.
+          depthObservers.submit(red.usandoJuego() ? SHP_DEPTH_GAME : SHP_DEPTH_CONVERTER,
+                                mapa, red.size(), red.size(), depthObservationBlocked);
           const float shaderSoft = red.motionSoft();
-          wv.setExactDepth(!red.usandoJuego() ? 1.0f : gameDepthMode() == GameDepth::kNow ? 4.0f + 0.99f * shaderSoft : gameDepthMode() == GameDepth::kBefore ? 3.0f : kExactDepth ? 2.0f : 1.0f);
+          // Title screens can use inferred depth even when gameplay uses the game's map.
+          const float inferred = ui.gameRelief() && !opts.desktop ? 1.5f : 1.0f;
+          wv.setExactDepth(!red.usandoJuego() ? inferred : gameDepthMode() == GameDepth::kNow ? 4.0f + 0.99f * shaderSoft :
+                           gameDepthMode() == GameDepth::kBefore ? 3.0f : kExactDepth ? 2.0f : inferred);
         } else {
           red.invalidateGameAlignment();
         }
@@ -11023,9 +12355,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               }
             }
           }
-          if (red.lastCut())
-            std::printf("[conversor] cambio de plano (%ld): se reinicia la escala de profundidad y el apoyo\n",
-                        red.cutCount());
+          if (red.lastCut() || red.videoReturn()) {
+            videoGainUntil = !opts.desktop && !ui.outsideOnly && seguroNoJuego(ui) ? now + 0.24 : -1.0;
+            if (red.videoReturn())
+              std::printf("[conversor] short video return, restoring the previous depth reference\n");
+            else
+              std::printf("[conversor] scene change (%ld), updating depth scale and support\n", red.cutCount());
+          }
           if (convHechas == 0) marcaArranque("primer mapa");
           if (++convHechas == 1 || convHechas % 150 == 0)
             std::printf("[conversor] profundidad en %.1f ms con %s (cuadro %lld)\n", convMs,
@@ -11140,7 +12476,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           ui.preajustePedido = -1;
         }
       }
-      const float exRel = red.sinRed() ? exGanancia : 1.0f;
+      const bool performanceMap = red.sinRed() && !red.menuActive();
+      const float exRel = performanceMap ? exGanancia : 1.0f;
       /* The reach of the relief with the network, in Auto and in Manual (v1.12), with the eyes' distance (the tracking's;
          without a camera, the nominal pose of 65.1 cm) and this panel's pitch (598 mm / 3840 px): the outer cap is left at
          0.3 degrees of parallax between the eyes, reach = d * tan(0.3 degrees) / (2 * 12.67 px * 0.156 mm), and never below
@@ -11154,12 +12491,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          Experimental tab (`exp_topes_red`), which went in 1.12; ODYSSEYVK_TOPES_RED sets it by hand for the workshop. */
       static float tAlcance = -1.0f;
       static double tAlcanceT = -1.0;
-      if (!red.sinRed()) {
+      if (!performanceMap) {
         if (kTopesRedFijos) {
           tAlcance = exTopesRed;
         } else {
           /* (v1.50) over a video, a margin on top of the rule (reach.h); the slider moved, it is followed at once */
-          const int margin = ui.oemOn ? ui.oemMargin : seguroNoJuego(ui) ? ui.reachMargin : ui.esJuego == 1 ? ui.gameMargin : 0;
+          const int margin = ui.oemOn ? ui.oemMargin : seguroNoJuego(ui) ? ui.reachMargin : ui.gameRelief() ? ui.gameMargin : 0;
           static int marginSeen = -1;
           const float tComodo = reach::reachAt(wv.eye().z, margin);
           if (tAlcance < 0.0f || (marginSeen >= 0 && margin != marginSeen)) tAlcance = tComodo;
@@ -11168,10 +12505,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           tAlcanceT = now;
         }
       }
-      wv.setTopeEscala(red.sinRed() ? exTopes : tAlcance);
+      wv.setTopeEscala(performanceMap ? exTopes : tAlcance);
       {
         static bool dicho = false;
-        if (!red.sinRed() && kTopesRedFijos && !dicho) {
+        if (!performanceMap && kTopesRedFijos && !dicho) {
           dicho = true;
           std::printf("[conversor] alcance del relieve fijado por ODYSSEYVK_TOPES_RED: x%.2f (topes por ojo +%.1f / -%.1f px)\n",
                       (double)exTopesRed, 12.67 * exTopesRed, 9.98 * exTopesRed);
@@ -11180,7 +12517,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       {
         static bool dicho = false;
-        if (red.sinRed() && !dicho) {
+        if (performanceMap && !dicho) {
           dicho = true;
           std::printf("[conversor] sin red: relieve x%.2f · topes x%.2f (+%.1f / -%.1f px por ojo) · paralaje de la cabeza "
                       "x%.1f · mezcla %.0f %%\n",
@@ -11190,12 +12527,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       /* without a network (performance mode) the base is the measured presets': neither Pop-out nor the global `relieve`
          count, and the screen's plane is the automatic one (rendimiento.h) */
-      float ganancia = (red.sinRed() ? rendimiento::kGananciaBase : gananciaRelieve(st.popout)) * exRel;
+      float ganancia = (performanceMap ? rendimiento::kGananciaBase : gananciaRelieve(st.popout)) * exRel;
       /* (v1.68) the strength (relief_presets.h): above 100 the screen's plane moves (in Manual the signs go on resting
          there, so that switching does not move them), below it the gain goes down, only in Auto; not in the OEM mode nor without a network */
-      const int strength = ui.oemOn || red.sinRed() ? relief::kStrengthDefault
+      const int strength = ui.oemOn || performanceMap ? relief::kStrengthDefault
                            : seguroNoJuego(ui)                    ? (ui.youtubeStrength > 0 ? ui.youtubeStrength : ui.videoStrength)
-                           : ui.esJuego == 1                      ? ui.gameStrength
+                           : ui.gameRelief()                      ? ui.gameStrength
                                                                   : relief::kStrengthDefault;
       red.setBalance(relief::balance(strength));
       /* the automatic Pop-out (experimental branch): in Auto, with the saliency's plane on the subject, the largest gain
@@ -11205,7 +12542,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          px and 31 %). It varies 1.2 % with the noise and jumps at most 2.6 % in a sweep; it is smoothed (below) and jumps
          at the cuts. Cap: what Pop-out 50 would give with `relieve = 2,00` and the same reach, so that an almost flat scene
          does not inflate the network's noise. */
-      if (!red.sinRed() && (st.focoVisible || ui.oemOn) && apoyoAuto) {
+      if (!performanceMap && (st.focoVisible || ui.oemOn) && apoyoAuto) {
         static float gAuto = -1.0f;
         static double tAuto = -1.0;
         /* the reach (above): half a degree of parallax at the eyes' distance */
@@ -11221,7 +12558,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
            MEASURED with three YouTube videos: against an even smoothing of 0.6 s, what is stuck to the cap goes down from
            2.2-3.8 % to 1.4-1.5 % (and in the worst frames, from 4-15 % to 2.4-6.2 %), with 3-8 % less relief and the same
            change per frame */
-        if (gAuto < 0.0f || red.lastCut()) gAuto = g;
+        if (gAuto < 0.0f) gAuto = g;
+        else if (now < videoGainUntil && !red.usandoJuego() && !ui.oemOn)
+          gAuto += (g - gAuto) * float(1.0 - std::exp(-dt / 0.06));
+        else if (red.lastCut()) gAuto = g;
         else gAuto += (g - gAuto) * (float)std::min(1.0, dt / (g < gAuto ? 0.2 : 2.0));
         ganancia = gAuto * relief::gainFactor(strength);   /* (v1.68) after the smoothing: a preset pressed is seen at once */
         /* what the menu shows: the plane and the slider's equivalent Pop-out */
@@ -11259,57 +12599,40 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fflush(stdout);
         }
       }
-      float planoTrama = (apoyoAuto || red.sinRed()) ? red.autoPlane() : (float)st.depth / 100.0f;
-      /* (v1.48) the OEM mode: the plane and the gain of its rule, and the separation by what is on screen (playing x1, the
-         game's interface open x0.2, menus x0). Without the game's depth: a menu or a loading screen if it was giving it (flat);
-         if it never did, the network, as in Auto */
-      /* (2.6.12) the most used depth buffer can be the wrong one. MEASURED on 4 Dec with NINJA GAIDEN 2 Black: in native and
-         performance mode every read was «sin escena» (an almost empty 1920x1080 buffer), so the relief stayed flat and still,
-         while DLSS's depth followed the scene. After 2 s of a flat native depth, DLSS's is tried; it stays if it brings a scene
-         within 2 s, otherwise the native one comes back. Each switch makes the layer copy another buffer inside the game
-         (see g_nativeDepthEmpty), so it is tried once per session, and again only if DLSS's already brought a scene. Once
-         DLSS's is kept, the native one is not asked for again. The game's remembered mode is not changed */
+      float planoTrama = (apoyoAuto || performanceMap) ? red.autoPlane() : (float)st.depth / 100.0f;
+      // Probe only on a visual transition with no useful scene. Once
+      // DLSS works, avoid touching a known-empty native buffer again.
       {
-        static double flatSince = -1.0, probeAt = -1.0, nextProbe = 0.0;
-        static bool probing = false, probedOnce = false;
-        const bool watch = ui.layerPresent && red.gameDepthWanted() && !ui.oemOn;
-        if (watch && fuenteJuego() == 1 && red.usandoJuego() && !red.gameFlat()) g_dlssDepthScene = true;
-        if (!watch) {
-          if (probing) ponerFuenteJuego(2), probing = false;
-          flatSince = -1.0;
-        } else if (probing) {
-          if (now - probeAt > 0.5 && red.usandoJuego() && !red.gameFlat()) {
-            probing = false, flatSince = -1.0, g_nativeDepthEmpty = g_dlssDepthScene = true;
-            std::printf("[depth] the native buffer has no scene; DLSS's depth does: it stays for this session\n");
-            std::fflush(stdout);
-          } else if (now - probeAt > 2.0) {
-            ponerFuenteJuego(2);
-            probing = false, flatSince = -1.0, nextProbe = now + 30.0;
-            std::printf("[depth] the native buffer has no scene and DLSS gives no depth: back to the native one\n");
-            std::fflush(stdout);
-          }
-        } else if (fuenteJuego() == 2 && g_nativeDepthEmpty && g_dlssDepthScene) {
-          ponerFuenteJuego(1);   /* asked again (native or performance mode): DLSS's, without touching that buffer */
-          std::printf("[depth] the native buffer had no scene in this session: DLSS's depth instead\n");
-          std::fflush(stdout);
-        } else if (fuenteJuego() == 2 && red.usandoJuego() && red.gameFlat()) {
-          if (flatSince < 0.0) flatSince = now;
-          if (now - flatSince > 2.0 && now >= nextProbe && (!probedOnce || g_dlssDepthScene)) {
-            probedOnce = true;
-            ponerFuenteJuego(1);
-            probing = true, probeAt = now;
-            std::printf("[depth] the native buffer has had no scene for %.1f s: trying DLSS's depth\n", now - flatSince);
-            std::fflush(stdout);
-          }
-        } else {
-          flatSince = -1.0;
+        using Probe = depth_continuity::GameProbe;
+        const bool watch = ui.layerPresent && red.gameDepthWanted() && !ui.oemOn && !ui.outsideOnly;
+        const unsigned cuts = red.missingCuts();
+        const bool changed = cuts != seenMissingCuts;
+        seenMissingCuts = cuts;
+        int source = fuenteJuego();
+        if (watch && source == 2 && g_nativeDepthEmpty && g_dlssDepthScene && !red.usandoJuego()) {
+          ponerFuenteJuego(1);
+          source = 1;
+        }
+        if (watch && source == 1 && red.usandoJuego()) g_dlssDepthScene = true;
+        switch (gameProbe.step(now, watch, source, red.usandoJuego(), red.gameMissing(), changed)) {
+        case Probe::TryDlss:
+          ponerFuenteJuego(1);
+          std::printf("[depth] scene change without native depth, probing DLSS\n");
+          break;
+        case Probe::KeepDlss:
+          g_nativeDepthEmpty = g_dlssDepthScene = true;
+          std::printf("[depth] keeping valid DLSS depth for this session\n");
+          break;
+        case Probe::RestoreNative:
+          ponerFuenteJuego(2);
+          std::printf("[depth] no DLSS scene, resuming native probes\n");
+          break;
+        case Probe::None: break;
         }
       }
       if (ui.oemOn) {
         static double tScene = -1.0;
-        static bool seen = false;
         const bool mapNow = red.oemMap();
-        seen = seen || mapNow;
         if (mapNow) {
           const float separation = oem::separation(st.depth);
           ganancia = oem::kGain * separation * oem::widened(ui.oemMargin);   /* (v1.56) with its margin */
@@ -11317,7 +12640,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           wv.setTopeEscala(oem::limitsFor(separation, ui.oemMargin));
         }
         const oem::SceneState::What before = ui.oemScene.what;
-        ganancia *= ui.oemScene.step(red.gameFlat() || (seen && !mapNow && ui.layerPresent), red.hudFrac(), tScene < 0.0 ? 0.0 : now - tScene);
+        // The OEM attenuation belongs to engine geometry. Inferred menu
+        // depth uses the normal model gain, even after leaving gameplay.
+        if (mapNow)
+          ganancia *= ui.oemScene.step(false, red.hudFrac(), tScene < 0.0 ? 0.0 : now - tScene);
+        else
+          ui.oemScene = oem::SceneState{};
         tScene = now;
         if (ui.oemScene.what != before) {
           static const char *kWhat[] = {"playing (separation x1)", "the game's interface open (x0.2)", "a menu or no scene (x0)"};
@@ -11379,11 +12707,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
           e = ajenas::mirar(pid);
           pidVentana = pid;
-          g_effectsInGame = e.launched.effectsInGame;
+          g_effectsInGame = !ui.outsideOnly && e.launched.effectsInGame;
           g_renderEffects = e.launched.renderEffects;
           g_gameThroughXwayland = e.launched.known && e.launched.insideGamescope && e.launched.path == launchdecision::Path::Xwayland;
-          g_gameMakoIn = e.launched.known && !e.launched.makoOut;
-          /* (v1.18) MAKO's real and generated frames, from the layer's counter */
+          g_gameMakoIn = !ui.outsideOnly && e.launched.known && !e.launched.makoOut;
+          gamePid = (long)ajenas::juegoDeLaVentana(pid);
+        }
+        if (ui.gameRelief()) {
+          // Both game paths count the frames Weft actually presents. Only
+          // a local game can supply an additional process counter.
           Hud::State::Fg &fgC = ui.hud.state().fg;
           const long antes = std::lround(fgC.reales) * 100000 + std::lround(fgC.generados);
           /* (v1.27) by the game's pid (inside gamescope the window is gamescope's and the counter is the game's: that is
@@ -11394,8 +12726,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             float r = 0.0f, g = 0.0f;
             bool conSalida = false;
             int modoP = -1;
-            gamePid = (long)ajenas::juegoDeLaVentana(pid);
-            const bool hay = leerCuentaFg(gamePid, ahoraA, &r, &g, &conSalida, &modoP, gameRates);
+            const bool hay = gamePid > 0 && leerCuentaFg(gamePid, ahoraA, &r, &g, &conSalida, &modoP, gameRates);
             // Cyberpunk's DLSS-G evaluations matched the excess presents and out-of-band renders in live ON/OFF tests.
             if (gamePid != e.game || strLower(e.exe) != "cyberpunk2077.exe" || e.mako) gameRates.generated = -1.0f;
             /* (v1.27) how the game presents (Rodolfo: «no te lo exijo, pero detectalo»): it is said once per change */
@@ -11464,16 +12795,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.18) the frame generation: whether MAKO is on the machine, the game's executable and whether its layer is
            loaded in it; and its profile, every 2 s or on changing games (the menu shows it and the box says what reaches
            the screen) */
-        {
+        if (ui.guestGameDepth) {
+          // Do not bind a viewer preset to a process, a Steam launch or a pending installation.
+          hsA.fg.hzPantalla = (float)g_hzPanel;
+        } else {
           Hud::State::Fg &fg = hsA.fg;
           static double tPerfil = -10.0;
           const bool otro = fg.exe != e.exe || fg.enJuego != e.mako;
-          fg.mako = mako::instalado();
-          static const bool lsfg = !mako::dllLossless().empty();
-          fg.lsfg = lsfg;
-          /* (v1.18) MAKO FG is no longer fixed within a session: it is installed from the menu. Whether it is there (every
-             2 s), whether the game received it (its MAKO_FG_HOST) and how its installation is going: this button's or one
-             from elsewhere (Integraciones, `spatialhub mako`) */
+          const auto before = fgChoices(fg);
+          fg.mako = !ui.outsideOnly && mako::instalado();
+          // Poll external installs and removals even with the menu open.
           static double tGenerador = -10.0;
           static std::string hostVisto = "-";
           const mako::Instalacion in = mako::leerInstalacion();
@@ -11481,29 +12812,23 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (in.enMarcha) {
             fg.instalando = true;
             fg.avance = in.total > 0 ? (float)((double)in.hecho / (double)in.total) : 0.0f;
-          } else if (g_fgInstalarPedido > 0 && in.hora >= g_fgInstalarPedido && (in.lista || !in.error.empty())) {
-            acabo = true;
-            fg.instalando = false, g_fgInstalarPedido = 0;
-            fg.aviso = in.lista ? idioma::tr("MAKO FG instalado: los juegos con MAKO lo reciben al volver a abrirlos (Integraciones lo escribe en Steam con Steam cerrado).")
-                                : idioma::trf("No se pudo instalar MAKO FG: {}", {in.error});
-            std::printf("[fg] la instalacion de MAKO FG acabo: %s\n", in.lista ? "instalado" : in.error.c_str());
-            std::fflush(stdout);
-          } else if (g_fgInstalarPedido > 0 && (long)std::time(nullptr) - g_fgInstalarPedido > 15) {
-            /* asked for and in 15 s without a line of its own: it did not start */
-            fg.instalando = false, g_fgInstalarPedido = 0;
-            fg.aviso = idioma::trf("No se pudo instalar MAKO FG: {}", {rutaEstadoOdyssey("mako-fg.log")});
-          } else if (g_fgInstalarPedido == 0 && fg.instalando) {
+          } else if (fg.instalando) {
             acabo = true, fg.instalando = false;   /* the one from elsewhere ended */
           }
-          if (acabo || hostVisto != e.fgHost || ahoraA - tGenerador >= 2.0) {
+          if (acabo || before.layer != fg.mako || hostVisto != e.fgHost || ahoraA - tGenerador >= 2.0) {
             tGenerador = ahoraA, hostVisto = e.fgHost;
             fg.generador = mako::generadorInstalado();
+            fg.lsfg = fg.mako && !mako::dllLossless().empty();
+            if (before.layer != fg.mako || before.host != fg.generador || before.lossless != fg.lsfg) {
+              tPerfil = -10.0;
+              if (hsA.menuFg) ui.inputChanged = true;
+            }
             fg.generadorJuego = !e.mako || mako::generadorEnJuego(e.fgHost);
             fg.megas = (mako::bytesGenerador() + 999999) / 1000000;
           }
           if (fg.instalando && hsA.menuFg) ui.inputChanged = true;   /* the button's bar */
           fg.exe = e.exe;
-          fg.enJuego = e.mako;
+          fg.enJuego = !ui.outsideOnly && e.mako;
           /* (3.2.18) and what a generator chosen now needs to know of the game (fg_next_launch.h) */
           if (fg.bits != e.bits || fg.gamescopeHdr != e.gamescopeHdr || fg.appid != ui.appJuego) ui.inputChanged = true;
           fg.appid = ui.appJuego, fg.gamePid = (long)e.game, fg.gameStart = e.gameStart, fg.bits = e.bits, fg.gamescopeHdr = e.gamescopeHdr;
@@ -11522,7 +12847,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
              appears */
           {
             static std::string seen;
-            if (fg.exe != seen) {
+            if (!ui.outsideOnly && fg.exe != seen) {
               seen = fg.exe;
               const fgmem::Applied a = fgmem::apply(fg.exe);
               if (a.changed) {
@@ -11678,23 +13003,55 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* (v1.17) «DLSS» only while the depth really comes from there (Rodolfo: «que solo diga dlss cuando este corriendose
          el depth de ahi»): the network's mark is set on each map, so with the converter stopped or the 3D off it was left
          with the last thing */
-      const bool dlss = red.usandoJuego() && wv.converterOn() && ui.hud.state().weaveOn;
+      const bool dlss = !ui.outsideOnly && red.usandoJuego() && wv.converterOn() && ui.hud.state().weaveOn;
       /* (v1.27) and in ShaderHub (the pill without 3D), even if there is no converter: there the box came out without the
          FPS, only with what is watched (Rodolfo: «el fps no muestra los generados en el modo reducido, y el modo reducido
          debe elegirse, los cuadros mas grandes deben mostrarse si se eligen») */
       const int modoJ = g_ajenas.hayFpsAjeno() || g_ajenas.menuVkd
                             ? 0
-                            : (dlss ? 1 : (sobreJuego(ui) && (wv.converterOn() || ui.hud.state().pastilla2D) ? 2 : 0));
+                            : (dlss ? 1 : (viewerGame(ui) && (wv.converterOn() || ui.hud.state().pastilla2D) ? 2 : 0));
       /* (v1.18) over a video, the videos' basic one (mode 3), with its own switch: the video's frames and, with the
          generation on, the generated ones shown */
       /* (v1.46) the settings' FPS monitor, off, takes the videos' box too (Rodolfo: «el fps monitor en el settings no apaga el
          monitor de cuadros en el modo de video»); on, the videos' has its own switch, `fps_video` */
-      const bool counterOn = ui.fpsFromPill >= 0 ? ui.fpsFromPill == 1 : g_fpsCuadro && (ui.esJuego == 1 || g_fpsVideo);
-      const bool deVideo = modoJ == 0 && counterOn && ui.esJuego == 0 && !g_ajenas.hayFpsAjeno();
+      const bool counterOn = ui.fpsFromPill >= 0 ? ui.fpsFromPill == 1 : g_fpsCuadro && (ui.gameRelief() || g_fpsVideo);
+      const bool deVideo = modoJ == 0 && counterOn && seguroNoJuego(ui) && !g_ajenas.hayFpsAjeno();
       const int modo = deVideo ? 3 : modoJ;
       const float presentedFps = g_gamePresentFps >= 0.0f ? g_gamePresentFps : (dlss ? fj : fuenteFps);
       const float gameFps = hs.fg.gameSimulationFps >= 0.0f ? hs.fg.gameSimulationFps : presentedFps;
-      const float vj = deVideo ? fuenteFps : gameFps, vs = deVideo ? g_genVideoPorSeg : (dlss ? fc : 0.0f);
+      const bool videoFg = deVideo && g_turnFg && !fgOverGame && fgVideo.abierto();
+      float visibleReal = -1.0f, visibleMade = -1.0f;
+      // The fallback counters share tGen. When confirmed output is
+      // available, replace the whole sample, including the input rate.
+      float videoInput = videoFg ? g_realPerSec : -1.0f;
+      const bool videoWeft = videoFg && fgVideo.engine() == FgVideo::Engine::Weft;
+#if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
+      const float total = trackingOutput ? screenFeedback.total() : -1.0f;
+      if (deVideo && trackingVideo == (videoFg ? 2 : 1) && total >= 0.0f) {
+        visibleReal = screenFeedback.real();
+        visibleMade = screenFeedback.generated();
+        if (videoFg) videoInput = screenFeedback.input();
+      }
+#endif
+      // Sample completed originals and intermediates over the same
+      // interval. Never use either as a compositor confirmation.
+      float produced = -1.0f, interpolated = -1.0f;
+      if ((videoWeft || (fgOverGame && fgVideo.abierto())) && fgManualBatch && !fgVideo.composeWorking()) {
+        const auto &work = fgVideo.production(now);
+        if (work.base >= 0) {
+          if (videoWeft) videoInput = work.base;
+          produced = work.total();
+          interpolated = work.made;
+        }
+      }
+      if (std::lround(produced) != std::lround(hs.fg.weftProduced)) ui.inputChanged = true;
+      hs.fg.weftProduced = produced;
+      hs.fg.weftInterpolated = interpolated;
+      if (std::lround(videoInput) != std::lround(hs.fg.videoInput) || videoWeft != hs.fg.videoWeft) ui.inputChanged = true;
+      hs.fg.videoInput = videoInput;
+      hs.fg.videoWeft = videoWeft;
+      const auto pictures = videofps::count(videoFg, fuenteFps, g_shownPerSec, g_genVideoPorSeg, visibleReal, visibleMade);
+      const float vj = deVideo ? pictures.original : gameFps, vs = deVideo ? pictures.generated : (dlss ? fc : 0.0f);
       const bool cuadroPuesto = counterOn;
       if ((int)std::lround(vj) != (int)std::lround(hs.fpsJuego) || (int)std::lround(vs) != (int)std::lround(hs.fpsCapa) ||
           hs.fpsCuadro != cuadroPuesto || hs.fpsModo != modo)
@@ -11705,7 +13062,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         static double tLayer = -10.0;
         static bool layer = false;
         if (ahoraT - tLayer > 1.0) {
-          tLayer = ahoraT, layer = sobreJuego(ui) && gameLayerPresent();
+          tLayer = ahoraT, layer = !ui.outsideOnly && sobreJuego(ui) && gameLayerPresent();
           ui.layerPresent = layer;
           /* (v1.48) WHICH GAME THIS IS, and the mode it was left in. Rodolfo: «que cada juego recuerde su ultima profundidad». Without
              a line of its own it goes with the one of `*` and, without that one, with the native depth; none of the two takes
@@ -11719,14 +13076,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
               ui.gameKey = key;
               ++gameGuideProfile;
               const std::string own = depthmem::modeOf(key), mode = own.empty() ? depthmem::modeOf("*") : own;
-              const int src = depthmem::sourceOf(mode);
+              const int src = ui.outsideOnly ? 0 : depthmem::sourceOf(mode);
               ui.fromMemory = true;
               if (mode == "rendimiento") {
                 if (red.sinRed() == 0 && !own.empty()) ui.modoRedPedido = 1;
               } else {
                 if (red.sinRed() != 0 && src > 0 && src != depthmem::kOem && !own.empty()) ui.modoRedPedido = 2;
-                ui.depthSourceAsked = src > 0 && src != depthmem::kOem ? src : depthmem::kNative;
-                if (src == depthmem::kOem) ui.oemAsked = 1, ui.oemFromMemory = true;
+                if (!ui.outsideOnly) ui.depthSourceAsked = src > 0 && src != depthmem::kOem ? src : depthmem::kNative;
+                if (!ui.outsideOnly && src == depthmem::kOem) ui.oemAsked = 1, ui.oemFromMemory = true;
               }
               std::printf("[depth] game %s: %s%s\n", key.c_str(), mode.empty() ? "native" : mode.c_str(),
                           own.empty() ? " (no memory of it)" : "");
@@ -11734,6 +13091,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             }
           }
         }
+        if (ui.outsideOnly) layer = false, ui.layerPresent = false;
         const int src = !layer ? 0 : ui.oemOn ? (int)depthmem::kOem : !red.gameDepthWanted() ? 2 : fuenteJuego() == 1 ? 1 : 3;
         hs.oemPill = layer && g_oemPill;
         hs.oemBase = red.sinRed() ? 5 : !ui.oemBaseWanted ? 2 : ui.oemBaseSource == 1 ? 1 : 3;
@@ -11749,42 +13107,36 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         hs.depthSource = src, hs.dlssLive = live, hs.neuralAt = neuralAt;
         /* the keys of the pill in the middle of the screen, on opening: in (0.35 s), 3.5 s in sight, and out (1.5 s) */
         static double tOpen = -1.0;
-        /* (1.98) over a video too, the edges' (where the frame generation and the hub come out); but only the first video ever (Rodolfo:
-           «que en videos solo salga la primera vez todo eso»): a mark in the state folder says it was seen */
-        static bool edgesQuiet = false;
-        if (tOpen < 0.0 && (sobreJuego(ui) || hs.fg.video)) {
+        static bool repeatVideo = false;
+        // Later videos still mark the edges, without repeating the first-run instructions.
+        if (tOpen < 0.0 && (ui.gameRelief() || hs.fg.video)) {
           tOpen = ahoraT;
-          if (!sobreJuego(ui)) {
+          if (!ui.gameRelief()) {
             const std::string seen = rutaEstadoOdyssey("edges-hint-seen");
-            edgesQuiet = ::access(seen.c_str(), F_OK) == 0;
-            if (!edgesQuiet)
+            repeatVideo = ::access(seen.c_str(), F_OK) == 0;
+            if (!repeatVideo)
               if (FILE *f = std::fopen(seen.c_str(), "we")) std::fclose(f);
           }
         }
-        const double te = tOpen < 0.0 ? 99.0 : ahoraT - tOpen;
-        float shown = 0.0f;
-        if (te < 0.35) shown = (float)(te / 0.35);
-        else if (te < 3.85) shown = 1.0f;
-        else if (te < 5.35) shown = (float)(1.0 - (te - 3.85) / 1.5);
-        shown = shown * shown * (3.0f - 2.0f * shown);
-        const float center = sobreJuego(ui) ? shown : 0.0f;
-        if (center != hs.centerHint) hs.centerHint = center, ui.inputChanged = true;
-        const float edges = edgesQuiet ? 0.0f : shown;
-        if (edges != hs.edgeHint) hs.edgeHint = edges, ui.inputChanged = true;
+        if (tOpen >= 0.0 && ui.hud.setOpeningHints(ahoraT - tOpen, ui.gameRelief(), repeatVideo))
+          ui.inputChanged = true;
       }
       if (hs.fpsEstilo != g_fpsEstilo) hs.fpsEstilo = g_fpsEstilo, ui.inputChanged = true;
       /* (v1.18) with the frame generation, those that arrive (the generated ones too). (2.6.17) With Weft over a game too: the
          pictures that reach the screen, real and generated */
-      hs.fg.enPantalla = (deVideo || (fgOverGame && fgVideo.abierto())) && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps;
+      hs.fg.enPantalla = deVideo ? pictures.total() :
+          (fgOverGame && fgVideo.abierto() && g_genVideoPorSeg > 0.5f ? g_shownPerSec : fuenteFps);
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
-      const float total = trackingOutput ? screenFeedback.total() : -1.0f;
-      hs.fg.screenConfirmed = trackingWeft && total >= 0.0f;
+      const bool confirmed = deVideo ? pictures.confirmed : !trackingVideo && trackingWeft && total >= 0.0f;
+      if (hs.fg.screenConfirmed != confirmed) ui.inputChanged = true;
+      hs.fg.screenConfirmed = confirmed;
       const bool countPictures = total >= 0.0f && (trackingWeft || trackingBeam);
-      const float screenTotal = countPictures ? screenFeedback.real() + screenFeedback.generated() : total;
+      const float screenTotal = deVideo ? (confirmed ? pictures.total() : -1.0f) : trackingVideo ? -1.0f :
+          countPictures ? screenFeedback.real() + screenFeedback.generated() : total;
       if (std::lround(screenTotal) != std::lround(hs.fg.screenTotal)) ui.inputChanged = true;
       hs.fg.screenTotal = screenTotal;
-      hs.fg.viewerLatencyMs = trackingWeft ? screenFeedback.latencyMs() : -1.0f;
-      if (trackingWeft) {
+      hs.fg.viewerLatencyMs = confirmed ? screenFeedback.latencyMs() : -1.0f;
+      if (!deVideo && trackingWeft && confirmed) {
         hs.fg.reales = screenFeedback.real();
         hs.fg.generados = screenFeedback.generated();
         hs.fg.enPantalla = hs.fg.reales + hs.fg.generados;
@@ -11814,7 +13166,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const float n = wv.hazRefrescos();
           const bool bfi = ha.modo == haz::BfiSimple;
           /* (v1.25) the Hz it really goes at: in BFI, the whole divisor of the panel's (haz::refrescosDe) */
-          const double hzP = wv.hazHzPanel(), hzCrt = haz::hzReales(hzP, n), llegan = g_genVideoPorSeg > 0.5f ? (double)g_shownPerSec : (double)fuenteFps;
+          const double hzP = wv.hazHzPanel(), hzCrt = haz::hzReales(hzP, n), llegan = hs.fg.screenTotal >= 0 ? hs.fg.screenTotal :
+              g_genVideoPorSeg > 0.5f ? (double)g_shownPerSec : (double)fuenteFps;
           auto num = [](double v, int dec) {
             char t[32];
             std::snprintf(t, sizeof t, "%.*f", dec, v);
@@ -11828,9 +13181,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (shown != wasShown) tDep = ahoraT, cuentaDep = wv.hazCuenta(), lentosDep = g_refrescosLentos, vueltasDep = g_vueltasLargas, pintados = perdidos = delVisor = 0.0;
           d.split = shown;
           const double estela = 100.0 * haz::estelaMinima(n), estelaClaros = bfi ? estela : std::min(100.0, std::max(estela, 100.0 * (double)ha.ganancia));
-          d.filas.push_back({idioma::tr("Modo"), idioma::tr(bfi ? "BFI simple" : "Haz del CRT")});
-          d.filas.push_back({idioma::tr("Hz del CRT"), bfi ? idioma::trf("{} · 1 de cada {} refrescos", {num(hzCrt, 1), num(std::floor((double)n + 0.5), 0)})
-                                                               : byItself ? (shown ? num(hzCrt, 1) + " · " + idioma::tr("automático") : std::string("…")) : num(ha.hz, 0)});
+          const bool waitingBfi = ha.automaticBfi() && n <= 1.0f;
+          d.filas.push_back({idioma::tr("Modo"), idioma::tr(ha.automaticBfi() ? "BFI automático" : bfi ? "BFI manual" : "Haz del CRT")});
+          d.filas.push_back({idioma::tr(bfi ? "Hz del BFI" : "Hz del CRT"), waitingBfi ? idioma::tr("Sin cuadros negros") : bfi ? idioma::trf("{} · 1 de cada {} refrescos", {num(hzCrt, 1), num(std::floor((double)n + 0.5), 0)})
+                                                               : (byItself || ha.followsOutput()) ? (shown ? num(hzCrt, 1) + " · " + idioma::tr("automático") : std::string("…")) : num(hzCrt, 2)});
           d.filas.push_back({idioma::tr("Hz del monitor"), g_beamHz.changed() ? idioma::trf("{} · a la medida del vídeo (los suyos: {})", {num(hzP, 0), num(g_beamHz.ownHz, 0)}) : num(hzP, 0)});
           d.filas.push_back({idioma::tr("Refrescos por cuadro"), shown ? num(n, 2) : std::string("…")});
           d.filas.push_back({idioma::tr("Estela que queda"), !shown ? std::string("…") : estelaClaros - estela < 1.0 ? idioma::trf("{} %", {num(estela, 0)})
@@ -11845,7 +13199,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             d.filas.push_back({idioma::tr("Tarjeta, por refresco"), idioma::trf("{} de {} ms", {num(g_tarjetaMs, 1), num(1000.0 / (double)hz, 1)})});
           /* (v1.70) by itself: waiting for the video's pace, or aside because there is nothing to remove; and the frames and the CRT are
              always the same, so that is not looked at (what arrives carries extra frames) */
-          if (byItself && !shown && g_haz.beat.tooSlow) {
+          if (waitingBfi) {
+            d.nivel = 1;
+            d.titular = idioma::tr("BFI EN ESPERA");
+            d.veredicto = idioma::tr("La imagen sigue visible en cada refresco. El BFI espera una salida estable y suficiente margen.");
+          } else if (wv.hazModulation() < 0.999f && !bfi) {
+            d.nivel = 1;
+            d.titular = idioma::tr("BARRIDO REDUCIDO");
+            d.veredicto = idioma::tr("El visor ha perdido refrescos. El barrido se recupera cuando la salida se estabiliza.");
+          } else if (byItself && !shown && g_haz.beat.tooSlow) {
             d.nivel = 1, d.titular = idioma::tr("NO SE PUEDE AQUÍ");
             d.veredicto = idioma::trf("Con {} cuadros por segundo en un monitor de {} Hz habría que encender cada cuadro una sola vez y se vería parpadear. El haz espera.",
                                       {num(g_haz.pace.fps() * g_haz.mult, 0), num(hzP, 0)});
@@ -11858,6 +13220,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                               : std::string(idioma::tr("Buscando el ritmo del vídeo o del juego: tarda dos o tres segundos. Si va a saltos y no tiene ritmo, quita el automático y pon los Hz a mano."));
           } else switch (haz::veredicto(n, hzP, pintados, hzCrt, byItself && !wv.hazDrive().loose ? hzCrt : llegan, perdidos)) {
           case haz::SinEfecto:
+            if (ha.followsOutput()) {
+              d.nivel = 0;
+              d.titular = idioma::tr("UN REFRESCO POR IMAGEN");
+              d.veredicto = idioma::tr("El barrido se ajusta cuando hay margen para varios refrescos por imagen.");
+              break;
+            }
             d.nivel = 2, d.titular = idioma::tr("NO FUNCIONA");
             d.veredicto = idioma::trf("No hace nada: el CRT va a los {} Hz del monitor y no queda ningún refresco que apagar. Baja los Hz del CRT: a {} ya quita la mitad de la estela.",
                                       {num(hzP, 0), num(std::floor(hzP / 2.0), 0)});
@@ -11916,7 +13284,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       Hud::State &hs = ui.hud.state();
       /* (v1.18) only over a game (Rodolfo: «no quiero contador de fps en videos tampoco, que se vaya ahi»): over a video
          the box no longer had FPS and came out with only what is watched */
-      const bool vigilar = hs.fpsCuadro && !g_monitor.empty() && sobreJuego(ui);
+      const bool vigilar = hs.fpsCuadro && !g_monitor.empty() && ui.gameRelief();
       hs.fg.tiempoCuadro = g_monitor.count(monitor::kMs) > 0;   /* (v1.18) */
       muestreo.pedir(vigilar);
       const std::string elegido = monitor::aTexto(g_monitor);
@@ -11993,7 +13361,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        because whoever hid it is usually handling the video: the browser has the focus and no key of ours reaches us, so the
        mouse is the only door. */
     if (hoverOpensPill(ui)) {
-      ui.hud.showOverlay();
+      ui.hud.showOverlay(Hud::PillEntry::Pointer);
+      ui.inputChanged = true;
       std::printf("[pastilla] el puntero llego al rincon de arriba a la derecha: la pastilla vuelve"
                   "  (Ctrl+Shift+2 la oculta otra vez)\n");
       std::fflush(stdout);
@@ -12003,7 +13372,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
        pill's own menus, vkDaedalus's menu) */
     {
       Hud::State &hs = ui.hud.state();
-      const bool game = sobreJuego(ui), below = hs.fg.video || !hs.fg.exe.empty() || game;
+      const bool game = viewerGame(ui), below = hs.fg.video || !hs.fg.exe.empty() || game;
       hs.fgEdge = below && !opts.noHud && !hs.ask && !hs.oemAsk && !hs.panel && !hs.menuNormal && !hs.menuRendimiento && !g_ajenas.menuVkd &&
                   ui.dragging == Hud::HitNone && (!game || g_edgeInGames || ui.robando);
       const float mx = (float)ui.mx, my = (float)ui.my;
@@ -12016,25 +13385,28 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #endif
       /* a monitor on that side: the mouse is held a moment at the edge on crossing to it (KWin's edge barrier), and that is not touching */
       static double monitorsSeen = -10.0;
-      static bool neighbour = false;
+      static bool neighbour = false, leftNeighbour = false;
       if (now - monitorsSeen >= 2.0) {
-        monitorsSeen = now, neighbour = false;
+        monitorsSeen = now, neighbour = leftNeighbour = false;
         int count = 0, x0 = 0, y0 = 0;
         GLFWmonitor **all = glfwGetMonitors(&count), *own = glfwGetWindowMonitor(win);
         if (own) glfwGetMonitorPos(own, &x0, &y0);
         for (int k = 0; own && k < count; k++) {
           int x = 0, y = 0;
-          if (all[k] != own) glfwGetMonitorPos(all[k], &x, &y), neighbour = neighbour || x > x0;
+          if (all[k] != own) glfwGetMonitorPos(all[k], &x, &y), neighbour = neighbour || x > x0, leftNeighbour = leftNeighbour || x < x0;
         }
       }
-      ui.edge.dwell = neighbour ? edgemenu::kDwellNeighbour : edgemenu::kDwell;
+      const bool leftStrip = ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my, true);
+      const bool rightStrip = ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my);
+      const bool strip = hs.menuFg ? (hs.gpu.left ? leftStrip : rightStrip) : (leftStrip || rightStrip);
+      ui.edge.dwell = (leftStrip ? leftNeighbour : neighbour) ? edgemenu::kDwellNeighbour : edgemenu::kDwell;
       if (hs.fg.instalando) ui.edge.moved = now;   /* the progress bar is being looked at */
       /* (1.98) with the controller the menu is out while the hub is: the mouse's edge does not take it in */
-      switch (hs.pad ? edgemenu::Stay : ui.edge.step(hs.fgEdge, hs.menuFg, ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my), ui.mx >= 0.0 && ui.hud.onFgMenu(mx, my), onItsWay,
+      switch (hs.pad ? edgemenu::Stay : ui.edge.step(hs.fgEdge && (!hs.menuFg || !hs.gpu.left || hs.gpu.available), hs.menuFg, strip, ui.mx >= 0.0 && ui.hud.onFgMenu(mx, my), onItsWay,
                            ui.mx, ui.my, now)) {
         case edgemenu::Open:
           hs.fgEdgeY = my;
-          fgMenu(ui, true, "the right edge");
+          fgMenu(ui, true, leftStrip ? "GPU distributor" : "the right edge", leftStrip);
           ui.edge.opened = ui.edge.moved = glfwGetTime();   /* putting the veil takes its time */
           break;
         case edgemenu::Close:
@@ -12047,6 +13419,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         case edgemenu::Stay: break;
       }
       if (ui.fgMenuWas && !hs.menuFg) hs.fg.aviso.clear();   /* what happened with it hidden is said on opening it */
+      if (!hs.menuFg) hs.fg.neuralExpanded = false;
+      if (hs.menuFg && hs.fg.neuralExpanded) {
+        const VkImg *original = wv.fuenteReal();
+        const int width = original ? original->w : 0, height = original ? original->h : 0;
+        if (hs.fg.neuralWidth != width || hs.fg.neuralHeight != height) {
+          hs.fg.neuralWidth = width, hs.fg.neuralHeight = height;
+          ui.inputChanged = true;
+        }
+      }
       ui.fgMenuWas = hs.menuFg;
     }
     /* the Facetracking row only exists in the viewer: the hub does not track. It is not a button: it says with which camera
@@ -12071,14 +13452,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #ifdef HAVE_WAYLAND_WM
       if (ui.wmAbierto) ui.wm.waitAndDispatch(0);
 #endif
-      /* (v1.16) the pill comes out at the start and hides by itself (Rodolfo: «que el pill inicie y se auto oculte en unos
-         segundos»), in a game or in a video: after 5 s without the mouse nearby or a menu of its own open. It comes back on
-         moving the mouse over where it was (its corner at the top right), and leaves again the same way. Before, it only
-         left once, on going into a game. ODYSSEYVK_PASTILLA_FIJA=1 (tests) leaves it up */
+      // Keep the opening introduction, then dismiss a pointer-opened pill promptly.
+      // An open control, a held drag or controller ownership keeps it visible.
       {
         static const bool fija = entornoOdyssey("ODYSSEYVK_PASTILLA_FIJA") != nullptr;
-        static double usada = -1.0;
-        if (usada < 0.0) usada = now;
         const Hud::State &hsP = ui.hud.state();
         float px = 0, py = 0, pw = 0, ph = 0;
         const float holgura = 24.0f * ui.hud.scale();
@@ -12102,19 +13479,21 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (v1.25) with the FPS counter on, at the start it comes out and not the pill (Rodolfo: «si el fps counter esta
            activo que se muestre antes que el pill, el pill solo al acercar el mouse cuando el counter este habilitado»): in
            the session's first three seconds, as soon as it is known that the counter goes (the games' by its setting; over
-           a video, once it is seen), the pill is removed without waiting the 5 s. It comes back as always, on taking the
+           a video, once it is seen), the pill gives way to the counter. It comes back as always, on taking the
            mouse to its corner */
+        const bool busy = cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.menuFg || hsP.panel || panelVivo ||
+                          hsP.oemAsk || hsP.ask || hsP.pad || ui.dragging != Hud::HitNone;
         static bool arranqueVisto = false;
         if (!arranqueVisto && !fija) {
-          const bool contador = (ui.esJuego == 1 && hsP.fpsCuadro) || ui.hud.cuadroFps();
+          const bool contador = (ui.gameRelief() && hsP.fpsCuadro) || ui.hud.cuadroFps();
           if (now - desde > 3.0) arranqueVisto = true;
-          else if (contador && ui.hud.overlayVisible() && !cerca && !hsP.menuRendimiento && !hsP.menuNormal && !hsP.menuFg && !hsP.panel && !panelVivo && !hsP.pad) {
+          else if (contador && ui.hud.overlayVisible() && !busy) {
             arranqueVisto = true;
             cambioCapa(ui, false, "el contador de FPS esta puesto: la pastilla sale al acercar el raton");
           }
         }
-        if (fija || !ui.hud.overlayVisible() || cerca || hsP.menuRendimiento || hsP.menuNormal || hsP.menuFg || hsP.panel || panelVivo || hsP.oemAsk || hsP.pad) usada = now;
-        else if (now - usada >= 5.0) cambioCapa(ui, false, "se oculto sola a los 5 s sin usarla");
+        if (ui.pillIdle.shouldHide(now, ui.hud.overlayVisible(), fija || busy))
+          cambioCapa(ui, false, "idle for 2 seconds");
       }
       (void)desde;
 #ifdef HAVE_WAYLAND_WM
@@ -12149,7 +13528,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          viewer starts the service gives it back */
       {
         static double miradoFoco = -1.0;
-        if ((!ui.robando || (ui.menuTookMouse && ui.conVelo)) && ui.esJuego == 1 && ui.opts && !ui.opts->captureUuid.empty() && now - miradoFoco >= 0.1 && monitorVentanas(ui)) {
+        if ((!ui.robando || (ui.menuTookMouse && ui.conVelo)) && ui.gameRelief() && ui.opts && !ui.opts->captureUuid.empty() && now - miradoFoco >= 0.1 && monitorVentanas(ui)) {
           miradoFoco = now;
           bool visorActivo = false, hay = false, juegoActivo = false, juegoMinimizado = false;
           for (const WindowInfo &w : ui.wm.windows()) {
@@ -12196,6 +13575,18 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     static const bool valoresEnTaller = entornoOdyssey("ODYSSEYVK_VALORES") != nullptr;   /* to try it without a video */
     ui.hud.state().focoVisible = false;
     ui.hud.state().focoAuto = apoyoAuto;
+    {
+      // A missing map can be temporary. Keep the menu geometry steady while it arrives.
+      auto &hs = ui.hud.state();
+      const bool available = !opts.desktop && !esShaderHub && opts.track && !opts.trackFixed && !hs.legado &&
+                             convActivo && hs.modo3d != 2 && (ui.oemOn || ui.gameRelief() || ui.esJuego == 0 || ui.guestVideo);
+      ui.motionVideo = !(ui.oemOn || ui.gameRelief());
+      const auto &policy = ui.motionVideo ? ui.motionSettings.video : ui.motionSettings.game;
+      const bool guestDefault = (ui.guestVideo || ui.guestGameDepth) && !policy.configured;
+      const int shown = !available ? -1 : guestDefault ? (int)parallaxaxes::Both : (int)policy.axes;
+      if (shown != hs.parallaxAxes || policy.steady != hs.parallaxSteady)
+        hs.parallaxAxes = shown, hs.parallaxSteady = policy.steady, ui.inputChanged = true;
+    }
     if (opts.apoyo < 0.0 && opts.relieve < 0 && !ui.hud.state().legado && !opts.desktop &&
         (kind == SourceKind::Capture || valoresEnTaller)) {
       /* (2.0) Full 3D mode has its own, `salida_full3d`; its plane is always that of the window with the focus */
@@ -12289,7 +13680,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         }
         /* whose sliders they are: 1 = a video's, 2 = the OEM mode's (v1.56), 3 = a game's in the other modes (v1.58, Rodolfo: «que
            nativa y los otros modos tambien tengan su paralaje como el de samsung»), 0 = there are none */
-        const int whose = ui.oemOn && modo == 4 && convActivo ? 2 : !hs.focoVisible || ui.oemOn ? 0 : seguroNoJuego(ui) ? 1 : ui.esJuego == 1 ? 3 : 0;
+        const int whose = ui.oemOn && modo == 4 && convActivo ? 2 : !hs.focoVisible || ui.oemOn ? 0 : seguroNoJuego(ui) ? 1 : ui.gameRelief() ? 3 : 0;
         static const char *kWhere[] = {"", "over a video", "in the OEM mode", "over a game"};
         auto marginOf = [&](int of) -> int & { return of == 2 ? ui.oemMargin : of == 3 ? ui.gameMargin : ui.reachMargin; };
         auto headOf = [&](int of) -> int & { return of == 2 ? ui.oemParallax : of == 3 ? ui.gameParallax : ui.videoParallax; };
@@ -12336,11 +13727,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         };
         /* (v1.68) another game is known (or it came late): what was moved belongs to the one before, and this one's figures are its own line's,
            or serve.conf's. Not with a slider being dragged */
-        if (ui.gameKey != readFor && ui.dragging == Hud::HitNone) {
+        const auto &reliefKey = ui.guestGameDepth ? ui.guestSteam : ui.gameKey;
+        if (reliefKey != readFor && ui.dragging == Hud::HitNone) {
           if (turned >= 0.0) storeParallax(whoseBefore);
           if (moved >= 0.0) storeMargin(whoseBefore);
           if (pressed >= 0.0) storeStrength(whoseBefore);
-          readFor = ui.gameKey;
+          readFor = reliefKey;
           gameFigures(ajuste::leerServeConf());
           relief::Preset own{};
           if (reliefmem::of(reliefmem::keyOf(readFor, false), &own)) {
@@ -12529,14 +13921,16 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     /* (v1.67) except for the presentation of a video: the pill comes out by itself for a few seconds and the click has to reach the video, not be
        spent on hiding it («inicia en el hub con el cursor y todo, pero debo dar un click para pausa»). Brought by hand, as always */
     // YouTube keeps the rest of the screen clickable while the pill is visible.
-    ui.oyeClicFuera = !opts.noPassthrough && !ui.youtube && !ui.robando && (ui.esJuego == 1 || ui.presentacionHecha) &&
+    ui.oyeClicFuera = !opts.noPassthrough && !ui.youtube && !ui.robando && (ui.gameRelief() || ui.presentacionHecha) &&
                       ui.hud.pillAcceptsOutsideClick(ui.gameGuide.view());
     aplicarRegionEntrada(win, &ui.region, &ui, !opts.noPassthrough && !ui.robando && !ui.oyeClicFuera);
     /* (v1.17) with the pill hidden too, if the FPS box is there (it stays in the corner); (1.98) or the edges' notice of opening */
     const bool hudVisible = ui.hud.overlayVisible() || ui.hud.cuadroFps() || ui.hud.fgMenuShown() ||
                             ui.hud.state().edgeHint > 0.0f || ui.hud.state().headPosePreview.visible ||
                             ui.hud.state().depthDiagnostic;
-    wv.setHud(hudVisible ? ui.hud.vertices() : std::vector<HudVertex>{});
+    // Keep the reference. A temporary in the other branch of ?: copies all visible vertices.
+    if (hudVisible) wv.setHud(ui.hud.vertices());
+    else wv.setHud({});
     wv.setHudState(rig.hud());
     /* (v1.58) the hub's cursor: woven, on top of the pill, with the 3D on; without it, the compositor's, with the same shape and the
        same colour (cursor3d.h) */
@@ -12640,10 +14034,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       ui.ojoBasePuesto = true;
       ui.ojoBase = EyePose{opts.eyeX, opts.eyeY, opts.eyeZ};
 #ifdef HAVE_OPENCV
-      desktopMotionPose = ui.ojoBase;
+      measuredMotionPose = ui.ojoBase;
 #endif
     }
     bool fresco = false;
+    double awayWeight = 0.0;   /* (4.0) how much of the nominal pose the lattice is aimed at (head_away.h) */
 #ifdef HAVE_OPENCV
 #ifdef HAVE_CAPTURE
     const bool angularMotion = opts.desktop && deskOptions.angularMotion;
@@ -12654,7 +14049,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     static bool foveaHead = false;
     static double foveaLookedAt = -10.0;
     if (now - foveaLookedAt >= 1.0) foveaLookedAt = now, foveaHead = neuralfovea::wantsHead("*") || neuralStage.followsHead(neuralContent());
-    const bool headAnglesNeeded = angularMotion || ui.hud.state().headPosePreview.visible || foveaHead;
+    const bool headAnglesNeeded = angularMotion || ui.hud.state().headPosePreview.visible || foveaHead || g_headAnglesAsked;
     if (fo.set.sampleHeadAngles != headAnglesNeeded) {
       fo.set.sampleHeadAngles = headAnglesNeeded;
       feed.sampleHeadAngles(headAnglesNeeded);
@@ -12747,6 +14142,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           if (fs.sample.headAngleSource) mesh = fs.sample.headAngleSource == 2;
           if (cal.step(key, model, fs.mono, mapped, now, mesh)) look.forget(), std::printf("[head] centred again: the neutral is taken anew\n"), std::fflush(stdout);
           cal.settled(look.ready(), look.withoutAngles(headlook::monotonicSeconds()));   /* (3.0.56) the panel waits for it */
+          g_headAnglesAsked = cal.wantsAngles(now);   /* (4.0) the calibration and «Recentrar cara» need the angles measured */
           look.drift(!cal.measuring());
           headshare::Angles angles;   /* (3.0.56) for the head probe */
           angles.valid = fs.sample.headAnglesValid, angles.neutralReady = look.ready();
@@ -12783,7 +14179,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (turning && angleSample != fs.good) {
           angleSample = fs.good;
           const bool wasCentered = headDirection.ready();
-          angularTarget = headDirection.update({fs.sample.yawDegrees, fs.sample.pitchDegrees, fs.sample.rollDegrees});
+          /* (4.0) with the time: the resting orientation keeps following the head by itself (head_rest.h) */
+          angularTarget = headDirection.update({fs.sample.yawDegrees, fs.sample.pitchDegrees, fs.sample.rollDegrees}, now);
+          if (const auto event = headDirection.rest.event(); event != headrest::Rest::Event::None) {
+            const auto &center = headDirection.center;
+            std::printf("[head angle] %s · yaw %.1f · pitch %.1f · roll %.1f · %d known\n",
+                        event == headrest::Rest::Event::Adopted ? "a new resting orientation" : "back at a known resting orientation",
+                        center.yaw, center.pitch, center.roll, headDirection.rest.known());
+            std::fflush(stdout);
+          }
           if (!wasCentered && headDirection.ready()) {
             if (headRecenterAt < 0.0 && !recenterTicket.empty()) {
               ui.confirmedRecenter = recenterTicket;
@@ -12811,7 +14215,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         desktopDirection = angularMotion ? (angularNow + gazeNow * 0.55) * strength : gazeNow;
         desktopDirection.x = std::clamp(desktopDirection.x, -1.0, 1.0);
         desktopDirection.y = std::clamp(desktopDirection.y, -1.0, 1.0);
-        wv.setGazeTilt(opts.desktop ? (float)desktopDirection.x : 0.0f, opts.desktop ? (float)desktopDirection.y : 0.0f);
+        if (!angularMotion) wv.setGazeTilt((float)desktopDirection.x, (float)desktopDirection.y);
       }
 #endif
       if (opts.legado) {
@@ -12845,7 +14249,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static double firstFace = -1.0;
       if (fresco && firstFace < 0.0) firstFace = now;
       const bool frozen = kFreeze > 0.0 && firstFace >= 0.0 && now - firstFace > kFreeze;
-      if (fresco && !opts.trackFixed && !frozen) {
+      const bool trackingGame = !opts.desktop && ui.gameRelief();
+      const bool guardPose = opts.desktop || trackingGame || ui.guestVideo;
+      const auto &axes = ui.oemOn || trackingGame ? ui.motionSettings.game : ui.motionSettings.video;
+      // A held measurement contains no new motion. Keep the last game view instead
+      // of extrapolating all the way through the tracking gap.
+      if (fresco && !opts.trackFixed && !frozen && !(trackingGame && fs.sample.predicted)) {
         const TrackSample &m = fs.sample;
         double x = m.panelCentimetres[0], y = m.panelCentimetres[1], z = m.panelCentimetres[2];
         const auto panelEye = [&](double cameraX, double cameraY) {
@@ -12854,10 +14263,11 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                          altoCm * 0.5 - (opts.trackFlipY ? -cameraY : cameraY) + opts.trackOffsetY,
                          z + opts.trackOffsetZ};
         };
-        const bool relocked = opts.desktop && fs.relocks != seenRelocks;
+        const bool relocked = guardPose && fs.relocks > seenRelocks;
+        seenRelocks = fs.relocks;
         if (relocked) {
-          seenRelocks = fs.relocks;
-          headBeforeRelock = desktopMotionPose;
+          headBeforeRelock = measuredMotionPose;
+          lensBeforeRelock = trackingGame ? ui.ojoBase : headBeforeRelock;
           headRelockAt = now;
           const EyePose measured = panelEye(x, y);
           std::printf("[rastreo] relock: easing the pose change (%+.2f, %+.2f, %+.2f) cm\n",
@@ -12865,16 +14275,17 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           std::fflush(stdout);
         }
         const double recovery = headRelockAt >= 0.0 ? headRecoveryBlend(now - headRelockAt) : 1.0;
-        const auto recoveredPose = [&](EyePose pose) {
-          if (recovery < 1.0 && opts.desktop) {
-            pose.x = headBeforeRelock.x + recovery * (pose.x - headBeforeRelock.x);
-            pose.y = headBeforeRelock.y + recovery * (pose.y - headBeforeRelock.y);
-            pose.z = headBeforeRelock.z + recovery * (pose.z - headBeforeRelock.z);
+        const auto recoveredPose = [&](EyePose pose, const EyePose &previous) {
+          if (recovery < 1.0 && guardPose) {
+            pose.x = previous.x + recovery * (pose.x - previous.x);
+            pose.y = previous.y + recovery * (pose.y - previous.y);
+            pose.z = previous.z + recovery * (pose.z - previous.z);
           }
           return pose;
         };
-        // Aim the lens ahead without extrapolating the position of the desktop's layers.
-        if (opts.desktop) desktopMotionPose = recoveredPose(panelEye(x, y));
+        // Aim the lens ahead without multiplying prediction noise by the parallax slider.
+        if (guardPose) measuredMotionPose = recoveredPose(panelEye(x, y), headBeforeRelock);
+        else if (axes.axes == parallaxaxes::Both && !m.predicted) measuredMotionPose = panelEye(x, y);
         // Use one measured sample per camera frame to aim the lens ahead. Full 3D has its own lead; videos and games
         // keep the lead passed at launch. The distance to the panel stays at its measured value.
         {
@@ -12893,8 +14304,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           static HeadPredictor predictX, predictY;
           static long long seenSamples = -1;
           static double lastHeadLeadMs = -1.0;
-          static bool lastDesktop = opts.desktop;
-          const bool switchedMode = lastDesktop != opts.desktop;
+          static bool lastDesktop = opts.desktop, lastTrackingGame = trackingGame;
+          const bool switchedMode = lastDesktop != opts.desktop || lastTrackingGame != trackingGame;
           if (relocked || switchedMode || (lastHeadLeadMs == 0.0 && headLeadMs > 0.0)) {
             predictX.reset(), predictY.reset();
             seenSamples = -1;
@@ -12906,13 +14317,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             }
             lastHeadLeadMs = headLeadMs;
             lastDesktop = opts.desktop;
+            lastTrackingGame = trackingGame;
           }
           if (headLeadMs > 0.0) {
             if (fs.good != seenSamples) {
               seenSamples = fs.good;
               if (!m.predicted) {
                 const double takenAt = now - fs.sampleAge;
-                if (opts.desktop) {
+                if (guardPose) {
                   predictX.addSample(takenAt, m.rawPanelCentimetres[0], m.medianPanelCentimetres[0]);
                   predictY.addSample(takenAt, m.rawPanelCentimetres[1], m.medianPanelCentimetres[1]);
                 } else {
@@ -12926,7 +14338,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             y = predictY.at(now, y, headLeadMs / 1000.0, origin);
           }
         }
-        ui.ojoBase = recoveredPose(panelEye(x, y));
+        ui.ojoBase = recoveredPose(panelEye(x, y), lensBeforeRelock);
+      }
+      {
+        /* (4.0) nobody in sight: the last pose is kept three seconds, then the lattice goes to the nominal pose, and it is back
+           on the measured one within a second of seeing a face again (head_away.h). Before, it stayed aimed at where the head
+           was last seen for as long as nobody came back. Only the lattice: the parallax has its own rest */
+        static headaway::Centring away;
+        static bool said = false;
+        if (opts.trackFixed || frozen || opts.legado) away.reset();
+        else awayWeight = away.step(fresco, now);
+        if (away.away() != said) {
+          said = away.away();
+          std::printf("[rastreo] %s\n", said ? "nobody in sight for 3 s: the lattice goes to the nominal pose"
+                                             : "a face in sight again: the lattice is on the measured pose");
+          std::fflush(stdout);
+        }
       }
       /* Motion parallax (v0.67): on moving the head, what is near slides against what is far. It is the strongest depth cue
          there is after that of the two eyes, and until now the tracking only served to aim each view at its eye: the
@@ -12952,17 +14379,50 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         /* (2.0) in Full 3D mode, its own slider, 100 % = the real geometry: the head is what separates the windows */
 #ifdef HAVE_CAPTURE
         const int headOfDesktop = deskOptions.head;
+        const bool headTiltEnabled = angularMotion;
 #else
         const int headOfDesktop = 100;
+        const bool headTiltEnabled = false;
 #endif
-        const bool sinRed = convActivo && red.sinRed() && !ui.oemOn, overGame = ui.oemOn || ui.esJuego == 1 || opts.desktop;
+        const bool sinRed = convActivo && red.sinRed() && !ui.oemOn, overGame = ui.oemOn || ui.gameRelief() || opts.desktop;
         const double paralaje = opts.desktop ? (gain < 0.0 ? -1.0 : 1.0) * headOfDesktop / 100.0
                                 : ui.oemOn ? (gain < 0.0 ? -1.0 : 1.0) * ui.oemParallax / 100.0
-                                : ui.esJuego == 1 && !sinRed ? (gain < 0.0 ? -1.0 : 1.0) * ui.gameParallax / 100.0 : ofVideo;
+                                : ui.gameRelief() && (!sinRed || ui.guestGameDepth) ? (gain < 0.0 ? -1.0 : 1.0) * ui.gameParallax / 100.0 : ofVideo;
         const double zona = overGame ? 0.25 : 0.6;
         // The desktop slider raises the soft limit only above the original 200% range.
         const double most = opts.desktop ? desk3d::headLimit(headOfDesktop) : overGame ? oem::headLimit(paralaje * (sinRed ? exParalaje : 1.0)) : 1.0;
-        if (opts.desktop || paralaje != 0.0 || hSuave != 0.0 || upDown.now != 0.0) {
+        const bool depth = wv.converterOn() && wv.hasDepthMap() && !esShaderHub &&
+                           !ui.hud.state().legado && ui.hud.state().modo3d != 2;
+        const auto source = opts.desktop ? MotionSource::Desktop : ui.guestGameDepth ? MotionSource::GuestGame :
+                            ui.guestVideo ? MotionSource::GuestVideo : (trackingGame || ui.oemOn) ? MotionSource::Game :
+                            MotionSource::Video;
+        if (motionSource != source) {
+          sceneMotion = {};
+          guestMotionAt = -1;
+          motionSource = source;
+        }
+        if (!opts.desktop && axes.axes == parallaxaxes::Off) {
+          // Disable only scene motion, never the lens pose, depth converter or interocular baseline.
+          sceneMotion = {};
+          guestMotion = {};
+          guestMotionAt = -1;
+          hSuave = 0.0;
+          reposoListo = paralajeListo = false;
+          wv.setParalaje(0.0f);
+          wv.setParalajeV(0.0f);
+        } else if (!opts.desktop && (ui.guestGameDepth || ui.guestVideo)) {
+          const auto &pose = measuredMotionPose;
+          const double limit = ui.guestGameDepth ? oem::headLimit(paralaje) : 1.0;
+          guestMotion.step(now, fresco && !opts.trackFixed, pose.x, pose.y, pose.z, paralaje, limit);
+          // Preserve the VM's existing two-axis calibration until the user chooses a policy.
+          parallaxaxes::Offset offset{guestMotion.horizontal, guestMotion.vertical.now};
+          if (axes.configured)
+            offset = sceneMotion.project(axes, depth, fresco && !opts.trackFixed, offset.x, pose.y, pose.z,
+                                         paralaje, guestMotionAt < 0 ? 0 : now - guestMotionAt);
+          guestMotionAt = now;
+          wv.setParalaje(float(offset.x), float(limit));
+          wv.setParalajeV(float(offset.y), float(attract::kDesktopVerticalLimit * limit));
+        } else if (opts.desktop || paralaje != 0.0 || hSuave != 0.0 || upDown.now != 0.0) {
           double dtp = paralajeListo ? now - tParalaje : 0.0;
           dtp = dtp < 0.0 ? 0.0 : (dtp > 0.25 ? 0.25 : dtp);
           tParalaje = now;
@@ -12970,7 +14430,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           // Desktop vertical movement follows the same slider, with a soft limit below the horizontal one.
           const double mostV = opts.desktop ? attract::kDesktopVerticalLimit * most : 0.0;
           const double verticalGain = opts.desktop ? attract::kDesktopVerticalGain * std::fabs(paralaje) : 0.0;
-          const EyePose &motionPose = opts.desktop ? desktopMotionPose : ui.ojoBase;
+          const EyePose &motionPose = guardPose ? measuredMotionPose : ui.ojoBase;
           const double vSuave = upDown.step(fresco && !opts.trackFixed, motionPose.y, motionPose.z, verticalGain, mostV, dtp);
           if (fresco && !opts.trackFixed) {
             const double x = motionPose.x;
@@ -12992,7 +14452,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             const double ex = sinRed ? exParalaje : 1.0;
             const double topeVistas = std::max(most, std::min(2.0, ex));
             const double raw = d / 3.25 * paralaje * ex;
-            const double motion = opts.desktop ? raw : raw * (d * d / (d * d + zona * zona));
+            const double motion = opts.desktop && !headTiltEnabled ? raw : raw * (d * d / (d * d + zona * zona));
             // Ease into the limit in Full 3D and Performance mode. Performance keeps its dead zone and maximum travel.
             objetivo = opts.desktop || sinRed ? topeVistas * std::tanh(motion / topeVistas)
                                                : std::clamp(motion, -topeVistas, topeVistas);
@@ -13005,22 +14465,39 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
           const bool gazeMovesDepth = opts.desktop && gazeOn && deskOptions.head > 0;
           const double gazeX = gazeMovesDepth ? gazeNow.x * 0.35 : 0.0;
           const double gazeY = gazeMovesDepth ? gazeNow.y * 0.28 : 0.0;
-          constexpr double angularParallax = 0.90;
-          const double headX = angularMotion ? desktopDirection.x * angularParallax : hSuave + gazeX;
-          const double headY = angularMotion ? desktopDirection.y * angularParallax : vSuave + gazeY;
+          double headX = hSuave + gazeX, headY = vSuave + gazeY;
+          if (angularMotion) {
+            const auto motion = deskOptions.head > 0
+                ? desk3d::windowMotion(hSuave, vSuave, most, mostV, desktopDirection.x, desktopDirection.y)
+                : desk3d::WindowMotion{};
+            headX = motion.x;
+            headY = motion.y;
+            wv.setGazeTilt((float)motion.tiltX, (float)motion.tiltY);
+          }
 #else
           const double headX = hSuave, headY = vSuave;
 #endif
-          wv.setParalaje((float)headX, (float)most);
-          const float maxVertical = (float)std::max(mostV, std::fabs(vSuave));
-          wv.setParalajeV((float)headY, maxVertical);
+          if (opts.desktop) {
+            wv.setParalaje((float)headX, (float)most);
+            const float maxVertical = (float)std::max(mostV, std::fabs(vSuave));
+            wv.setParalajeV((float)headY, maxVertical);
+          } else {
+            const auto offset = sceneMotion.project(axes, depth, fresco && !opts.trackFixed, headX,
+                                                    measuredMotionPose.y, measuredMotionPose.z, paralaje, dtp);
+            wv.setParalaje((float)offset.x, (float)most);
+            wv.setParalajeV((float)offset.y, (float)parallaxaxes::kLimit);
+          }
 #ifdef HAVE_CAPTURE
           /* (2.0) where the head is, to KDE's special views in Full 3D mode: they turn towards it (desk3d::turnTowards) */
           if (opts.desktop) {
-            const double side = angularMotion ? desktopDirection.x : hSuave / std::max(1e-6, most);
+            const double side = (angularMotion ? headX : hSuave) / std::max(1e-6, most);
             desk.head((float)((gain < 0.0 ? -1.0 : 1.0) * side));
           }
 #endif
+        } else {
+          sceneMotion = {};
+          wv.setParalaje(0.0f);
+          wv.setParalajeV(0.0f);
         }
       }
       {
@@ -13071,8 +14548,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
     }
 #endif
+    EyePose lensPose = ui.ojoBase;
+    if (awayWeight > 0.0) {
+      lensPose.x = headaway::mix(lensPose.x, opts.eyeX, awayWeight);
+      lensPose.y = headaway::mix(lensPose.y, opts.eyeY, awayWeight);
+      lensPose.z = headaway::mix(lensPose.z, opts.eyeZ, awayWeight);
+    }
     {
-      const EyePose puesto = ui.ojoBase;
+      const EyePose puesto = lensPose;
       if (std::fabs(puesto.x - wv.eye().x) > 1e-4 || std::fabs(puesto.y - wv.eye().y) > 1e-4 ||
           std::fabs(puesto.z - wv.eye().z) > 1e-4)
         wv.setEye(puesto);
@@ -13097,7 +14580,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                     100.0 * g_cadencia.alPaso);
         std::fflush(stdout);
       }
-      sp.peliVisible = (g_cadencia.pelicula || ui.peli) && !sobreJuego(ui);
+      sp.peliVisible = (g_cadencia.pelicula || ui.peli) && !viewerGame(ui);
       sp.peli = ui.peli;
       /* (v1.18) the monitor at a multiple of the film's pace: it is set when asked for and given back when removed */
       if (ui.peliHz && ui.peli && !g_peliHz.puesto && !g_beamHz.job.valid()) {
@@ -13121,7 +14604,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
          leaves it as before (each frame, as soon as it arrives) */
       {
         static const bool kPeliPaso = !(entornoOdyssey("ODYSSEYVK_PELI_PASO") && entornoOdyssey("ODYSSEYVK_PELI_PASO")[0] == '0');
-        const bool quiere = ui.peli && kPeliPaso && g_cadencia.pelicula && (!wv.hazPuesto() || wv.hazAjustes().followsOutput());
+        const bool quiere = ui.peli && kPeliPaso && g_cadencia.pelicula && (!wv.hazPuesto() || wv.hazAjustes().automaticTiming());
         const bool antes = g_paso.activo, anclAntes = g_paso.anclado();
         if (quiere) g_paso.poner(now, g_cadencia.fps, g_peliHz.puesto ? g_peliHz.hz : (double)hz);
         else if (g_paso.activo) g_paso.quitar();
@@ -13135,8 +14618,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       static EyePose ojoDibujado{};
       static double ultimoDibujo = -1.0;
       static bool peliAntes = false;
-      if (ui.peli && (!wv.hazPuesto() || (wv.hazAjustes().followsOutput() && !wv.hazDepura()))) {
-        const EyePose ojo = ui.ojoBase;
+      if (ui.peli && (!wv.hazPuesto() || (wv.hazAjustes().automaticTiming() && !wv.hazDepura()))) {
+        const EyePose ojo = lensPose;
         const bool cabeza = std::fabs(ojo.x - ojoDibujado.x) > 0.05 || std::fabs(ojo.y - ojoDibujado.y) > 0.05 || std::fabs(ojo.z - ojoDibujado.z) > 0.4;
         /* (a new depth map does not draw on its own: it comes out with the video's next frame, at most 42 ms later;
            MEASURED in the separate compositor with a video of 24: drawing with each map too, 30 per second came out, and
@@ -13147,7 +14630,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       }
       if (peliAntes != ui.peli) fgVideoMirado = -10.0;   /* so that the videos' frame generation finds out right away */
       peliAntes = ui.peli;
-      if (dibujar) ojoDibujado = ui.ojoBase, ultimoDibujo = now;
+      if (dibujar) ojoDibujado = lensPose, ultimoDibujo = now;
     }
     /* (3.0.22) the pictures done since the last look (VK_KHR_present_wait, without waiting): for Mailbox's lock (LockWatch), and
        with ODYSSEYVK_WEFT_STEPS=1 the steps between the pictures on screen, every 5 s. Looked at every turn, so what is done
@@ -13227,6 +14710,15 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #endif
     if (!wv.mailbox()) mailboxOwed = false;
+#ifdef HAVE_CAPTURE
+    // A capture can wake us early. If it still selects the previous
+    // picture, reserve the draw for the next slot. Allow UI updates
+    // and never hold the last frame longer than one extra half-cycle.
+    else if (dibujar && fgAdaptiveFill && g_turnFg && g_turnView &&
+             !g_fgSlotDue && g_fgNextDue > now && !ui.inputChanged && ultimoPresente > 0.0 &&
+             now - ultimoPresente < 1.5 / std::max(1.0, double(g_hzPanel)))
+      mailboxOwed = false, dibujar = false;
+#endif
     else if (dibujar && ultimoPresente > 0.0 && !fgpacing::mailboxMay(now, ultimoPresente, g_hzPanel, g_fgSlotDue)) mailboxOwed = true, dibujar = false;
     else if (dibujar) mailboxOwed = false;
     if (!wv.mailbox()) g_fgSlotDue = false, g_fgNextDue = -1.0;
@@ -13234,9 +14726,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       /* nothing new: a short turn without drawing (the video's frames, the mouse and the camera keep being looked at).
          (2.7.21) In Mailbox with Weft's batches, until the next slot is due, so that each one is presented on its moment */
       long nap = mailboxOwed ? 400 : 1500;
-      if (!mailboxOwed && g_fgNextDue > now) nap = std::max(100L, std::min(nap, (long)((g_fgNextDue - now) * 1e6)));
+      if (!mailboxOwed && g_fgNextDue > now)
+        nap = std::max(0L, std::min(nap, (long)((g_fgNextDue - glfwGetTime()) * 1e6)));
       g_fgNextDue = -1.0;
-      std::this_thread::sleep_for(std::chrono::microseconds(nap));
+      /* (3.5.14) and a capture frame that comes meanwhile ends it (loop_wait.h) */
+      loopwait::Turn napTurn;
+      napTurn.seen = idleTurn.seen;
+      sleepIdle(napTurn, (double)nap * 1e-6);
       continue;
     }
     g_fgSlotDue = false, g_fgNextDue = -1.0;
@@ -13263,14 +14759,30 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     }
 #ifdef HAVE_CAPTURE
     frame_trace::Presented presented;
+    wv.drawOriginalGame(!opts.desktop && ui.gameRelief() && !fgVideo.abierto() && !g_turnFg);
+    const bool countVideo = g_turnFg && !fgOverGame;
+    auto countSubmission = [&](fgpacing::ShownCount &pictures, const frame_trace::Presented &frame) {
+      const bool made = frame.usesGenerated;
+      if (countVideo && pictures.selected(made ? frame.generated.current.sequence : frame.capture.sequence,
+                                          made ? frame.generated.batch : 0, made ? frame.generated.position : 0, made)) return;
+      pictures.turn(g_turnView, g_turnNew, g_turnHeld, fgVideo.fillOriginal());
+    };
     neuralLook();   /* (2.7.5) a picture that stands still follows its settings and the hand-off too */
 #ifdef HAVE_PRESENTATION_FEEDBACK
     const bool classifyWeft = screenFeedback.available() && fgOverGame && fgVideo.abierto() &&
                                fgVideo.engine() == FgVideo::Engine::Weft && g_turnFg;
     const auto &hud = ui.hud.state();
-    const bool measureOutput = screenFeedback.available() && (classifyWeft || (hud.fpsCuadro && hud.fpsModo != 0));
+    const bool measureAuto = !opts.desktop && wv.hazPuesto() &&
+                             (wv.hazAjustes().modo == haz::Crt || wv.hazAjustes().automaticBfi());
+    // Source priority needs delivery feedback even with the HUD hidden.
+    const bool measureBase = g_turnFg && !fgOverGame && fgVideo.abierto() &&
+                             (fgAdaptiveFill || fgPhysicalCrt || fgFullSix);
+    const bool measureOutput = screenFeedback.available() && (monitorDesktop || measureBase || measureAuto || classifyWeft || (hud.fpsCuadro && hud.fpsModo != 0));
     const bool measureBeam = measureOutput && wv.hazPuesto();
-    if (measureOutput != trackingOutput || classifyWeft != trackingWeft || measureBeam != trackingBeam) screenFeedback.reset();
+    const int measureVideo = measureOutput && (measureBase || hud.fpsModo == 3 || (measureAuto && ui.esJuego == 0)) ? (g_turnFg && !fgOverGame && fgVideo.abierto() ? 2 : 1) : 0;
+    if (measureOutput != trackingOutput || classifyWeft != trackingWeft || measureBeam != trackingBeam ||
+        measureVideo != trackingVideo) screenFeedback.reset();
+    trackingVideo = measureVideo;
     trackingBeam = measureBeam;
     trackingOutput = measureOutput;
     trackingWeft = classifyWeft;
@@ -13279,19 +14791,24 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (trackingOutput) {
       beforePresent = [&](const frame_trace::Presented &frame) {
         auto fallback = g_pictures;
-        fallback.turn(g_turnView, g_turnNew, g_turnHeld);
+        countSubmission(fallback, frame);
         const long picture = g_turnFg ? fallback.shown : cuentaFuente;
-        feedback = screenFeedback.request(frame, picture, g_turnFg && g_turnView && !g_turnHeld);
+        const long inputs = trackingVideo == 2 ? fgVideo.reales() : -1;
+        feedback = screenFeedback.request(frame, picture, g_turnFg && g_turnView && !g_turnHeld && !fgVideo.fillOriginal(), inputs);
       };
     }
-    const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr, beforePresent);
+    const bool frameBien = wv.frame(&err, false, (traceFrames || countVideo) ? &presented : nullptr, beforePresent);
     if (!frameBien) screenFeedback.cancel(feedback);
 #else
-    const bool frameBien = wv.frame(&err, false, traceFrames ? &presented : nullptr);
+    const bool frameBien = wv.frame(&err, false, (traceFrames || countVideo) ? &presented : nullptr);
 #endif
     static uint64_t neuralTurns = 0;
     neuralStage.tick(++neuralTurns);
     if (traceFrames && frameBien) frameTrace.present(presented);
+    if (frameBien && pickupArrival != frame_trace::Time{}) {
+      pickupSubmitted.add(std::chrono::duration<double, std::milli>(frame_trace::Clock::now() - pickupArrival).count());
+      pickupArrival = {};
+    }
     /* (2.6.17) the turn's work, from its sleep to here; (2.6.31) stood down, to the present call, which in plain FIFO waits for
        room in the swapchain: that wait is not work */
     if (wv.presentIds() && fgPresent == 2 && !wv.mailbox()) fgJit.end(fgJit.standingDown() ? tirPresenta0 : glfwGetTime(), frameBien ? wv.presentCount() : 0, newSource);
@@ -13318,7 +14835,22 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #else
     const bool frameBien = wv.frame(&err);
 #endif
-    if (frameBien && g_turnFg) g_pictures.turn(g_turnView, g_turnNew, g_turnHeld), g_turnNew = false;
+#ifdef HAVE_CAPTURE
+    if (frameBien && opts.desktop) desktopPresented = true;
+#endif
+    if (frameBien && g_turnFg && (pacedGame || fgLimitHz > 0) && fgOverGame && fgFill && !wv.mailbox())
+      fgVideo.submittedGame();
+    if (frameBien && g_turnFg && fgFullSix) fgVideo.submittedSix();
+    if (frameBien && g_turnFg && !fgOverGame && fgAdaptiveFill && !wv.mailbox() &&
+        !(wv.hazPuesto() && haz::wholeScan(wv.hazRefrescos()))) fgVideo.submittedVideo();
+    if (frameBien && g_turnFg) {
+#ifdef HAVE_CAPTURE
+      countSubmission(g_pictures, presented);
+#else
+      g_pictures.turn(g_turnView, g_turnNew, g_turnHeld, fgVideo.fillOriginal());
+#endif
+      g_turnNew = false;
+    }
     if (frameBien && waitingForOptics && (!convActivo || convHechas > 0) && !gTerm) {
       if (videoCoverSubmittedAt < 0.0) marcaArranque("flat frame submitted");
       if (videoCoverReady) {
@@ -13558,11 +15090,26 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                                   .c_str()
                             : (hsF.fg.enJuego && hsF.fg.puesta ? " · generating, without the game's count (split by the multiplier)" : ""),
                         hsF.fpsCuadro ? "" : " (hidden in the settings)");
-          else if (hsF.fpsModo == 3)
-            std::printf("[cuadrito] video · %.0f real and %.0f generated frames/s\n", hsF.fpsJuego, hsF.fpsCapa);
+          else if (hsF.fpsModo == 3) {
+            char input[64] = "";
+            if (hsF.fg.videoInput >= 0.0f)
+              std::snprintf(input, sizeof input, " · %.1f input to %s", hsF.fg.videoInput, hsF.fg.videoWeft ? "Weft" : "MAKO");
+            std::printf("[cuadrito] video · %.1f original + %.1f generated = %.1f distinct fps (%s)%s\n",
+                        hsF.fpsJuego, hsF.fpsCapa, hsF.fg.enPantalla, hsF.fg.screenConfirmed ? "confirmed" : "submitted", input);
+          }
         }
         const VkWeave::TiemposCuadro tc = wv.tomaTiempos();
-        bool delayedDesktop = opts.desktop && tc.gpuN > 0 && g_fpsVisto < hz * 0.6 &&
+        // KWin may expire the screencast surface's FIFO barrier at 50 ms. Check a whole interval,
+        // not a single long frame or a slow source. Keep the decision across statistics resets.
+        const bool requestedBefore = desktopMailbox;
+        if (kwinSession && opts.desktop && !desktopMailbox && !wv.mailbox() && !fgVideo.abierto() &&
+            !(wv.hazEncendido() && wv.hazRefrescos() > 1.05f) && hz >= 50 && tc.n >= 30 && tc.gpuN > 0 &&
+            g_fpsVisto <= 25.0 && tc.acquireMs >= 30.0 * tc.n && tc.gpuMedia < 15.0) {
+          desktopMailbox = true;
+          std::printf("[presentation] KWin desktop FIFO stalled at %.1f FPS (mean acquire %.1f ms), requesting paced Mailbox\n",
+                      g_fpsVisto, tc.acquireMs / tc.n);
+        }
+        bool delayedDesktop = opts.desktop && desktopMailbox == requestedBefore && !wv.mailbox() && tc.gpuN > 0 && g_fpsVisto < hz * 0.6 &&
                               tc.adquirirMax > periodoMs * 2 && tc.gpuMedia < periodoMs * 1.5;
         /* (2.7.5) the wait holds itself: with the capture taken after the image, the loop goes at the pace of that wait, and what
            made the presents slow (MEASURED 6 Dec: another program's 38 ms kernels on the same card for a minute) is never looked at
@@ -13587,6 +15134,13 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (tc.gpuN > 0)   /* (3.2.36) that card time by stage: the last one is where a wait for the compositor's image falls */
           std::printf("[stages] of the card time: copies %.2f · fine edges and effects %.2f · weave and interface %.2f · output pass %.2f ms\n",
                       tc.stage[0], tc.stage[1], tc.stage[2], tc.stage[3]);
+        if (tc.desktopFrames)
+          std::printf("[full3d] desktop reuse: %ld/%ld frames, %ld candidates before UI and pose check, %ld patches (%llu stereo pixels)\n",
+                      tc.desktopReused, tc.desktopFrames, tc.desktopStable, tc.desktopPatched,
+                      (unsigned long long)tc.desktopPatchPixels);
+        if (tc.gameFrames)
+          std::printf("[game] original frames: %ld/%ld stereo compositions reused, %ld patches (%llu stereo pixels)\n",
+                      tc.gameReused, tc.gameFrames, tc.gamePatched, (unsigned long long)tc.gamePatchPixels);
         {   /* (v1.18) ShaderBeam: how many refreshes the beam painted since last time (they have to be the panel's) */
           static uint64_t hazAntes = 0;
           static double tHazAntes = 0.0;
@@ -13676,6 +15230,14 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
 #if defined(HAVE_PRESENTATION_FEEDBACK) && defined(HAVE_CAPTURE)
   screenFeedback.close();
 #endif
+  /* a Guesthouse VM's link: its copies, slots and buffers before the source images and the device. A copy that does not end
+     within a second leaves them to the device's end */
+  if (ghmirror::ViewerLink *&guestLink = ghmirror::viewerLink(); guestLink) {
+    if (guestLink->link.shutdown(1000000000ull)) delete guestLink;
+    guestLink = nullptr;
+  }
+  if (forgeSource) forgeSource->shutdown();   /* (3.5.6) END to Neural Forge, its pools freed while the device is still there */
+  forgeSource.reset(), forgeImporter.reset();
   wv.destroy();
   neuralStage.stop();   /* (2.7.5) the device is idle: the module's side of it goes first */
   vkDestroySurfaceKHR(dev.instance(), surface, nullptr);
@@ -13692,5 +15254,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   }
   glfwTerminate();
   if (keepPanel) return kPanelHeldForFull3D;
+  /* (3.5.10) the lens board's port could not be used while starting, or the board was gone when the screen came back */
+  if (rig.lensLost() || rig.lensAway()) return kLensAway;
   return hardwareListo ? 0 : 1;   /* (v1.16, PR #2) 1 if the scaler did not confirm the 3D */
 }

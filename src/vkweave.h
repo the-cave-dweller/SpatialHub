@@ -11,13 +11,16 @@
 #include "haz_clock.h"
 #include <chrono>
 #include "vkdev.h"
+#include "external_frame.h"
 #include "../capa/direct_upload_vk.h"
 #include "efectos_vk.h"
+#include "see_split.h"
 #include "neural_stage.h"
 #include "scene_pass.h"
 #include "vkui.h"
 #include "weave.h"
 #include "util.h"
+#include "buffer_frame.h"
 
 #include <array>
 #include <cstddef>
@@ -37,9 +40,9 @@
    v0.67: tenth vec4 (tun9, the motion parallax): 336 -> 352.
    v0.83: tun10 (softened split video): 352 -> 368. v0.90: tun11 (the bar's strip): 368 -> 384.
    v1.18: tun12 and tun13 (ShaderBeam, haz.h): 384 -> 416. */
-constexpr size_t kUboBytes = 688;
+constexpr size_t kUboBytes = 752;
 
-namespace desk3d { struct RevealFrame; }
+namespace desk3d { struct RevealFrame; struct SeeThroughFrame; struct SeeBackdrop; struct SeeVideoPicture; struct SeePicture; }
 
 class VkWeave {
 public:
@@ -54,10 +57,22 @@ public:
   bool sourceFromRgba(const uint8_t *rgba, int w, int h, bool topFirst, std::string *err);
   // Captured pixels are copied unchanged. A busy upload leaves the previous source available for rendering.
   enum class MemoryUpload { Queued, Busy, Failed, Torn };
+  /* A Guesthouse VM's frame already on this card, in a buffer or an image (src/buffer_frame.h, guesthouse_mirror_vk.h): one
+     submit on the viewer's queue, with the caller's command buffer and fence, copies it into the source image, whose view reads
+     the fourth byte as 1 when `opaque`. Only images made so are used again for it. Never Busy */
+  MemoryUpload sourceFromBuffer(const BufferFrame &f, std::string *err);
   MemoryUpload sourceFromDma(const GpuFrame &f, std::shared_ptr<const void> lease, std::string *err);
   MemoryUpload sourceFromMemoria(const uint8_t *px, int w, int h, int stride, bool rgb, std::string *err,
                                  const std::function<bool()> &validCopy = {}, const directupload::Region *host = nullptr);
   bool prepareDirectHost(unsigned index, const std::shared_ptr<directupload::Region> &region);
+  /* (3.5.6) a finished frame in another process's image (Neural Forge's pool, forge_sink_vk.h): one submit acquires it from
+     VK_QUEUE_FAMILY_EXTERNAL, copies it into a private image of ours, gives it back, waits `ready` and signals `released`.
+     The caller has already seen ready >= readyValue on the host, so the shared queue never waits on a stalled producer; the
+     wait in the submit is there for the memory dependency. The imported image is never kept as a source */
+  MemoryUpload sourceFromExternal(const ExternalFrame &f, std::string *err);
+  /* (3.5.6) waits, at most `timeoutNs`, for the copies of that owner (one pool) still in flight; false on a timeout or a lost
+     device, and the caller then leaks the pool instead of freeing memory a copy may still read */
+  bool finishExternalCopies(uint64_t owner, uint64_t timeoutNs);
   void pollCaptureCopies();
   void finishCaptureCopies();
   void identifyPendingCapture(frame_trace::Capture capture) { nextCapture_ = capture; }
@@ -218,7 +233,7 @@ public:
   bool setDepthMapRG(const uint8_t *rg, int w, int h, std::string *err);
   /* fine edges (v0.89): the map exactly as the network gives it and, with it, the colour of the image that gave it (four
      bytes per point: depth, red, green, blue). See afinar() in weave.frag. */
-  /* (v1.45) what the map put next is: 1 = a network's · 2, 3, 4 = the game's own depth, see exactDepth_ · 5 = (2.0) the desktop's, with its
+  /* (v1.45) what the map put next is: 1 = a network's (1.5 in games) · 2, 3, 4 = the game's own depth, see exactDepth_ · 5 = (2.0) the desktop's, with its
      edges in their place and without colours */
   void setExactDepth(float what) { exactDepth_ = what; }
   bool setDepthMapGuia(const uint8_t *rgba, int w, int h, std::string *err);
@@ -232,7 +247,16 @@ public:
   /* (2.6.17) the depth of a mono video screen saver that covers the screen (desk3d::Session::saverVideo): side x side, 255 = near. The recorded
      drawing shifts each eye by it, as the windows; null = without it */
   bool setSaverDepth(const uint8_t *map, int side, std::string *err);
-  void withScenes(bool on) { scenes_ = on; }   /* before init: whether the shader carries what follows */
+  /* Before init: whether the shader carries what follows. `mediaFirst`: the viewer starts over a video and may turn into the
+     desktop's in place, so it also gets the media pipelines. MEASURED on an RTX 5080 at 4K over the same YouTube video: 14.5 ms
+     per frame with the desktop's variant, 1.0 with the media one, and a 165 Hz refresh lasts 6.06 */
+  void withScenes(bool on, bool mediaFirst = false) { scenes_ = on, mediaFirst_ = on && mediaFirst, drawsDesktop_ = !mediaFirst_; }
+  // Set by the viewer only for a game presented without frame generation.
+  void drawOriginalGame(bool on) {
+    if (originalGame_ != on) composition_.valid = false;
+    originalGame_ = on;
+  }
+  void drawDesktop(bool on) { if (drawsDesktop_ != on) roleTraced_ = composition_.valid = false; drawsDesktop_ = on; }   /* at any time: whether what is drawn now is the desktop */
   /* (2.0) what there is on the desktop besides its windows (scene, in weave.frag): 0 nothing of ours, 9 the video of two images, 13 the screen saver;
      and how much of it there is */
   void setScene(int which, float amount, bool ordinaryVideoWallpaper = false) {
@@ -241,6 +265,10 @@ public:
     ordinaryVideoWallpaper_ = ordinaryVideoWallpaper;
   }
   bool setDesktopReveal(std::shared_ptr<const desk3d::RevealFrame> frame);
+  /* (3.6.32) the desktop seen through translucent windows goes back to its own depth (desk_see_through.h). It uploads the
+     desktop's picture in bands, a few megabytes in each draw, and comes in little by little: while seeThroughBusy(), draw on */
+  bool setDesktopSeeThrough(std::shared_ptr<const desk3d::SeeThroughFrame> frame, const std::array<float, 8> &rects = {});
+  bool seeThroughBusy() const;
   /* the screen saver's drawing (SPIR-V), and what it takes: the weave puts the size, the eye and the shifts */
   bool setSaver(const std::vector<uint32_t> &spirv, std::string *err, const meshes::File *solids = nullptr);
   void setSolids(std::vector<meshes::Draw> &&d) { solids_ = std::move(d); }
@@ -287,7 +315,7 @@ public:
 
   /* (v1.18) ShaderBeam (haz.h): the simulator of a CRT's beam (or the simple BFI) at the end of the weave, on every refresh.
      `hzPanel` is the panel's (165 on the G90XF). With it on, `frame` counts the refreshes and paints the one due */
-  bool ponerHaz(const haz::Ajustes &a, double hzPanel);
+  bool ponerHaz(const haz::Ajustes &a, double hzPanel, int autoScans = 1);
   bool hazEncendido() const { return haz_.puesto && haz_.modo != haz::Apagado; }   /* its switch */
   /* and working: (v1.70) by itself, it waits until the video's pace is known, and steps aside when about as many frames come out as the
      panel has refreshes (the brightness goes back to the usual one and nothing is spent) */
@@ -310,6 +338,9 @@ public:
      paint half a frame of one and half of another; ShaderBeam's NewInputRequired). Without the beam, always */
   bool hazTomaCuadro() const { return !hazPuesto() || (haz_.porSiSolo() ? (hazDrive_.loose ? hazBeam_.fresh : hazBeam_.takes()) : haz::fase(hazCuenta_, hazN_).cicloNuevo); }
   /* for the dump's measurement: the refresh the next `frame` or `grab` paints (-1 = the one due) */
+  void setBfiDepth(float depth) { bfiDepth_ = depth; }
+  float hazModulation() const { return beamModulation_; }
+  void hazSetModulation(float strength) { beamModulation_ = strength; }
   void hazFijarRefresco(long long k) { hazFijo_ = k; }
   uint64_t hazCuenta() const { return hazCuenta_; }
   void acquireDesktopImage();
@@ -324,6 +355,15 @@ public:
   struct TiemposCuadro {
     double vallaMax = 0, adquirirMax = 0, presentarMax = 0, gpuMax = 0, gpuMedia = 0;
     long n = 0, gpuN = 0;
+    long desktopFrames = 0, desktopStable = 0, desktopReused = 0, desktopPatched = 0;
+    uint64_t desktopPatchPixels = 0;
+    long gameFrames = 0, gameReused = 0, gamePatched = 0;
+    uint64_t gamePatchPixels = 0;
+    double acquireMs = 0.0;
+    void recordAcquire(double ms) {
+      acquireMs += ms;
+      if (ms > adquirirMax) adquirirMax = ms;
+    }
     /* (3.2.36) the card time by stage, means in ms: the copies and the small pass, the fine edges and the effects, the weave
        with the interface, and the output pass (in HDR10 the only one that writes the screen image, so a wait for the
        compositor to give that image back falls in it; without HDR10 the weave writes it and the wait falls there) */
@@ -358,7 +398,7 @@ public:
   void waitIdle();
 
 private:
-  static constexpr uint32_t kWeaveImageBindings = 10;
+  static constexpr uint32_t kWeaveImageBindings = 13, kComparisonBinding = 9, kBackdropBinding = 10, kAverageBinding = 12;
 
   struct WeaveImages {
     VkImageView source;
@@ -367,6 +407,10 @@ private:
     bool externalSource = false;
     VkImageView comparisonSource = VK_NULL_HANDLE;
     bool externalComparisonSource = false;
+    VkImageView backdrop = VK_NULL_HANDLE, seeThrough = VK_NULL_HANDLE, backdropAverage = VK_NULL_HANDLE;
+    bool externalBackdrop = false;   /* both the backdrop and its average: the effects' chain and the split remake theirs */
+    VkImageView videoDesktop = VK_NULL_HANDLE;    // binding 7 is free outside the screen saver
+    VkImageView glassDesktop = VK_NULL_HANDLE;    // binding 8 is free as well
   };
 
   struct WeaveBindings {
@@ -398,6 +442,10 @@ private:
     VkDeviceMemory revealMemory = VK_NULL_HANDLE;
     void *revealPixels = nullptr;
     size_t revealCapacity = 0;
+    VkBuffer seeStage = VK_NULL_HANDLE;
+    VkDeviceMemory seeMemory = VK_NULL_HANDLE;
+    void *seePixels = nullptr;
+    size_t seeCapacity = 0;
     int gen = -1;         /* generation of the source this slot used */
   };
 
@@ -418,10 +466,14 @@ private:
     VkDeviceSize capacity = 0;
     VkImg dmaSource{};
     std::shared_ptr<const void> dmaLease;
+    uint64_t externalOwner = 0;   /* (3.5.6) the pool an external copy in flight reads; 0 once its fence is seen */
   };
 
   bool createSwapchain(int w, int h, std::string *err);
   void destroySwapchain();
+  // Source copies, thumbnails and a fallback refinement need the general shader
+  // of the current role, never the full-source-only fast pass.
+  VkPipeline generalPipeline() const { return !drawsDesktop_ && mediaWeavePipe_ ? mediaWeavePipe_ : weavePipe_; }
   VkPipeline stereoPipeline() const;
   bool createPipelines(std::string *err);
   void destroyPipelines();
@@ -440,7 +492,7 @@ private:
   VkFormat spareMemoryFormat_ = VK_FORMAT_UNDEFINED, nextMemoryFormat_ = VK_FORMAT_UNDEFINED;
   MemoryUpload uploadCapture(const uint8_t *px, int w, int h, int stride, VkFormat format, std::string *err,
                              const std::function<bool()> &validCopy, const directupload::Region *host,
-                             VkImg *dma, std::shared_ptr<const void> dmaLease);
+                             VkImg *dma, std::shared_ptr<const void> dmaLease, const ExternalFrame *external = nullptr);
   bool prepareMemoryUpload(MemoryUploadSlot &slot, VkDeviceSize size, std::string *err);
   void replaceSource(VkImg img, VkFormat memoryFormat = VK_FORMAT_UNDEFINED);
   void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to, VkAccessFlags srcA,
@@ -452,6 +504,12 @@ private:
   bool prepareReveal(FrameSlot &slot);
   void recordReveal(VkCommandBuffer cb, const FrameSlot &slot, bool upload);
   void revealParams(uint8_t *ubo) const;
+  struct SeeUpload { bool map = false; int from = 0, to = 0; VkDeviceSize videoOffset = 0, glassOffset = 0; };
+  SeeUpload prepareSeeThrough(FrameSlot &slot);
+  void recordSeeThrough(VkCommandBuffer cb, const FrameSlot &slot, const SeeUpload &upload);
+  float seeThroughAmount();
+  bool prepareSeeEffects(bool effectsShown, bool whole, bool settled, int w, int h);
+  bool seeReady() const;
   /* The refining pass (v0.89): before the weave, the source's depth with the edge in its place (afinar() in weave.frag) is
      drawn, once per pixel, in an image of the screen's size; the weave reads it from there when looking for each eye's
      view. */
@@ -497,7 +555,7 @@ private:
   bool createNativeOut(std::string *err);
   bool prepareNativeOut(int w, int h, std::string *err);
   void destroyNativeOut();
-  void drawNativeOut(VkCommandBuffer cb, uint32_t idx);
+  void drawNativeOut(VkCommandBuffer cb, uint32_t idx, bool reused);
   VkPresentModeKHR pm_ = VK_PRESENT_MODE_FIFO_KHR;
   bool wantMailbox_ = false;
   bool presentIds_ = false;
@@ -506,14 +564,20 @@ private:
   VkExtent2D ext_{};
   std::vector<VkImage> imgs_;
   std::vector<VkImageView> views_;
+  // Presentation may still be waiting after a frame slot's fence signals.
+  // The next acquire of this specific image makes its semaphore reusable.
+  std::vector<VkSemaphore> readyToPresent_;
 
   VkDescriptorSetLayout srcSetLay_ = VK_NULL_HANDLE, hudSetLay_ = VK_NULL_HANDLE;
   VkPipelineLayout weaveLay_ = VK_NULL_HANDLE, hudLay_ = VK_NULL_HANDLE;
   VkPipeline weavePipe_ = VK_NULL_HANDLE, refinePipe_ = VK_NULL_HANDLE, hudPipe_ = VK_NULL_HANDLE;
   VkPipeline fullSourcePipe_ = VK_NULL_HANDLE;
+  VkPipeline desktopPipe_ = VK_NULL_HANDLE;
+  bool desktopTraced_ = false;
+  VkPipeline mediaWeavePipe_ = VK_NULL_HANDLE;   /* the general weave without the desktop, for a viewer that carries both */
   VkPipeline flatPipe_ = VK_NULL_HANDLE;
   VkPipeline flatPlainPipe_ = VK_NULL_HANDLE;
-  bool fullSourceTraced_ = false;
+  bool fullSourceTraced_ = false, roleTraced_ = false;
   /* (v1.58) the woven cursor: one pipeline per channel (see cursor.frag) */
   VkPipelineLayout cursorLay_ = VK_NULL_HANDLE;
   VkPipeline cursorPipe_[3] = {VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE};
@@ -521,7 +585,26 @@ private:
     float at[4] = {0, 0, 0, -1};
     float colour[4] = {0, 0, 0, 0};
     int channel = 0;
+    VkRect2D bounds(VkExtent2D ext) const;
   } cursor_;
+  // Only the last composition can be in present_. Slot-local UBO addresses
+  // and DMA descriptors are not content identities.
+  struct CompositionStamp {
+    std::array<uint8_t, kUboBytes> uniforms{};
+    std::array<VkImageView, kWeaveImageBindings> views{};
+    VkSampler sampler{};
+    VkImageView source{}, backdrop{};
+    uint64_t generation = 0, depth = 0;
+    CursorPush cursor{};
+    bool valid = false;
+    // setHud may be called more than once between two actual submissions.
+    VkRect2D hudDamage{};
+    bool sameScene(const CompositionStamp &other) const;
+    bool sameCursor(const CompositionStamp &other) const;
+  } composition_;
+  CompositionStamp compositionStamp(const WeaveBindings &bindings, VkImageView source, VkImageView backdrop) const;
+  bool originalGame_ = false;
+  bool canKeepComposition(VkPipeline pipe, bool game) const;
   struct HudPush {   /* hud.vert's block */
     float w = 0, h = 0, hdr = 0, pad = 0;
     float m[3][4] = {};
@@ -607,6 +690,7 @@ private:
   bool vistaSoloIzq_ = false;
   bool vistaEfectosEnteros_ = false;   /* (3.0.32) ponerVista: the effects on both sides of the line */
   haz::Ajustes haz_;                               /* (v1.18) ShaderBeam */
+  float beamModulation_ = 1.0f, bfiDepth_ = 0.0f;
   float hazN_ = 1.0f;                              /* panel refreshes per CRT refresh, with the LCD slip */
   double hazHzPanel_ = 0.0;
   haz::Drive hazDrive_;                            /* (v1.70) by itself */
@@ -620,11 +704,36 @@ private:
   game_depth::GuideCapture smallGuide_;
   float scene_[2] = {0.0f, 0.0f};
   bool ordinaryVideoWallpaper_ = false;
-  bool scenes_ = false;
+  bool scenes_ = false, mediaFirst_ = false, drawsDesktop_ = true;
   VkImg revealImage_{};
   std::shared_ptr<const desk3d::RevealFrame> revealFrame_;
   std::weak_ptr<const desk3d::RevealFrame> revealUploaded_;
+  std::array<uint64_t, 4> revealVersions_{};
+  bool needsRevealCopy(int side) const;
   bool revealFailed_ = false, revealInitialized_ = false, revealContainsPixels_ = false;
+  VkImg seeBackdrop_{}, seeMap_{}, seeVideo_{};
+  VkImg seeGlass_{};
+  bool videoLaidOut_ = false, glassLaidOut_ = false;
+  std::shared_ptr<const desk3d::SeePicture> glassPicture_;
+  std::weak_ptr<const desk3d::SeePicture> glassUploaded_, underUploaded_;
+  std::shared_ptr<const desk3d::SeeVideoPicture> videoPicture_;
+  std::weak_ptr<const desk3d::SeeVideoPicture> videoUploaded_;
+  /* the desktop's effects over its picture: what is taken off and put back has to look like what the window came with */
+  CadenaEfectos seeEffects_;
+  SeeSplit seeSplit_;
+  bool effectsSplit_ = false;                      /* the effects' output was made without the desktop's detail */
+  uint64_t seeEffectsSettings_ = 0, seeEffectsSerial_ = 0;
+  double seeAsked_ = -1.0;                         /* since when there is something to correct */
+  bool seeEffectsRun_ = false;                     /* in this draw */
+  VkImageView seeView_ = VK_NULL_HANDLE;           /* the picture the weave reads: with the effects, or as it came */
+  std::array<float, 8> seeRects_{}, splitRects_{};
+  std::shared_ptr<const desk3d::SeeThroughFrame> seeFrame_;
+  std::weak_ptr<const desk3d::SeeThroughFrame> seeUploaded_;
+  uint64_t maskUploaded_ = 0;
+  uint64_t seeSerial_ = 0;             /* the desktop picture that is, or is being, uploaded */
+  int seeRow_ = 0, seeRowEnd_ = 0;     /* its rows still to go */
+  bool seeWhole_ = false, seeFailed_ = false, seeBackdropLaidOut_ = false, seeMapLaidOut_ = false;
+  double seeSince_ = -1.0;             /* when it started to be shown */
   SceneBlock saver_;
   ScenePass saverPass_;
   std::vector<meshes::Draw> solids_;
@@ -688,7 +797,7 @@ private:
   bool finoPintado_ = false;   /* (v1.18) fino_ already has a refining inside: the effects read the previous frame's */
   bool finoAvisado_ = false;
   uint64_t mapaGen_ = 0;   /* goes up with each new map */
-  std::vector<uint8_t> finoFirma_;   /* what the refining in the image was drawn from */
+  std::vector<uint8_t> refineScratch_, finoFirma_;   /* what the refining in the image was drawn from */
   long finoHechos_ = 0, finoAhorrados_ = 0;
   std::vector<uint8_t> mapRG_;   /* the map already split per eye, before uploading it */
   bool compactDepth_ = false;

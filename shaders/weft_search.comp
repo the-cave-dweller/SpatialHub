@@ -27,7 +27,7 @@ layout(push_constant) uniform Push {
   ivec2 size;
   ivec2 seedSize;
   vec4 f;   /* x: search step in texels · y: search radius in steps · z: 0 no seeds, 1 and 3 seeds from the coarser level (2x2, 3x3), 2 from this one · w: smoothness */
-  vec4 g;   /* (3.1.4) x: 1 = the game's prior is on · (3.2.16) y: 1 = `regions` is written · (3.2.22) with depth maps, z: what
+  vec4 g;   /* (3.1.4) x: 1 = the game's prior is on · (3.2.16) y: 1 = regions available, 2 = also seed from regions · (3.2.22) with depth maps, z: what
                a whole step of depth between a texel and where a seed takes it adds to the cost · w: how much nearer the
                surface the game's vector lands on has to be for the texel to be hidden behind it */
 } pc;
@@ -122,7 +122,10 @@ vec2 estimate(sampler2D from, sampler2D to, sampler2D guideFrom, sampler2D guide
     const float raw = kDepthMaps != 0 ? pic + dep : pic;
     raws[i] = raw;
     if (kDepthMaps != 0) deps[i] = dep;
-    const float c = raw + smoothness * length(seeds[i] - mean);
+    // A slow object and moving background can make the mean describe
+    // neither surface. Let a strong patch match beat that mean.
+    const float gap = length(seeds[i] - mean);
+    const float c = raw + smoothness * (pc.g.y > 1.5 ? min(2.2, gap) : gap);
     if (c < bestCost) bestCost = c, bestRaw = raw, bestPic = pic, best = seeds[i];
   }
   /* (2.7.15) A repeating pattern (a ribbed knit, a grille, stripes) matches itself one period away about as well as in
@@ -167,13 +170,51 @@ vec2 estimate(sampler2D from, sampler2D to, sampler2D guideFrom, sampler2D guide
   }
   const float stepLen = pc.f.x;
   const int radius = int(pc.f.y);
+  // Thin highlights can move independently of the camera. At coarse
+  // scales a sight and its background collapse into a single patch.
+  // Try sparse axial seeds only on finer grids, before subpixel polish.
+  // Keep the search within one eighth of the shorter image dimension.
+  const int reach = 14;
+  if (pc.g.y > 1.5 && min(pc.size.x, pc.size.y) >= 8 * reach && pc.f.z != 2.0 && bestPic > 0.029) {
+    float peak = ref[4];
+    vec2 pos = vec2(0.0);
+    for (int i = 0; i < 9; ++i) {
+      if (ref[i] > peak) {
+        peak = ref[i];
+        pos = kTaps[i] * kSpread;
+      }
+    }
+    if (peak > 0.61 && peak > refMean + 0.15) {
+      // The peak is a cheap rejection test. The whole patch must match
+      // substantially better than the original seed, even after a penalty.
+      float limit = 0.79 * bestPic;
+      const vec2 margin = vec2(kSpread + 0.5);
+      for (int axis = 0; axis < 2; ++axis) {
+        for (int j = -reach; j <= reach; j += 2) {
+          if (abs(j) < 3) continue;
+          const vec2 d = axis == 0 ? vec2(j, 0) : vec2(0, j);
+          if (any(lessThan(p + d, margin)) || any(greaterThan(p + d, vec2(pc.size) - margin))) continue;
+          if (abs(peak - textureLod(to, (p + pos + d) * inv, 0.0).r) > 0.20) continue;
+          const float cost = patchCost(to, p, d, ref, refMean, inv);
+          if (cost + 0.003 < limit) {
+            limit = cost + 0.003;
+            best = d;
+            bestPic = bestRaw = cost;
+          }
+        }
+      }
+    }
+  }
   if (radius < 1) return best;
   const vec2 centre = best;
   const float centreCost = bestPic;   /* the parabola goes through the picture's costs: the depth's has a corner, not a bowl */
   float xm = centreCost, xp = centreCost, ym = centreCost, yp = centreCost;
   float least = bestRaw;
+  // Without a game vector a fast pan can leave the coarsest square.
+  // Widen just that tiny search horizontally, in proportion to the view.
+  const int across = pc.f.z == 0.0 && pc.g.x == 0.0 ? clamp((pc.size.x + 3) / 4, radius, 10) : radius;
   for (int j = -radius; j <= radius; j++)
-    for (int i = -radius; i <= radius; i++) {
+    for (int i = -across; i <= across; i++) {
       if (i == 0 && j == 0) continue;
       const vec2 d = vec2(i, j) * stepLen;
       const float raw = patchCost(to, p, centre + d, ref, refMean, inv);
@@ -249,6 +290,11 @@ void main() {
   }
   vec2 said = vec2(0.0);
   const vec4 region = pc.g.y > 0.5 ? around(p, said) : vec4(0.0);
+  if (pc.g.y > 1.5 && count < kSeeds && (said.x > 0.2 || said.y > 0.2)) {
+    forward[count] = said.x > 0.2 ? region.xy : forward[0];
+    backward[count] = said.y > 0.2 ? region.zw : backward[0];
+    ++count;
+  }
   const vec2 fw = estimate(lumaPrev, lumaNew, guidePrev, guideNew, p, inv, forward, count, priorAt, region.xy, said.x > 0.5);
   const vec2 bw = estimate(lumaNew, lumaPrev, guideNew, guidePrev, p, inv, backward, count, priorAt, region.zw, said.y > 0.5);
   imageStore(outFlow, at, vec4(fw, bw));

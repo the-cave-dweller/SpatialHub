@@ -4,12 +4,16 @@
 #include "desk3d.h"
 
 #include <array>
+#include <atomic>
+#include <memory>
 #include <optional>
+#include <cstring>
 
 namespace desk3d {
 
 constexpr int kRevealWidth = 4096, kRevealStripHeight = 128, kRevealStrips = 4, kRevealHz = 15;
 constexpr int kRevealHeight = kRevealStripHeight * kRevealStrips;
+constexpr int kRevealInside = 48, kShadowReach = 32;
 constexpr double kRevealSettle = 0.18;
 
 struct RevealTarget {
@@ -40,6 +44,10 @@ inline std::optional<RevealTarget> revealPair(const Window &rear, const Window &
   const int hi[] = {std::min(rear.x + rear.w, screen.x + screen.w), std::min(rear.y + rear.h, screen.y + screen.h)};
   const int begin[] = {front.x, front.y}, end[] = {front.x + front.w, front.y + front.h};
   RevealTarget out{rear, front, screen, scale, depth};
+  // Keep the full hidden area at native resolution. Use the remaining atlas
+  // rows for a clean reference under the visible shadow, including corners.
+  const int inside = kRevealInside;
+  const int outside = std::clamp(int(kRevealStripHeight / std::max(1.0, scale)) - inside, 12, kShadowReach);
   bool crosses = false;
   for (int axis = 0; axis < 2; ++axis) {
     const int along = 1 - axis;
@@ -48,11 +56,10 @@ inline std::optional<RevealTarget> revealPair(const Window &rear, const Window &
     for (int side = 0; side < 2; ++side) {
       const int edge = side == 0 ? begin[axis] : end[axis];
       if (edge - lo[axis] < 4 || hi[axis] - edge < 4) continue;
-      constexpr int inside = 48, outside = 12;
       const int a = std::max(lo[axis], edge - (side == 0 ? outside : inside));
       const int b = std::min(hi[axis], edge + (side == 0 ? inside : outside));
       if (b - a < 8) continue;
-      const int first = std::max(lo[along], start - 4), last = std::min(hi[along], finish + 4);
+      const int first = std::max(lo[along], start - outside), last = std::min(hi[along], finish + outside);
       out.strips[axis * 2 + side] = axis == 0 ? std::array<int, 4>{a, first, b, last} : std::array<int, 4>{first, a, last, b};
       crosses = true;
     }
@@ -116,6 +123,9 @@ struct RevealFrame {
     std::array<float, 4> rect{};
     int width = 0, height = 0;
     size_t offset = 0;
+    // Identity of the *sampled* bytes for this side. Zero means untracked.
+    uint64_t version = 0;
+    size_t bytes() const { return size_t(width) * height * 4; }
   };
   std::array<Strip, kRevealStrips> strips{};
   std::array<float, 4> front{};
@@ -123,17 +133,69 @@ struct RevealFrame {
   std::vector<uint8_t> rgba;
 };
 
+// Estimate only the high frequencies lost by reducing a strip, not the
+// contrast across the whole window. Preserve text, sharp lines and alpha.
+enum class StripScale { Native, TwoThirds, Half, Auto };
+inline StripScale stripScale(const uint8_t *src, int w, int h, int stride, bool alpha) {
+  if (w < 48 || h < 48 || int64_t(w)*h < 96000 || w > kRevealWidth || h > kRevealWidth) return StripScale::Native;
+  int peak = 0;
+  const int xs = std::max(2, w/48), ys = std::max(2, h/24);
+  for (int y=1; y<h; y+=ys) for (int x=1+((y/ys)*13)%xs; x<w; x+=xs) {
+    auto p = src + size_t(y)*stride+4*x;
+    if (alpha && std::min({p[3],p[-1],p[3-stride],p[-1-stride]}) < 253) return StripScale::Native;
+    for (int c=0; c<3; ++c) {
+      const int a=p[c], b=p[c-4], d=p[c-stride], e=p[c-stride-4];
+      peak=std::max(peak,std::max({a,b,d,e})-std::min({a,b,d,e}));
+    }
+    if (peak>18) return StripScale::Native;
+  }
+  return StripScale::TwoThirds;
+}
+
+inline uint32_t revealWord(const uint8_t *p) {
+  uint32_t v;
+  std::memcpy(&v,p,4);
+  return v;
+}
+// 4 unorm channels in one word. The platform supplies BGRA or RGBA.
+// Pairwise rounded average has at most one level of error on a box.
+inline uint32_t revealMean(uint32_t a, uint32_t b) {
+  return (a | b) - (((a ^ b) & 0xfefefefeu) >> 1);
+}
+template<bool Transpose, bool Half>
+inline void shrinkStrip(const uint8_t *src,int stride, int length,int thickness,
+                        uint8_t *dst,int dw,int dh,bool bgr,bool alpha) {
+  const int along=Transpose ? stride : 4, across=Transpose ? 4 : stride;
+  // Box filter for the half-size comparison. At 2/3 select the nearest
+  // native centre, then use the linear sampler when projecting the strip.
+  size_t col[kRevealWidth];
+  for(int x=0;x<dw;++x) col[x]=std::clamp(int((2LL*x+1)*length/(2*dw))-int(Half),0,length-1-int(Half))*size_t(along);
+  for (int y=0;y<dh;++y) {
+    const int row=std::clamp(int((2LL*y+1)*thickness/(2*dh))-int(Half),0,thickness-1-int(Half));
+    auto line=src+size_t(row)*across;
+    for (int x=0;x<dw;++x,dst+=4) {
+      auto p=line+col[x];
+      uint32_t v=revealWord(p);
+      if constexpr (Half)
+        v=revealMean(revealMean(v,revealWord(p+along)),revealMean(revealWord(p+across),revealWord(p+across+along)));
+      if (bgr) v=(v&0xff00ff00u)|((v&0xffu)<<16)|((v>>16)&0xffu);
+      if (!alpha) v|=0xff000000u;
+      std::memcpy(dst,&v,4);
+    }
+  }
+}
+
 inline bool copyReveal(const RevealTarget &t, const uint8_t *pixels, int w, int h, int stride, uint32_t format,
-                       RevealFrame &out) {
+                       RevealFrame &out, StripScale scale = StripScale::Auto) {
   constexpr uint32_t bgra = 0x34325241u, bgrx = 0x34325258u, rgba = 0x34324241u, rgbx = 0x34324258u;
   const bool bgr = format == bgra || format == bgrx;
-  if ((!bgr && format != rgba && format != rgbx) || !pixels || w <= 0 || h <= 0 || stride < w * 4 ||
+  if ((!bgr && format != rgba && format != rgbx) || !pixels || w <= 0 || h <= 0 || stride < w * 4LL ||
       std::abs(w - t.scale * t.rear.w) > 2.0 || std::abs(h - t.scale * t.rear.h) > 2.0) return false;
   // KWin can include an overhanging popup. Reject a differently sized frame instead of stretching it over the window.
   const double sx = (double)w / t.rear.w, sy = (double)h / t.rear.h;
   const bool hasAlpha = format == bgra || format == rgba;
   const double dx = t.screen.w, dy = t.screen.h;
-  out.rgba.clear();
+  size_t used = 0;
   out.strips = {};
   for (int i = 0; i < kRevealStrips; ++i) {
     const auto &r = t.strips[i];
@@ -149,10 +211,25 @@ inline bool copyReveal(const RevealTarget &t, const uint8_t *pixels, int w, int 
     auto &strip = out.strips[i];
     strip.rect = {(float)((t.rear.x - t.screen.x + x0 / sx) / dx), (float)((t.rear.y - t.screen.y + y0 / sy) / dy),
                   (float)(sw / sx / dx), (float)(sh / sy / dy)};
-    strip.width = std::min(kRevealWidth, length);
-    strip.height = std::min(kRevealStripHeight, thickness);
-    strip.offset = out.rgba.size();
-    out.rgba.resize(strip.offset + (size_t)strip.width * strip.height * 4);
+    const auto *start = pixels + size_t(y0)*stride + 4*x0;
+    // No resize of a full window. Reduce only while copying a sufficiently
+    // large hidden patch from a high-resolution capture.
+    const auto mode = scale != StripScale::Auto ? scale :
+        int64_t(w)*h >= 6000000 ? stripScale(start,sw,sh,stride,hasAlpha) : StripScale::Native;
+    const auto reduced = [mode](int n) {
+      return mode==StripScale::Half ? (n+1)/2 : mode==StripScale::TwoThirds ? (2*n+1)/3 : n;
+    };
+    strip.width = std::min(kRevealWidth, reduced(length));
+    strip.height = std::min(kRevealStripHeight, reduced(thickness));
+    strip.offset = used;
+    used += strip.bytes();
+    if (out.rgba.size() < used) out.rgba.resize(used);
+    if (mode != StripScale::Native || (strip.width == length && strip.height == thickness)) {
+      const auto kernel = vertical ? (mode==StripScale::Half ? shrinkStrip<true,true> : shrinkStrip<true,false>)
+                                   : (mode==StripScale::Half ? shrinkStrip<false,true> : shrinkStrip<false,false>);
+      kernel(start,stride,length,thickness,out.rgba.data()+strip.offset,strip.width,strip.height,bgr,hasAlpha);
+      continue;
+    }
     for (int y = 0; y < strip.height; ++y) {
       const int shortAt = (int)((y + 0.5) * thickness / strip.height);
       for (int x = 0; x < strip.width; ++x) {
@@ -164,10 +241,57 @@ inline bool copyReveal(const RevealTarget &t, const uint8_t *pixels, int w, int 
       }
     }
   }
+  out.rgba.resize(used);
   out.front = {(float)((t.front.x - t.screen.x) / dx), (float)((t.front.y - t.screen.y) / dy),
                (float)((t.front.x + t.front.w - t.screen.x) / dx), (float)((t.front.y + t.front.h - t.screen.y) / dy)};
   out.depth = (float)t.depth;
   return !out.rgba.empty();
 }
+
+// A capture stream belongs to exactly one target. Only the stream's callback
+// writes here. Published pixels stay immutable even while Vulkan is behind.
+class RevealPublisher {
+ public:
+  explicit RevealPublisher(const RevealTarget &target) : target_(target) {}
+  const std::shared_ptr<const RevealFrame> &frame() const { return latest_; }
+
+  bool update(const uint8_t *pixels, int w, int h, int stride, uint32_t format) {
+    if (!copyReveal(target_, pixels, w, h, stride, format, next_)) {
+      if (!latest_) return false;
+      latest_.reset();
+      return true;
+    }
+    bool changed = !latest_ || w != width_ || h != height_ || format != format_;
+    const bool comparable = !changed;
+    for (int i = 0; i < kRevealStrips; ++i) {
+      auto &s = next_.strips[i];
+      if (comparable) {
+        const auto &old = latest_->strips[i];
+        if (s.rect == old.rect && s.width == old.width && s.height == old.height &&
+            (!s.bytes() || !std::memcmp(next_.rgba.data()+s.offset, latest_->rgba.data()+old.offset, s.bytes()))) {
+          s.version = old.version;
+          continue;
+        }
+      }
+      // A consumer can skip any number of publications. Compare versions
+      // against the last successful submission, never just the last capture.
+      static std::atomic<uint64_t> serial{1};
+      if (s.bytes()) s.version = serial.fetch_add(1, std::memory_order_relaxed);
+      changed = true;
+    }
+    if (!changed) return false;
+    width_ = w;
+    height_ = h;
+    format_ = format;
+    latest_ = std::make_shared<RevealFrame>(std::move(next_));
+    return true;
+  }
+ private:
+  const RevealTarget target_;
+  int width_ = 0, height_ = 0;
+  uint32_t format_ = 0;
+  RevealFrame next_;
+  std::shared_ptr<const RevealFrame> latest_;
+};
 
 }  // namespace desk3d

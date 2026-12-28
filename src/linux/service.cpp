@@ -1,5 +1,6 @@
 /* service.cpp — see service.h */
 #include "service.h"
+#include "console_login.h"
 
 #include "util.h"
 
@@ -32,6 +33,7 @@ bool exists(const std::string &p) {
 }
 std::string configHome() { return !envText("XDG_CONFIG_HOME").empty() ? envText("XDG_CONFIG_HOME") : envText("HOME") + "/.config"; }
 std::string unitPath() { return configHome() + "/systemd/user/" + kUnit; }
+std::string noticeUnitPath() { return configHome() + "/systemd/user/" + kNoticeUnit; }
 std::string autostartPath() { return configHome() + "/autostart/odysseyvk-serve.desktop"; }
 std::string lockPath() { return rutaEstadoOdyssey("service.lock"); }
 std::string logPath() { return rutaEstadoOdyssey("serve.log"); }
@@ -95,6 +97,25 @@ bool enabled() {
   return exists(autostartPath()) && !isHidden(readFileText(autostartPath()));
 }
 
+// A parallel, per-user preview can have a different unit name. Only accept
+// a unit linked into the graphical session that starts this exact executable.
+bool enabledForLogin() {
+  if (enabled()) return true;
+  if (kind() != Kind::Systemd) return false;
+  const std::string program = rutaProgramaPrincipal();
+  const std::string dir = configHome() + "/systemd/user/graphical-session.target.wants";
+  std::error_code ec;
+  for (std::filesystem::directory_iterator i(dir, ec), end; !ec && i != end; i.increment(ec)) {
+    const auto &file = i->path();
+    std::error_code itemError;
+    if (file.extension() != ".service" || !i->is_symlink(itemError) || !i->is_regular_file(itemError)) continue;
+    std::ifstream in(file);
+    for (std::string line; std::getline(in, line);)
+      if (line == "ExecStart=" + program + " serve" || line == "ExecStart=\"" + program + "\" serve") return true;
+  }
+  return false;
+}
+
 bool apart(const std::vector<std::string> &args, const std::string &unitName, std::string *err) {
   const pid_t pid = ::fork();
   if (pid < 0) {
@@ -126,8 +147,11 @@ bool apart(const std::vector<std::string> &args, const std::string &unitName, st
   return ok;
 }
 
+/* (3.6.28) the unit stays failed after too many starts in a row (its StartLimitBurst): asked for by hand, it starts again */
+static void forgetStartLimit() { systemctl(std::string("reset-failed ") + kUnit); }
+
 bool start(std::string *err) {
-  if (kind() == Kind::Systemd) return systemctl(std::string("start ") + kUnit) == 0;
+  if (kind() == Kind::Systemd) return forgetStartLimit(), systemctl(std::string("start ") + kUnit) == 0;
   if (keeper() > 0) return true;
   if (!apart({rutaProgramaPrincipal(), "service", "run"}, "", err)) return false;
   for (int i = 0; i < 40; i++) {
@@ -151,7 +175,7 @@ bool stop() {
 }
 
 bool restart(std::string *err) {
-  if (kind() == Kind::Systemd) return systemctl(std::string("restart ") + kUnit) == 0;
+  if (kind() == Kind::Systemd) return forgetStartLimit(), systemctl(std::string("restart ") + kUnit) == 0;
   return stop() && start(err);
 }
 
@@ -171,6 +195,7 @@ bool install(const std::string &bindir, const std::string &unitFile, std::string
     }
     std::filesystem::remove(autostartPath(), ec);   /* from before, under another init system: there would be two */
     if (!writeAll(unitPath(), unitText(text, bindir), err)) return false;
+    writeAll(noticeUnitPath(), unitText(noticeUnitText(), bindir), nullptr);   /* (3.6.28) the unit its OnFailure= names */
     systemctl("daemon-reload");
     return systemctl(std::string("enable ") + kUnit) == 0;
   }
@@ -180,10 +205,12 @@ bool install(const std::string &bindir, const std::string &unitFile, std::string
 }
 
 void removeFiles() {
+  consolestart::removeLogin();
   std::error_code ec;
   if (kind() == Kind::Systemd) systemctl(std::string("disable --now ") + kUnit);
   else stop();
   std::filesystem::remove(unitPath(), ec);
+  std::filesystem::remove(noticeUnitPath(), ec);
   std::filesystem::remove(autostartPath(), ec);
   if (kind() == Kind::Systemd) systemctl("daemon-reload");
 }
@@ -202,16 +229,35 @@ std::vector<std::string> migrateLegacyCommands() {
   for (const std::string &path : {unitPath(), autostartPath(), data + "/applications/odysseyvk.desktop",
                                   data + "/applications/odysseyvk-play.desktop", data + "/applications/spatialhub.desktop"}) {
     if (!exists(path)) continue;
-    const std::string before = readFileText(path), after = modernCommandText(before, program);
+    const std::string before = readFileText(path), modern = modernCommandText(before, program);
+    /* (3.6.28) a unit from an earlier install has no start limit and names no notice (service.h, unitWithStartLimit) */
+    const std::string after = path == unitPath() && kind() == Kind::Systemd ? unitWithStartLimit(modern) : modern;
     if (after == before) continue;
     std::string err;
     if (!writeAll(path, after, &err)) {
-      said.push_back("could not rewrite the legacy commands in " + path + ": " + err);
+      said.push_back("could not rewrite " + path + ": " + err);
       continue;
     }
-    said.push_back("rewrote the legacy commands or icon in " + path);
+    if (modern != before) said.push_back("rewrote the legacy commands or icon in " + path);
+    if (after != modern) said.push_back("added the start limit and its notice to " + path);
     unitChanged = unitChanged || path == unitPath();
     menuChanged = menuChanged || path.find("/applications/") != std::string::npos;
+  }
+  /* (3.6.28) and the unit that one names, beside it, for the program the unit starts. A native package carries both in
+     the system's folder, and then there is no unit of ours here. */
+  if (kind() == Kind::Systemd && exists(unitPath())) {
+    const std::string unit = readFileText(unitPath()), bindir = unitBindir(unit);
+    if (!bindir.empty() && unit.find(std::string("\nOnFailure=") + kNoticeUnit) != std::string::npos) {
+      const std::string notice = unitText(noticeUnitText(), bindir);
+      std::string err;
+      if (readFileText(noticeUnitPath()) == notice) {
+      } else if (writeAll(noticeUnitPath(), notice, &err)) {
+        said.push_back("wrote " + noticeUnitPath());
+        unitChanged = true;
+      } else {
+        said.push_back("could not write " + noticeUnitPath() + ": " + err);
+      }
+    }
   }
   if (unitChanged && kind() == Kind::Systemd) systemctl("daemon-reload");
   /* (3.2.6) the same earlier source install left odysseyvk.png (and spatialhub.png) as real files in this user's icon
@@ -287,9 +333,28 @@ int run(const std::string &program) {
   ::sigaction(SIGHUP, &sa, nullptr);
   const rlimit noCore{0, 0};   /* the unit's LimitCORE=0 */
   ::setrlimit(RLIMIT_CORE, &noCore);
+  std::vector<double> starts;   /* (3.6.28) the unit's start limit, here too (service.h, mayStart) */
   while (!g_stop) {
     struct stat s;
     if (::stat(logPath().c_str(), &s) == 0 && s.st_size > kLogMost) ::rename(logPath().c_str(), (logPath() + ".1").c_str());
+    timespec ts{};
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    if (!mayStart(starts, (double)ts.tv_sec + ts.tv_nsec * 1e-9)) {
+      if (FILE *log = std::fopen(logPath().c_str(), "a")) {
+        std::fprintf(log, "[service] `serve` ended %d times in %d seconds: it is not started again until the next session or "
+                          "`spatialhub service start`\n", kStartLimitBurst, kStartLimitSeconds);
+        std::fclose(log);
+      }
+      /* and to the session, as the systemd unit's OnFailure= does: this program runs, so it says it itself */
+      if (const pid_t teller = ::fork(); teller == 0) {
+        ::execl(program.c_str(), program.c_str(), "service", "notice", (char *)nullptr);
+        ::_exit(127);
+      } else if (teller > 0) {
+        int status = 0;
+        ::waitpid(teller, &status, 0);
+      }
+      break;
+    }
     const pid_t child = ::fork();
     if (child == 0) {
       const int log = ::open(logPath().c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644), null = ::open("/dev/null", O_RDONLY);

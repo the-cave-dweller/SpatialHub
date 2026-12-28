@@ -140,7 +140,15 @@ bool Lens::on() {
   return r.find("OK") != std::string::npos;
 }
 
-bool Lens::off() { return cmd("SR+LENS=0").find("OK") != std::string::npos; }
+bool Lens::off() {
+  const auto reply = cmd("SR+LENS=0");
+  // Require a complete final acknowledgement. A negative reply such as
+  // "NOK" or a partial response must not be reported as a return to 2D.
+  const size_t start = reply.rfind("OK\r\n");
+  return start != std::string::npos && reply.find("ERROR") == std::string::npos &&
+         (!start || reply[start - 1] == '\n' || reply[start - 1] == '\r') &&
+         reply.find_first_not_of("\r\n", start + 4) == std::string::npos;
+}
 
 bool Lens::authenticate() {
   if (authenticated()) return true;

@@ -1,7 +1,9 @@
 // CPU-only regression for the viewer's v6 reader. See docs/RUNTIME-PERFORMANCE.md.
 #include "../src/profjuego.h"
 #include "../src/game_depth_alignment.h"
+#include "../src/game_depth_area.h"
 #include "../capa/protocolo.h"
+#include "../capa/present_map.h"
 #ifdef HAVE_ORT
 #include "../src/depth.h"
 #endif
@@ -12,6 +14,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <stdexcept>
 #include <thread>
@@ -20,6 +23,44 @@ namespace {
 using Clock = game_depth::GuideCapture::Clock;
 void require(bool ok, const std::string &message) {
   if (!ok) throw std::runtime_error(message);
+}
+
+// Original per-pixel overlap oracle, including float rounding between passes.
+void areaAverages() {
+  auto reference = [](const float *src, size_t index, size_t extent, size_t side, size_t stride) {
+    const double a = double(index) * extent / side, b = double(index + 1) * extent / side;
+    const size_t end = std::min(size_t(std::ceil(b)), extent);
+    double sum = 0.0, weight = 0.0;
+    for (size_t k = size_t(a); k < end; ++k) {
+      const double p = std::min(b, double(k) + 1) - std::max(a, double(k));
+      sum += src[k * stride] * p;
+      weight += p;
+    }
+    return weight > 0.0 ? float(sum / weight) : 0.0f;
+  };
+  std::vector<float> rows, map;
+  struct Shape { size_t w, h, side; };
+  for (const Shape shape : {Shape{2, 3, 9}, {13, 13, 13}, {65, 25, 33}, {144, 96, 48}, {641, 359, 392},
+                            {2560, 1440, 518}, {3840, 2160, 518}}) {
+    const auto [w, h, side] = shape;
+    std::vector<float> depth(w * h), expectedRows(h * side), expected(side * side);
+    uint32_t seed = 81;
+    for (size_t i = 0; i < depth.size(); ++i) {
+      seed = seed * 1664525u + 1013904223u;
+      depth[i] = i % 17 == 0 ? -0.0f : i % 11 == 0 ? 1.0f : float(seed >> 8) / 16777215.0f;
+    }
+    for (size_t y = 0; y < h; ++y)
+      for (size_t x = 0; x < side; ++x)
+        expectedRows[y * side + x] = reference(depth.data() + y * w, x, w, side, 1);
+    for (size_t y = 0; y < side; ++y)
+      for (size_t x = 0; x < side; ++x)
+        expected[y * side + x] = reference(expectedRows.data() + x, y, h, side, side);
+    game_depth::averageAreas(depth.data(), w, h, side, rows, map);
+    require(rows.size() == expectedRows.size() && !std::memcmp(rows.data(), expectedRows.data(), rows.size() * sizeof(float)),
+            "area average horizontal samples");
+    require(map.size() == expected.size() && !std::memcmp(map.data(), expected.data(), map.size() * sizeof(float)),
+            "area average vertical samples");
+  }
 }
 
 struct Pose {
@@ -42,21 +83,23 @@ Pose poseOf(uint64_t id) {
   return {phase * .055f, phase * .041f};
 }
 
+// `slots`: the depth ring's length (3; 3.5.6 lets the layer make it longer for Neural Forge's finished frames).
 class Ring {
   const std::string name_ =
       "/spatialhub-test-depth-" + std::to_string(getpid()) + "-" + std::to_string(Clock::now().time_since_epoch().count());
   static constexpr size_t stride = ((ODVK_PROF_DATOS + 1068 * 604 * 4 + 8 + 4095) / 4096) * 4096;
-  static constexpr size_t bytes = ODVK_PROF_CABECERA + ODVK_PROF_HUECOS * stride;
+  const uint32_t slots_;
+  const size_t bytes;
   uint8_t *base_;
 
 public:
   OdvkProfCabecera &header() { return *reinterpret_cast<OdvkProfCabecera *>(base_); }
-  uint8_t *slot(uint64_t id) { return base_ + ODVK_PROF_CABECERA + (id % ODVK_PROF_HUECOS) * stride; }
+  uint8_t *slot(uint64_t id) { return base_ + ODVK_PROF_CABECERA + (id % slots_) * stride; }
   uint64_t seq() { return header().ultimoSeq; }
   void marker(uint64_t id, bool start, uint64_t value) {
     *reinterpret_cast<uint64_t *>(slot(id) + (start ? 0 : stride - 8)) = value;
   }
-  Ring() {
+  explicit Ring(uint32_t slots = ODVK_PROF_HUECOS) : slots_(slots), bytes(ODVK_PROF_CABECERA + slots * stride) {
     const int fd = shm_open(name_.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
     require(fd >= 0, "create private shared memory");
     require(ftruncate(fd, bytes) == 0, "size private shared memory");
@@ -71,7 +114,7 @@ public:
     h.ancho = h.alto = 192;
     h.formato = 130;
     h.bytesPunto = sizeof(float);
-    h.huecos = ODVK_PROF_HUECOS;
+    h.huecos = slots_;
     h.tamHueco = stride;
   }
   ~Ring() {
@@ -107,7 +150,7 @@ struct Fixture {
   game_depth::CaptureSize size{768, 768};
   uint64_t profile = 1;
   std::vector<float> map;
-  Fixture() { setSource(2); }
+  explicit Fixture(uint32_t slots = ODVK_PROF_HUECOS) : ring(slots) { setSource(2); }
   void setSource(int value) {
     source = value;
     ponerFuenteJuego(source);
@@ -343,6 +386,140 @@ void precision() {
 }
 
 #ifdef HAVE_ORT
+// Exercise the actual converter, including its fifteen-map cooldown.
+void videoContinuity() {
+  setenv("ODYSSEYVK_MAPA", "224", 1);
+  setenv("ODYSSEYVK_SIN_RED", "imagen", 1);
+  DepthNet net;
+  std::string error;
+  require(net.init("/nonexistent/test.onnx", &error), "image estimator");
+  net.setVideoPlayback(true);
+  net.setPasoFijo(1.0 / 30.0);
+  net.setUsarJuego(false);
+  const int side = net.size();
+  std::vector<uint8_t> frame(size_t(side) * side * 4), map;
+  auto show = [&](int value) {
+    std::fill(frame.begin(), frame.end(), value);
+    require(net.estimate(frame.data(), side, side, map, &error), "video estimate: " + error);
+    require(std::isfinite(net.autoPlane()) && net.autoPlane() >= 0 && net.autoPlane() <= 1, "bounded screen plane");
+  };
+  show(210);
+  show(30);
+  require(net.lastCut(), "a strong visual cut uses new geometry immediately");
+  show(30);
+  show(30);
+  show(210);
+  require(net.videoReturn() && !net.lastCut(), "recover a flash inside the cooldown");
+  show(210);
+  require(!net.videoReturn(), "return event lasts one map");
+  net.olvidar();
+  show(210);
+  show(30);
+  for (int i = 0; i < 9; ++i) show(30);
+  show(210);
+  require(!net.videoReturn(), "do not reuse a stale reference");
+  net.olvidar();
+  show(210);
+  show(30);
+  net.reset();
+  show(210);
+  require(!net.videoReturn(), "a reset drops the prior shot");
+  net.setVideoPlayback(false);
+  net.olvidar();
+  show(210);
+  show(30);
+  show(210);
+  require(!net.videoReturn(), "off-video control");
+  std::puts("PASS video: flash, cut, expiry, reset and non-video control");
+}
+
+// Match the 007 title screen: one native publication, many reads, then a stale slot.
+void menuContinuity(Fixture &f, bool downloaded) {
+  setenv("ODYSSEYVK_SIN_RED", "imagen", 1);
+  setenv("ODYSSEYVK_MAPA", "224", 1);
+  DepthNet net;
+  std::string error;
+  require(net.init("/nonexistent/test.onnx", &error), "performance estimator");
+  net.setPermitirJuego(true);
+  net.setUsarJuego(true);
+  net.setPasoFijo(1.0 / 30.0);
+  const int side = net.size();
+  std::vector<uint8_t> map, frame(size_t(side) * side * 4, 128);
+  auto read = [&] {
+    require(net.estimate(frame.data(), side, side, map, &error, f.capture()), "menu estimate: " + error);
+  };
+  auto blank = [&] { f.ring.publish(poseOf(1), true); read(); };
+  read();
+  require(net.menuActive() == downloaded && net.gameMissing(), "menu model selection");
+  require(!net.usandoJuego() && *std::max_element(map.begin(), map.end()) > *std::min_element(map.begin(), map.end()),
+          "initial inferred relief");
+  int switches = 0;
+  for (int i = 0; i < 2; ++i) {
+    blank();
+    for (int j = 0; j < 8; ++j) {
+      read();
+      switches += net.usandoJuego() || net.menuActive() != downloaded;
+    }
+    require(f.ring.header().lectorTopeFps == 4, "preserve the layer's low-rate probes");
+    usleep(530000);
+    read();
+    require(!net.usandoJuego(), "stale map released");
+  }
+  std::printf("Empty native reads selected: %d/16, source/shot changes: %ld\n", switches, net.cutCount());
+  require(!switches && !net.cutCount(), "an isolated empty slot must not replace inferred relief");
+  for (int j = 0; j < 4; ++j) {
+    blank();
+    require(!net.usandoJuego() && net.menuActive() == downloaded, "persistent menu keeps inferred depth");
+  }
+  std::fill(frame.begin(), frame.end(), 230);
+  read();
+  require(net.missingCuts() == 1, "a visual cut with no valid depth schedules a retry");
+  f.ring.advance();
+  std::fill(frame.begin(), frame.end(), 30);
+  read();
+  require(net.usandoJuego() && !net.gameFlat() && !net.menuActive(), "real native geometry returns immediately");
+  require(net.missingCuts() == 1, "a valid scene never schedules source changes");
+  blank();
+  require(!net.usandoJuego() && net.menuActive() == downloaded, "back to inferred menu after gameplay");
+  net.setUsarJuego(false);
+  read();
+  net.setUsarJuego(true);
+  f.ring.advance();
+  read();
+  require(net.usandoJuego() && !net.gameFlat(), "direct entry into a valid native scene");
+  net.setUsarJuego(false);
+  read();
+  net.setUsarJuego(true);
+  f.setSource(1);
+  blank();
+  require(!net.usandoJuego() && net.menuActive() == downloaded, "blank DLSS menu");
+  f.ring.advance();
+  read();
+  require(net.usandoJuego() && !net.menuActive() && fuenteJuego() == 1, "DLSS scene takes over");
+  net.setUsarJuego(false);
+  read();
+  f.setSource(2);
+  net.setUsarJuego(true);
+  net.setOem(true, .96f);
+  ponerFuenteJuego(0);
+  blank();
+  require(!net.usandoJuego() && !net.oemMap() && net.menuActive() == downloaded, "blank OEM menu");
+  f.ring.advance();
+  read();
+  require(net.usandoJuego() && net.oemMap() && !net.menuActive(), "valid OEM scene takes over");
+  read();
+  require(f.ring.header().lectorFuente == 2, "OEM keeps working native geometry");
+  blank();
+  read();
+  require(f.ring.header().lectorFuente == 0, "OEM can search after losing its source");
+  f.ring.header().origen = 0;
+  f.ring.advance();
+  read();
+  read();
+  require(net.usandoJuego() && net.oemMap() && f.ring.header().lectorFuente == 1, "OEM keeps working DLSS geometry");
+  std::printf("Fallback test: %s\n", downloaded ? "downloaded model" : "image depth");
+}
+
 void worker(Fixture &f, const char *model) {
   require(setenv("ODYSSEYVK_GPU", "-1", 1) == 0 && setenv("ODYSSEYVK_PROVEEDOR", "cpu", 1) == 0 &&
               setenv("ODYSSEYVK_MAPA", "224", 1) == 0,
@@ -494,6 +671,85 @@ void hold(bool enabled) {
   require(f.read(plain, f.capture()) && !f.reader.heldLag() && !f.reader.framesBack(), "a reset forgets the lead");
 }
 
+// (3.5.6) Neural Forge's finished frame names its present: the layer's present map gives that present's depth copy, which is
+// read from the longer ring whatever the image's edges say; a present the map cannot say falls back to the edges.
+void presentPairing() {
+  Fixture f(8);
+  f.warm();
+  for (int i = 0; i < 6; ++i) f.ring.advance();
+  const uint64_t seq = f.ring.seq();
+  char name[64];
+  shPresentMapName(getpid(), name, sizeof name);
+  shm_unlink(name);
+  const int fd = shm_open(name, O_CREAT | O_EXCL | O_RDWR, 0600);
+  require(fd >= 0 && ftruncate(fd, SH_PRESENT_MAP_BYTES) == 0, "present map region");
+  auto *head = static_cast<ShPresentMapHead *>(mmap(nullptr, SH_PRESENT_MAP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0));
+  close(fd);
+  require(head != MAP_FAILED, "map the present map");
+  head->version = SH_PRESENT_MAP_VERSION, head->pid = getpid(), head->entries = SH_PRESENT_MAP_ENTRIES;
+  head->magic = SH_PRESENT_MAP_MAGIC;
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  const uint64_t now = uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+  auto entry = [&](uint64_t present, uint64_t depth) {
+    ShPresentEntry e{};
+    e.present = present, e.depthSeq = depth, e.presentNs = now, e.epoch = 1, e.width = 1920, e.height = 1080;
+    shPresentWrite(head, &e);
+  };
+  entry(41, seq - 5);
+  entry(42, seq - 4);
+  auto tagged = [&](uint64_t present) {
+    auto c = f.capture();
+    c.sourcePresent = present, c.sourceW = 1920, c.sourceH = 1080;
+    return c;
+  };
+  const uint64_t paired0 = g_forgeDepthPaired.load();
+  // origin 1 (the most used buffer, a frame late): present 41's depth is the copy recorded by present 42
+  require(f.read(f.guide(1), tagged(41)) && f.reader.framesBack() == 4, "origin 1: present 41 reads copy seq-4, back=" +
+                                                                             std::to_string(f.reader.framesBack()));
+  require(g_forgeDepthPaired.load() == paired0 + 1, "counted as paired");
+  // origin 0 (DLSS's depth): its own present's copy
+  f.setSource(1);
+  require(f.read(f.guide(1), tagged(41)) && f.reader.framesBack() == 5, "origin 0: present 41 reads copy seq-5");
+  require(f.read(f.guide(1), tagged(42)) && f.reader.framesBack() == 4, "origin 0: present 42 reads copy seq-4");
+  // a copy the ring no longer holds: the edges decide
+  entry(43, seq - 8);
+  require(f.read(f.guide(0), tagged(43)) && f.reader.framesBack() != 8, "out of the ring: not read by the map");
+  // Neural Forge counting ahead of us: the map is not used for that lineage any more
+  require(f.read(f.guide(0), tagged(90)) && f.reader.framesBack() <= 2, "counts disagree: paired by image");
+  require(f.read(f.guide(1), tagged(91)) && f.reader.framesBack() <= 2, "and it stays off for the lineage");
+  // a new lineage (the count restarts) is looked up again
+  entry(1, seq - 3);
+  require(f.read(f.guide(1), tagged(1)) && f.reader.framesBack() == 3, "a new lineage uses the map again");
+  // our count AHEAD of Neural Forge's (presents of ours it never saw): its number is missing although a fresh frame's entry would
+  // still be in the map. The map's entries span the last 660 ms, numbered 1000..1011, with Neural Forge's 6 and 8 among them
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  const uint64_t later = uint64_t(ts.tv_sec) * 1000000000ull + uint64_t(ts.tv_nsec);
+  for (uint64_t k = 0; k < 12; ++k) {
+    ShPresentEntry e{};
+    e.present = 1000 + k, e.depthSeq = seq - 2, e.presentNs = later - (11 - k) * 60000000ull, e.epoch = 1, e.width = 1920, e.height = 1080;
+    shPresentWrite(head, &e);
+  }
+  for (uint64_t p : {6, 8}) {
+    ShPresentEntry e{};
+    e.present = p, e.depthSeq = seq - 3, e.presentNs = later, e.epoch = 1, e.width = 1920, e.height = 1080;
+    shPresentWrite(head, &e);
+  }
+  auto arrived = [&](uint64_t present, uint64_t ns) {
+    auto c = tagged(present);
+    c.sourceArrivedNs = ns;
+    return c;
+  };
+  // a frame that waited two seconds (a paused source) says nothing: the map stays on
+  require(f.read(f.guide(0), arrived(5, later - 2000000000ull)) && f.reader.framesBack() <= 2, "a frame that waited: paired by image");
+  require(f.read(f.guide(1), arrived(6, later)) && f.reader.framesBack() == 3, "and the map is still used");
+  // a fresh frame whose number is missing: ours runs ahead, the map is off for the lineage
+  require(f.read(f.guide(0), arrived(7, later)) && f.reader.framesBack() <= 2, "ours ahead: paired by image");
+  require(f.read(f.guide(0), arrived(8, later)) && f.reader.framesBack() <= 2, "and it stays off for the lineage");
+  munmap(head, SH_PRESENT_MAP_BYTES);
+  shm_unlink(name);
+}
+
 // SHADERHUB_TRACE_DEPTH_PAIR=1: five seconds of maps, two sure pairings in three, so that the line comes out once.
 void trace() {
   Fixture f;
@@ -511,6 +767,7 @@ int main(int argc, char **argv) {
   try {
     Fixture f;
     if (argc == 1) {
+      areaAverages();
       exerciseSource(f, 2);
       exerciseSource(f, 1);
       safety(f);
@@ -518,6 +775,14 @@ int main(int argc, char **argv) {
       precision();
       holdMath();
       hold(true);
+      {
+        // (3.5.6) an 8-slot ring (SPATIALHUB_DEPTH_SLOTS=8) still pairs on its newest three. Last: a fixture selects its ring
+        // for the whole process
+        Fixture eight(8);
+        exerciseSource(eight, 2);
+        exerciseSource(eight, 1);
+      }
+      presentPairing();
     } else if (argc == 2 && std::string(argv[1]) == "nohold") {
       const char *off = std::getenv("ODYSSEYVK_DEPTH_HOLD");
       require(off && off[0] == '0', "set ODYSSEYVK_DEPTH_HOLD=0");
@@ -526,6 +791,10 @@ int main(int argc, char **argv) {
       trace();
     }
 #ifdef HAVE_ORT
+    else if (argc == 2 && std::string(argv[1]) == "video")
+      videoContinuity();
+    else if (argc == 2 && (std::string(argv[1]) == "menus" || std::string(argv[1]) == "downloaded"))
+      menuContinuity(f, std::string(argv[1]) == "downloaded");
     else if (argc == 3 && std::string(argv[1]) == "worker")
       worker(f, argv[2]);
 #endif

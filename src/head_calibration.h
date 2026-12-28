@@ -452,9 +452,9 @@ class Tracker {
         if (!t.empty()) {
           const double age = fileAge(statePath("head-recenter")), sinceLoad = wallNow() - loadedAt_;
           /* written after this program was loaded, or just before it and not answered yet (never an old one already done) */
-          if (age < sinceLoad || (age < sinceLoad + kPendingGrace && recenteredTicket() != t)) recenter_ = true, pendingAck_ = t;
+          if (age < sinceLoad || (age < sinceLoad + kPendingGrace && recenteredTicket() != t)) recenter_ = true, pendingAck_ = t, askedAt_ = now;
         }
-      } else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t, toldNoAngles_ = false;
+      } else if (t != ticket_) ticket_ = t, recenter_ = true, pendingAck_ = t, askedAt_ = now, toldNoAngles_ = false;
     }
     if (!calibrating_) apply(mapping_, point);
     const bool r = recenter_;
@@ -465,6 +465,12 @@ class Tracker {
   void loadedAt(double wall) { loadedAt_ = wall; }
   /* the panel is measuring: the neutral should not drift meanwhile (headlook.h) */
   bool measuring() const { return calibrating_; }
+  /* (4.0) someone waits for where the head points: the panel calibrates, or a recentre has no «ok» yet. The tracker measures the
+     head's angles meanwhile, whatever its own options say. Before, a viewer with the tilt motion and the foveation off left its
+     face model idle: the recentre was answered «noangles» for ever and the calibration said it could not see the face. A
+     recentre nobody could answer (no face in front of the camera) stops asking after kAnglesWait seconds */
+  static constexpr double kAnglesWait = 30.0;
+  bool wantsAngles(double now) const { return calibrating_ || (!pendingAck_.empty() && now - askedAt_ < kAnglesWait); }
   /* after the point: whether the neutral is complete again; the first time it is after a recentre, the panel is told. Before
      that, `withoutAngles` seconds with no angles at all (1.5 s or more) tell it the face is not seen well (once; «ok» follows) */
   void settled(bool neutralReady, double withoutAngles = 0.0) {
@@ -477,7 +483,7 @@ class Tracker {
   }
 
  private:
-  double lookedAt_ = -10.0, polledAt_ = -10.0, loadedAt_ = kLoadedAt;
+  double lookedAt_ = -10.0, polledAt_ = -10.0, loadedAt_ = kLoadedAt, askedAt_ = 0.0;
   std::string key_, ticket_, pendingAck_;
   bool webcam_ = false, mesh_ = false, calibrating_ = false, seenTicket_ = false, recenter_ = false, toldNoAngles_ = false;
   Mapping mapping_;

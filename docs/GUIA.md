@@ -307,7 +307,7 @@ Se comprueba sin mirar el panel:
 ```sh
 spatialhub depthmap foto.png            # foto real -> mapa PGM, sin panel y sin visor
 spatialhub depth-planes mapa.pgm          # donde estan los dos planos y cuanto parpadean
-ODYSSEYVK_MEDIR=1 odysseyvk ...    # imprime [planos] dureza · atras · delante · % del cuadro por delante
+ODYSSEYVK_MEDIR=1 spatialhub ...    # imprime [planos] dureza · atras · delante · % del cuadro por delante
 ```
 
 `spatialhub depth-planes` acepta varios mapas seguidos (una secuencia) y con `--hist` imprime las 32 casillas
@@ -488,6 +488,10 @@ spatialhub ctl pill off               # ocultar / mostrar / alternar la pastilla
 spatialhub ctl 3d off                 # lo mismo que el interruptor ON/OFF de la pastilla (estado: `ctl 3d`)
 spatialhub ctl legacy on               # modo legado (off / toggle / status)
 ```
+
+El taller y `spatialhub ctl models` buscan los modelos en `~/.local/share/odysseyvk/models`.
+Para incluir otras carpetas, indica sus rutas en `ODYSSEYVK_MODELOS` separadas por dos puntos.
+El taller también incluye la carpeta del modelo activo.
 
 Números que admite el canal (con topes, los mismos que ajustan las teclas): `fase`, `paso`, `filtro`,
 `crosstalk`, `conv`, `rampa_x`, `rampa_y`, `rampa_x_teclas`, `rampa_y_teclas`, `fondo`, `frente`,
@@ -1602,11 +1606,11 @@ udev/          regla de permisos
 
 ## Licencia
 
-Desde esta versión (3.0.30) este código se entrega bajo la PolyForm Noncommercial License 1.0.0
-(`PolyForm-Noncommercial-1.0.0`, texto en `LICENSE`): se puede usar, compartir y cambiar para cualquier fin no
-comercial, conservando su texto y la línea «Required Notice»; el autor se reserva todos los derechos, incluido el uso
-comercial. Las versiones anteriores siguen con la licencia con la que se publicaron: CC BY-NC-SA 4.0 de la 1.98 a la
-3.0.28 y MIT antes de la 1.98. El trabajo original de ingeniería inversa
-del protocolo de la lente y del oráculo de trama proviene de `Fulviuus/macdissey-3d` y de
-`m-j-tilley/Linux_3D_SBS_Player`, bajo MIT: su aviso se guarda en `LICENSES/MIT-origins.txt`, y lo
-que viene de otros, con el suyo (`LICENSES/README`).
+Desde la versión 4.0 se aplica la [SpatialHub Personal Use License 1.0](../LICENSE) al trabajo
+propio del autor. Permite el uso privado personal y familiar en el hogar. El uso comercial o en
+organizaciones, los servicios a terceros y la redistribución de binarios requieren permiso escrito.
+La sección 4.6 permite monetizar reseñas, tutoriales, pruebas de rendimiento y transmisiones independientes.
+
+Las [versiones y aportaciones anteriores](../LICENSES/README) conservan sus condiciones originales.
+El trabajo de Fulviuus en macdissey-3d y el de m-j-tilley en Linux_3D_SBS_Player conservan
+[su licencia MIT original](../LICENSES/MIT-origins.txt).

@@ -784,6 +784,7 @@ struct Options {
   long pid = 0;            /* 0: find it */
   double sampleSeconds = 1.0;
   int stackSeconds = 6;
+  bool passive = false;   // No debugger or thread requests in a support export.
 };
 
 struct Result {
@@ -1037,13 +1038,13 @@ inline Result collect(const Options &o) {
     std::string stacks, how;
     const std::string scope = ptraceScope();
     const bool euStack = ::access("/usr/bin/eu-stack", X_OK) == 0 || ::access("/bin/eu-stack", X_OK) == 0;
-    if (euStack && (scope.empty() || scope == "0")) {
+    if (!o.passive && euStack && (scope.empty() || scope == "0")) {
       const std::string raw = run("env LC_ALL=C eu-stack -m -n 24 -p " + std::to_string(pid), o.stackSeconds);
       if (raw.find("TID ") != std::string::npos && raw.find("#0") != std::string::npos) stacks = groupStacks(raw), how = "eu-stack";
     }
     std::string table;
     const long wrapper = std::atol(envValue(environ, "SPATIALHUB_GAME_SESSION").c_str());
-    if (wrapper > 1 && ::kill((pid_t)wrapper, 0) == 0) {
+    if (!o.passive && wrapper > 1 && ::kill((pid_t)wrapper, 0) == 0) {
       std::error_code ec;
       std::filesystem::create_directories(runtimeDir(), ec);
       ::chmod(runtimeDir().c_str(), 0700);
@@ -1058,7 +1059,8 @@ inline Result collect(const Options &o) {
       }
     }
     if (table.empty()) table = groupThreads(threadsOf(pid, false)), how += std::string(how.empty() ? "" : " + ") + "/proc wchan";
-    if (stacks.empty())
+    if (o.passive) stacks = "(passive capture)\n";
+    else if (stacks.empty())
       stacks = std::string("(no stacks: ") + (!euStack ? "eu-stack (elfutils) is not installed" : "kernel.yama.ptrace_scope = " + scope + " lets only the game's parents read them") +
                ")\n";
     summary += "threads: " + how + "\n";
@@ -1078,7 +1080,7 @@ inline Result collect(const Options &o) {
     }
     int omitted = 0;
     const std::string env = filterEnvironment(environ, red, &omitted);
-    s.push_back({"launch environment", env + "(" + std::to_string(omitted) + " other variables left out)\n", 16 * 1024});
+    if (!o.passive) s.push_back({"launch environment", env + "(" + std::to_string(omitted) + " other variables left out)\n", 16 * 1024});
     s.push_back({"layers and translation", layersOf(pid), 12 * 1024});
     s.push_back({"crash files", crashFiles(environ, gameName), 6 * 1024});
   } else {
@@ -1097,7 +1099,7 @@ inline Result collect(const Options &o) {
     std::string console;
     for (const char *rel : {"/.local/share/Steam/logs/console_log.txt", "/.steam/steam/logs/console_log.txt"})
       if (console.empty()) console = readTail(std::string(home ? home : "") + rel, 1024 * 1024);
-    s.push_back({"Steam console log (launches)", steamLines(console, appid), 16 * 1024});
+    if (!o.passive) s.push_back({"Steam console log (launches)", steamLines(console, appid), 16 * 1024});
   }
   {
     std::string m = tail(readTail(rutaEstadoOdyssey("mako-fg.log"), 32 * 1024), 60);
@@ -1141,20 +1143,21 @@ inline std::string save(const std::string &text, const std::string &path = std::
     std::strftime(when, sizeof when, "%Y%m%d-%H%M%S", std::localtime(&now));
     where = dir + "/capture-" + when + ".txt";
   }
-  const std::string tmp = where + ".tmp";
-  FILE *f = std::fopen(tmp.c_str(), "we");
-  if (!f) return {};
-  std::fwrite(text.data(), 1, text.size(), f);
-  std::fclose(f);
-  if (std::rename(tmp.c_str(), where.c_str()) != 0) return {};
-  /* only the last five */
-  std::error_code ec;
-  const std::string dir = where.substr(0, where.rfind('/'));
-  std::vector<std::string> all;
-  for (const auto &e : std::filesystem::directory_iterator(dir, ec))
-    if (e.path().filename().string().rfind("capture-", 0) == 0 && e.path().extension() == ".txt") all.push_back(e.path().string());
-  std::sort(all.begin(), all.end());
-  for (size_t k = 0; k + 5 < all.size(); k++) std::filesystem::remove(all[k], ec);
+  std::string tmp = where + ".tmp-XXXXXX";
+  const int fd = ::mkstemp(tmp.data());
+  if (fd < 0) return {};
+  FILE *f = ::fdopen(fd, "w");
+  if (!f) {
+    ::close(fd);
+    std::remove(tmp.c_str());
+    return {};
+  }
+  const bool wrote = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+  if (std::fclose(f) != 0 || !wrote || std::rename(tmp.c_str(), where.c_str()) != 0) {
+    std::remove(tmp.c_str());
+    return {};
+  }
+  if (std::filesystem::path(where).parent_path() == rutaEstadoOdyssey("informes")) informe::pruneReports();
   return where;
 }
 

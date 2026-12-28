@@ -1,9 +1,11 @@
 /* depth.cpp — minimal wrapper of the depth model. It is all in here so that the rest of the program does not depend on ONNX
    Runtime: if the project is built without the library, init() gives notice and the converter is simply not available. */
 #include "depth.h"
+#include "estimated_planes.h"
 #include "hud_mask.h"
 #include "profjuego.h"
 #include "rendimiento.h"
+#include "upright.h"
 
 #include <algorithm>
 #include <cctype>
@@ -37,8 +39,14 @@
    network */
 #include "util.h"
 #ifdef HAVE_ORT
+/* (3.6.28) No static initialisation of the C++ wrapper: the library is not linked, it is opened at run time and the wrapper
+   is fed from it (ort_runtime.h, ortRuntime below). Nothing of Ort:: may be used before ortRuntime() says it is there */
+#define ORT_API_MANUAL_INIT
 #include <onnxruntime_cxx_api.h>
+#undef ORT_API_MANUAL_INIT
+#include <mutex>
 #include "net_process.h"
+#include "ort_runtime.h"
 #else
 /* (v1.16) without ONNX Runtime, the network's helpers (the pyramid, the guided filter, the memory) are left unused */
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -163,14 +171,24 @@ void caja(const float *entra, float *temp, float *sale, int n, int r) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
-  for (int x = 0; x < n; x++) {                      /* columns */
-    float suma = 0.0f;
-    for (int y = -r; y <= r; y++) suma += temp[(size_t)(y < 0 ? 0 : (y >= n ? n - 1 : y)) * n + x];
+  for (int x0 = 0; x0 < n; x0 += 64) {
+    // Slide independent columns together. Neighbouring lanes read contiguous
+    // words from each row, preserving the original addition order per pixel.
+    alignas(64) float sums[64] = {};
+    const int width = std::min(64, n - x0);
+    for (int y = -r; y <= r; y++) {
+      const float *row = temp + (size_t)std::clamp(y, 0, n - 1) * n + x0;
+      for (int i = 0; i < width; ++i) sums[i] += row[i];
+    }
     for (int y = 0; y < n; y++) {
-      sale[(size_t)y * n + x] = suma * inv;
-      const int viejo = y - r, nuevo = y + r + 1;
-      suma -= temp[(size_t)(viejo < 0 ? 0 : viejo) * n + x];
-      suma += temp[(size_t)(nuevo >= n ? n - 1 : nuevo) * n + x];
+      float *out = sale + (size_t)y * n + x0;
+      const float *oldRow = temp + (size_t)std::max(0, y - r) * n + x0;
+      const float *newRow = temp + (size_t)std::min(n - 1, y + r + 1) * n + x0;
+      for (int i = 0; i < width; ++i) {
+        out[i] = sums[i] * inv;
+        sums[i] -= oldRow[i];
+        sums[i] += newRow[i];
+      }
     }
   }
 }
@@ -184,21 +202,24 @@ void filtroGuiado(const float *guia, const float *prof, float *fuera, int n, int
   float *mI = trabajo, *mP = trabajo + plane, *cII = trabajo + 2 * plane, *cIP = trabajo + 3 * plane,
         *a = trabajo + 4 * plane, *b = trabajo + 5 * plane, *iia = trabajo + 6 * plane,
         *ipa = trabajo + 7 * plane, *aux = trabajo + 8 * plane;
-  /* the products guide x guide and guide x depth live in their own slot: that way one does not have to be copied over the
-     other and the two boxes above can overlap in the threads */
+  // For local relief the depth itself is the guide. Its mean and second
+  // moment already are the two cross terms. Keep separate output slots mA
+  // and mB below, even when the inputs share storage.
+  const bool self = guia == prof;
   caja(guia, aux, mI, n, r);
-  caja(prof, aux, mP, n, r);
-  /* careful: the pass row (aux) can never be the same buffer as the box's input, because the sliding sum writes ahead of
-     where it still reads. */
+  if (!self) caja(prof, aux, mP, n, r);
   for (size_t i = 0; i < plane; i++) iia[i] = guia[i] * guia[i];
   caja(iia, aux, cII, n, r);
-  for (size_t i = 0; i < plane; i++) ipa[i] = guia[i] * prof[i];
-  caja(ipa, aux, cIP, n, r);
+  if (!self) {
+    for (size_t i = 0; i < plane; i++) ipa[i] = guia[i] * prof[i];
+    caja(ipa, aux, cIP, n, r);
+  }
+  const float *mean = self ? mI : mP, *cross = self ? cII : cIP;
   for (size_t i = 0; i < plane; i++) {
     const float var = cII[i] - mI[i] * mI[i];
-    const float aa = (cIP[i] - mI[i] * mP[i]) / (var + eps);
+    const float aa = (cross[i] - mI[i] * mean[i]) / (var + eps);
     a[i] = aa;
-    b[i] = mP[i] - aa * mI[i];
+    b[i] = mean[i] - aa * mI[i];
   }
   float *mA = mI, *mB = mP;              /* reuse slots: the averages are no longer needed */
   caja(a, aux, mA, n, r);
@@ -212,31 +233,31 @@ void dilatar(float *mapa, float *aux, int n, int r) {
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
-  for (int y = 0; y < n; y++)
-    for (int x = 0; x < n; x++) {
-      float m = mapa[(size_t)y * n + x];
-      for (int k = -r; k <= r; k++) {
-        const int xx = x + k;
-        if (xx < 0 || xx >= n) continue;
-        const float v = mapa[(size_t)y * n + (size_t)xx];
-        if (v > m) m = v;
-      }
-      aux[(size_t)y * n + x] = m;
+  for (int y = 0; y < n; ++y) {
+    const float *row = mapa + (size_t)y * n;
+    float *out = aux + (size_t)y * n;
+    std::copy_n(row, n, out);
+    for (int k = -r; k <= r; ++k) {
+      if (k == 0) continue;
+      // Only the overlap is valid. No bounds checks in the inner loop.
+      const int end = std::min(n, n - k);
+      for (int x = std::max(0, -k); x < end; ++x)
+        out[x] = std::max(out[x], row[x + k]);
     }
+  }
 #ifdef _OPENMP
 #pragma omp parallel for schedule(static)
 #endif
-  for (int y = 0; y < n; y++)
-    for (int x = 0; x < n; x++) {
-      float m = aux[(size_t)y * n + x];
-      for (int k = -r; k <= r; k++) {
-        const int yy = y + k;
-        if (yy < 0 || yy >= n) continue;
-        const float v = aux[(size_t)yy * n + (size_t)x];
-        if (v > m) m = v;
-      }
-      mapa[(size_t)y * n + x] = m;
+  for (int y = 0; y < n; ++y) {
+    float *out = mapa + (size_t)y * n;
+    std::copy_n(aux + (size_t)y * n, n, out);
+    const int end = std::min(n - 1, y + r);
+    for (int yy = std::max(0, y - r); yy <= end; ++yy) {
+      if (yy == y) continue;
+      const float *row = aux + (size_t)yy * n;
+      for (int x = 0; x < n; ++x) out[x] = std::max(out[x], row[x]);
     }
+  }
 }
 
 }  // namespace
@@ -351,6 +372,62 @@ float aplicarPlanos(float *mapa, int n, const Planos &p, float dureza, int muest
 
 #ifdef HAVE_ORT
 namespace {
+/* (3.6.28) ONNX Runtime, opened the first time the converter asks for it (ort_runtime.h says why it is not linked). `ok`:
+   the C++ wrapper has the library's API table and Ort:: may be used. Otherwise `why` is what to tell, and `state` whether
+   no library opened or the one that did is older than the headers this program was built with: its table is shorter than
+   the one the wrapper calls into, so it is not used at all */
+struct OrtRuntime {
+  bool ok = false;
+  DepthNet::Runtime state = DepthNet::Runtime::Missing;
+  std::string why, version, library;
+};
+OrtRuntime ortRuntime() {
+  static std::mutex lock;
+  static OrtRuntime rt;
+  static bool settled = false;   /* a library opened (good or too old): that answer stays for the process */
+  static bool told = false;
+  static std::chrono::steady_clock::time_point lookedAt;
+  std::lock_guard<std::mutex> g(lock);
+  if (settled) return rt;
+  /* none found the last time: looked for again now and then, so installing the library is enough without a restart of the
+     service; and several calls in a row (the viewer tries each card) do not walk the folders again */
+  const auto now = std::chrono::steady_clock::now();
+  if (told && now - lookedAt < std::chrono::seconds(5)) return rt;
+  lookedAt = now;
+#ifdef SPATIALHUB_ORT_LIBDIR
+  const char *buildDir = SPATIALHUB_ORT_LIBDIR;
+#else
+  const char *buildDir = nullptr;
+#endif
+  const ortrt::Library lib = ortrt::open(ortrt::candidates(std::getenv("SPATIALHUB_ORT_LIBRARY"), buildDir));
+  if (!lib.entry) {
+    rt.state = DepthNet::Runtime::Missing;
+    rt.why = ortrt::unavailableText(std::string(), ORT_API_VERSION, lib.error);
+  } else {
+    const OrtApiBase *base = ((const OrtApiBase *(ORT_API_CALL *)(void))lib.entry)();
+    const char *v = base ? base->GetVersionString() : nullptr;
+    rt.version = v ? v : "?", rt.library = lib.name;
+    const OrtApi *api = base ? base->GetApi(ORT_API_VERSION) : nullptr;
+    settled = true;
+    if (api) {
+      Ort::InitApi(api);
+      rt.ok = true, rt.state = DepthNet::Runtime::Ready, rt.why.clear();
+      std::printf("[conversor] ONNX Runtime %s (%s), opened at run time; this program was built with 1.%d\n", rt.version.c_str(),
+                  rt.library.c_str(), (int)ORT_API_VERSION);
+      std::fflush(stdout);
+      return rt;
+    }
+    rt.state = DepthNet::Runtime::TooOld;
+    rt.why = ortrt::unavailableText(rt.version, ORT_API_VERSION, std::string());
+  }
+  if (!told) {
+    std::fprintf(stderr, "[conversor] %s\n", rt.why.c_str());
+    std::fflush(stderr);
+  }
+  told = true;
+  return rt;
+}
+
 struct OrtImpl {
   Ort::Env env;
   Ort::SessionOptions so{};
@@ -609,6 +686,18 @@ static long ramDisponibleMiB() {
     std::getline(in, k);
   }
   return mib;
+}
+
+/* (3.6.28) see depth.h */
+DepthNet::Runtime DepthNet::runtime(std::string *why) {
+#ifdef HAVE_ORT
+  const OrtRuntime rt = ortRuntime();
+  if (why) *why = rt.ok ? "ONNX Runtime " + rt.version + " (" + rt.library + ")" : rt.why;
+  return rt.state;
+#else
+  if (why) *why = "this program was built without ONNX Runtime's headers: it has no 2D-to-3D converter";
+  return Runtime::NotBuilt;
+#endif
 }
 
 /* (3.2.36) see depth.h */
@@ -982,6 +1071,12 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
                 100.0f * (1.0f - mezcla_.load()), 100.0f * mezcla_.load(), sz_, sz_);
     return true;
   }
+  /* (3.6.28) the network needs ONNX Runtime, opened here the first time (ort_runtime.h); the image estimator above does not.
+     Asked before the model's file: without the library, downloading the network would not bring the converter back */
+  if (const OrtRuntime rt = ortRuntime(); !rt.ok) {
+    if (err) *err = rt.why;
+    return false;
+  }
 #endif
   struct stat stt {};
   if (stat(path.c_str(), &stt) != 0) {
@@ -1334,6 +1429,11 @@ bool DepthNet::init(const std::string &model, std::string *err, int gpu) {
 }
 
 void DepthNet::cierra() {
+  videoTransition_.reset();
+  menuModel_.reset();
+  menuTried_ = false;
+  menuActive_.store(false);
+  gameMissing_.store(false);
   invalidateGameAlignment();
 #ifdef HAVE_ORT
   if (impl_) { delete static_cast<OrtImpl *>(impl_); impl_ = nullptr; }
@@ -1364,6 +1464,7 @@ std::vector<DepthNet::Candidata> DepthNet::candidatas(const std::string &modelo,
   const char *f = entornoOdyssey("ODYSSEYVK_PROVEEDOR");
   const std::string forzado = f ? strLower(f) : std::string();
   if (forzado == "cpu") return todas;
+  if (!ortRuntime().ok) return todas;   /* (3.6.28) no library, no engine to ask about its cards */
   const std::vector<std::string> provs = Ort::GetAvailableProviders();
   auto hay = [&](const char *n) { return std::find(provs.begin(), provs.end(), n) != provs.end(); };
   bool amd = false;
@@ -1733,9 +1834,6 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   /* (3.2.40) with the network in a process of its own the frame is written straight into the memory shared with it */
   NetRemote *rm = (NetRemote *)remote_;
   float *const netIn = rm ? rm->current() : im ? im->in.data() : nullptr;
-  const size_t netInCount = rm ? rm->frameFloats() : im ? im->in.size() : 0;
-  const int netWindow = rm ? rm->window : im ? im->ventana : 0;
-  float *const netHist = rm ? rm->input() : im ? im->hist.data() : nullptr;
   if (!sinRed_ && !netIn) return false;
   /* The filter's passes go in four threads: at 518 x 518 it goes down from 4.0 ms to 1.7 ms and no more is needed (with the
      machine's thirty-two threads the cost of splitting eats the gain). It can be changed with OMP_NUM_THREADS without
@@ -1749,7 +1847,6 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
 #endif
   const auto t0 = std::chrono::steady_clock::now();
   const size_t plane = (size_t)sz_ * (size_t)sz_;
-  const size_t planeIn = (size_t)inW_ * (size_t)inH_;
   float *input = sinRed_ ? imageInput_.data() : netIn;
   sampleBilinearWH(rgba, w, h, input, inW_, inH_);
   /* guide to clean the map afterwards: the picture's luminance, taken before normalising it for the network (it is the one
@@ -1871,7 +1968,8 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   bool delJuego = false;
   bool sameImage = false;
   const bool oemAsked = oem_.load();
-  if (quiereJuego() && permitirJuego_.load()) {
+  const bool wantsLocal = quiereJuego() && permitirJuego_.load();
+  if (wantsLocal) {
     if (!juego_) juego_ = new ProfundidadJuego;
     juego_->setEngineScale(oemAsked, oemBehind_.load(), oemCut_);
     oemCut_ = false;
@@ -1890,6 +1988,9 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     const int inputSide = reducedGameInput_ ? std::min(sz_, 392) : sz_;
     delJuego = juego_->leer(dJuego, inputSide, kFine && still && mode == GameDepth::kNew ? &fineDepth : nullptr,
                             associate || mode == GameDepth::kNew ? &guia_ : nullptr, capture, !sameImage, sz_);
+    // Keep the producer alive, including its four probes per second for
+    // empty menus. Never publish a cleared depth buffer as scene geometry.
+    if (delJuego && juego_->flat()) delJuego = false;
     if (delJuego && inputSide != sz_) {
       dRe.resize(plane);
       remuestrea(dJuego.data(), inputSide, inputSide, dRe.data(), sz_, sz_);
@@ -1924,9 +2025,48 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       gameDepthMode() == GameDepth::kNow && !juego_->flat())
     cameraShift = turnPredictor.estimate(dJuego, sz_, juego_->sampledSource, guideCut);
   else turnPredictor.reset();
-  const bool oemMap = delJuego && oemAsked, oemChanged = oemMap != oemMap_.load();
+  // Guest maps have no matching local game process, HUD, OEM scale or
+  // motion vectors. Keep local alignment above and take the shared path
+  // only for resampling, focus and display. Missing data uses local depth.
+  const bool localGame = delJuego;
+  const bool missing = wantsLocal && !localGame;
+  gameMissing_.store(missing);
+  if (missing && guideCut && guiaAntes_.size() == plane && !prev_.empty()) ++missingCuts_;
+  // In Performance mode the main estimator owns no network. Open the
+  // downloaded image model lazily on its worker, once per session. Keep
+  // it warm, but never run inference on a frame with game geometry.
+  if (missing && sinRed_ && !menuTried_ && juego_->connected()) {
+    menuTried_ = true;
+    const auto path = rutaRedNuestra();
+    if (fileExists(path)) {
+      auto model = std::make_unique<DepthNet>();
+      model->setFollowNoNetworkEnv(false);
+      std::string why;
+      if (model->init(path, &why, gpu_)) {
+        menuModel_ = std::move(model);
+        std::printf("[depth] downloaded menu model ready\n");
+      } else {
+        std::fprintf(stderr, "[depth] menu model unavailable, keeping image depth: %s\n", why.c_str());
+      }
+    }
+  }
+  const bool menu = missing && sinRed_ && menuModel_;
+  const bool previousMenu = menuActive_.load();
+  std::string lease;
+  if (!localGame && !permitirJuego_.load() && !oemAsked && quiereJuego()) {
+    std::lock_guard<std::mutex> lock(providerMx_);
+    lease = providerLease_;
+  }
+  const bool remote = providerInput_.poll(lease, providerMap_);
+  if (remote) {
+    dJuego.resize(plane);
+    remuestrea(providerMap_.data(), providerdepth::width, providerdepth::height, dJuego.data(), sz_, sz_);
+    delJuego = true;
+  }
+  const bool oemMap = localGame && oemAsked, oemChanged = oemMap != oemMap_.load();
   oemMap_.store(oemMap);
-  gameFlat_.store(delJuego && juego_->flat());
+  gameFlat_.store(missing && juego_->flat());
+  gameRecovering_.store(oemAsked && !delJuego && juego_ && juego_->recovering());
   if (oemChanged) {   /* (v1.48) another scale and another plane: they are taken at once */
     focoListo_ = false;
     std::printf("[oem] the map goes %s\n", oemMap ? "in the engine's scale" : "back to each map's scale");
@@ -1935,10 +2075,10 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   /* (v1.13) what the pill and the settings window show */
   {
     float fj = 0.0f, fc = 0.0f;
-    if (delJuego) juego_->tasas(fj, fc);
+    if (localGame) juego_->tasas(fj, fc);
     fpsJuego_.store(fj), fpsCapa_.store(fc);
     std::lock_guard<std::mutex> g(infoMx_);
-    descJuego_ = delJuego ? juego_->descripcion() : std::string();
+    descJuego_ = remote ? "SpatialHub Provider / 480 x 270" : localGame ? juego_->descripcion() : std::string();
   }
   /* (v1.18) going from the network's to the game's, or the other way round, is a shot change: the other source's scale and
      rest plane are no use. MEASURED with the switch at once: without this, on going back to DLSS's the map took 14 maps to
@@ -1947,103 +2087,135 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
   if (cambioFuente && ventana_) ventanaN_ = 0;
   if (cambioFuente) {
     usandoJuego_.store(delJuego);
-    if (delJuego)
-      std::printf("[red] la profundidad del juego (%s, %s) en lugar de %s\n",
-                  juego_->porUso() ? "la nativa: su bufer mas usado, sin DLSS" : "la que le da a DLSS", juego_->descripcion().c_str(),
-                  sinRed_ ? "la de la imagen (modo rendimiento)" : "la red");
+    if (remote) std::printf("[depth] Windows provider stream active\n");
+    else if (localGame)
+      std::printf("[red] game depth active (%s, %s)\n", juego_->porUso() ? "native" : "DLSS", juego_->descripcion().c_str());
     else
-      std::printf("[red] sin profundidad del juego: vuelve %s\n", sinRed_ ? "la profundidad sin red" : "la red");
+      std::printf("[red] no game scene, using %s\n", sinRed_ && !menu ? "image depth" : "model depth");
     std::fflush(stdout);
   }
+  const bool video = videoPlayback_.load() && !permitirJuego_.load() && !imageOnly_ && !delJuego &&
+                     !cambioFuente && !oemAsked && !previousMenu && haveScale_ && focoListo_ &&
+                     prev_.size() == plane && guiaAntes_.size() == plane;
+  if (!video) videoTransition_.reset();
+  const double stamp = std::chrono::duration<double>(t0.time_since_epoch()).count();
+  const double elapsed = pasoFijo_ > 0 ? pasoFijo_ : stamp - videoStamp_;
+  videoStamp_ = stamp;
+  videoReturn_ = video && videoTransition_.returned(guia_, sz_, elapsed);
+  if (videoReturn_) ventanaN_ = 0;
+  const auto infer = [&](DepthNet &model, std::string *failure) -> bool {
+    auto *im = static_cast<OrtImpl *>(model.impl_);
+    auto *rm = static_cast<NetRemote *>(model.remote_);
+    float *const netIn = rm ? rm->current() : im ? im->in.data() : nullptr;
+    if (!netIn) return false;
+    const size_t netInCount = rm ? rm->frameFloats() : im->in.size();
+    const int netWindow = rm ? rm->window : im->ventana;
+    float *const netHist = rm ? rm->input() : im->hist.data();
+    const size_t planeIn = size_t(model.inW_) * model.inH_;
+    if (&model != this) sampleBilinearWH(rgba, w, h, netIn, model.inW_, model.inH_);
+    static const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
+    for (int c = 0; c < 3; c++) {
+      const float m = mean[c], s = sd[c];
+      float *p = netIn + (size_t)c * planeIn;
+      for (size_t i = 0; i < planeIn; i++) p[i] = (p[i] - m) / s;
+    }
+    std::vector<int64_t> shape{1, 3, model.inH_, model.inW_};
+    float *datosIn = netIn;
+    size_t cuentaIn = netInCount;
+    /* (v1.16) the video network: the current frame goes at the end of the window and the others move one place. Just opened
+       (or after a shot change) the window is filled with the current one, like a still video */
+    if (netWindow) {
+      const size_t fr = netInCount;
+      if (model.ventanaN_ <= 0) {
+        for (int k = 0; k < netWindow; k++) std::copy(netIn, netIn + fr, netHist + (size_t)k * fr);
+      } else {
+        std::memmove(netHist, netHist + fr, (size_t)(netWindow - 1) * fr * sizeof(float));
+        std::copy(netIn, netIn + fr, netHist + (size_t)(netWindow - 1) * fr);
+      }
+      model.ventanaN_ = std::min(netWindow, model.ventanaN_ + 1);
+      shape = {1, netWindow, 3, model.inH_, model.inW_};
+      datosIn = netHist, cuentaIn = (size_t)netWindow * fr;
+    }
+    std::vector<int64_t> shp;   /* the answer's shape */
+    if (rm) {
+      /* (3.2.40) the worker runs it on the memory the frame was just written to: 20 s is a session that hangs, not a slow map */
+      if (!rm->run(20000, failure)) return false;
+      d = rm->output();
+      n = (size_t)rm->h->outFloats;
+      shp.assign(rm->h->outShape, rm->h->outShape + rm->h->outDims);
+    } else {
+      Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+      Ort::Value tin = Ort::Value::CreateTensor<float>(mem, datosIn, cuentaIn, shape.data(), shape.size());
+      const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
+      try {
+        outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
+      } catch (const std::exception &e) {
+        if (failure) *failure = std::string("el modelo fallo: ") + resumenOrt(e.what());
+        return false;
+      }
+      d = outs[0].GetTensorData<float>();
+      auto info = outs[0].GetTensorTypeAndShapeInfo();
+      n = info.GetElementCount();
+      shp = info.GetShape();
+    }
+    tRed1 = std::chrono::steady_clock::now();
+    if (!n) return false;
+    /* (v1.16) the video network answers one map per frame of the window: the last one is valid, the current frame's */
+    if (netWindow && n % (size_t)netWindow == 0) {
+      const size_t porMapa = n / (size_t)netWindow;
+      d += (size_t)(netWindow - 1) * porMapa;
+      n = porMapa;
+    }
+    /* the network answers at its size: if it is not the map's (experimental branch), it is resampled here and everything
+       below (cut, scale, filters, planes) works with the sz_ square map */
+    {
+      int ow = 0, oh = 0;
+      if (shp.size() >= 2) {
+        ow = (int)shp[shp.size() - 1];
+        oh = (int)shp[shp.size() - 2];
+      }
+      if (ow <= 0 || oh <= 0 || (size_t)ow * (size_t)oh != n) {
+        if (n != plane) {
+          if (failure) *failure = "la red contesto con " + std::to_string(n) + " puntos y el mapa es de " + std::to_string(plane);
+          return false;
+        }
+      } else if (ow != sz_ || oh != sz_) {
+        dRe.resize(plane);
+        remuestrea(d, ow, oh, dRe.data(), sz_, sz_);
+        d = dRe.data();
+        n = plane;
+      }
+    }
+    return true;
+  };
+  bool imageDepth = false;
   if (delJuego) {
     if (gameDepthMode() == GameDepth::kNow)
       game_depth::softenMotion(dJuego, sz_, motionSoft_.load());
     d = dJuego.data();
     n = plane;
     tRed1 = std::chrono::steady_clock::now();
-  } else if (sinRed_) {
-    /* performance mode: the depth of the image itself, without a network */
-    profundidadSinRed(dSinRed);
-    d = dSinRed.data();
-    n = plane;
-    tRed1 = std::chrono::steady_clock::now();
+  } else if (!sinRed_) {
+    if (!infer(*this, err)) return false;
   } else {
-  /* the picture's normalisation: the same one the model was trained with */
-  static const float mean[3] = {0.485f, 0.456f, 0.406f}, sd[3] = {0.229f, 0.224f, 0.225f};
-  for (int c = 0; c < 3; c++) {
-    const float m = mean[c], s = sd[c];
-    float *p = netIn + (size_t)c * planeIn;
-    for (size_t i = 0; i < planeIn; i++) p[i] = (p[i] - m) / s;
-  }
-  std::vector<int64_t> shape{1, 3, inH_, inW_};
-  float *datosIn = netIn;
-  size_t cuentaIn = netInCount;
-  /* (v1.16) the video network: the current frame goes at the end of the window and the others move one place. Just opened
-     (or after a shot change) the window is filled with the current one, like a still video */
-  if (netWindow) {
-    const size_t fr = netInCount;
-    if (ventanaN_ <= 0) {
-      for (int k = 0; k < netWindow; k++) std::copy(netIn, netIn + fr, netHist + (size_t)k * fr);
-    } else {
-      std::memmove(netHist, netHist + fr, (size_t)(netWindow - 1) * fr * sizeof(float));
-      std::copy(netIn, netIn + fr, netHist + (size_t)(netWindow - 1) * fr);
+    std::string why;
+    if (menu && !infer(*menuModel_, &why)) {
+      outs.clear();
+      menuModel_.reset();
+      std::fprintf(stderr, "[depth] menu inference failed, keeping image depth: %s\n", why.c_str());
     }
-    ventanaN_ = std::min(netWindow, ventanaN_ + 1);
-    shape = {1, netWindow, 3, inH_, inW_};
-    datosIn = netHist, cuentaIn = (size_t)netWindow * fr;
-  }
-  std::vector<int64_t> shp;   /* the answer's shape */
-  if (rm) {
-    /* (3.2.40) the worker runs it on the memory the frame was just written to: 20 s is a session that hangs, not a slow map */
-    if (!rm->run(20000, err)) return false;
-    d = rm->output();
-    n = (size_t)rm->h->outFloats;
-    shp.assign(rm->h->outShape, rm->h->outShape + rm->h->outDims);
-  } else {
-    Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
-    Ort::Value tin = Ort::Value::CreateTensor<float>(mem, datosIn, cuentaIn, shape.data(), shape.size());
-    const char *inN = im->inN.c_str(), *outN = im->outN.c_str();
-    try {
-      outs = im->ses->Run(Ort::RunOptions{nullptr}, &inN, &tin, 1, &outN, 1);
-    } catch (const std::exception &e) {
-      if (err) *err = std::string("el modelo fallo: ") + resumenOrt(e.what());
-      return false;
-    }
-    d = outs[0].GetTensorData<float>();
-    auto info = outs[0].GetTensorTypeAndShapeInfo();
-    n = info.GetElementCount();
-    shp = info.GetShape();
-  }
-  tRed1 = std::chrono::steady_clock::now();
-  if (!n) return false;
-  /* (v1.16) the video network answers one map per frame of the window: the last one is valid, the current frame's */
-  if (netWindow && n % (size_t)netWindow == 0) {
-    const size_t porMapa = n / (size_t)netWindow;
-    d += (size_t)(netWindow - 1) * porMapa;
-    n = porMapa;
-  }
-  /* the network answers at its size: if it is not the map's (experimental branch), it is resampled here and everything
-     below (cut, scale, filters, planes) works with the sz_ square map */
-  {
-    int ow = 0, oh = 0;
-    if (shp.size() >= 2) {
-      ow = (int)shp[shp.size() - 1];
-      oh = (int)shp[shp.size() - 2];
-    }
-    if (ow <= 0 || oh <= 0 || (size_t)ow * (size_t)oh != n) {
-      if (n != plane) {
-        if (err) *err = "la red contesto con " + std::to_string(n) + " puntos y el mapa es de " + std::to_string(plane);
-        return false;
-      }
-    } else if (ow != sz_ || oh != sz_) {
-      dRe.resize(plane);
-      remuestrea(d, ow, oh, dRe.data(), sz_, sz_);
-      d = dRe.data();
+    if (!menu || !menuModel_) {
+      imageDepth = true;
+      profundidadSinRed(dSinRed);
+      d = dSinRed.data();
       n = plane;
+      tRed1 = std::chrono::steady_clock::now();
     }
   }
-  }   /* end of the network */
 
+  const bool modelMenu = menu && !imageDepth;
+  menuActive_.store(modelMenu);
+  const bool menuChanged = previousMenu != modelMenu;
   /* the model says how near each point is, in units of its own: we take it to 0..1 with the minimum and the maximum,
      looking only at a sample of points so that an odd pixel does not rule. */
   /* (v1.13) only the finite values: a NaN or an infinity in the scale leaves it at NaN FOR EVER (loS_ is followed with its
@@ -2099,7 +2271,30 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     if (tomadas) dif /= (float)tomadas * 255.0f;
   }
   /* (v1.16) with the video network the shot change by the image rules (above, before passing the network) */
-  corte_ = cambioFuente || oemChanged || (ventana_ ? corteImagen : (tomadas > 0 && dif > 0.12f && cuadrosDesdeCorte_ >= 15));
+  const bool mapCut = tomadas > 0 && dif > 0.12f && cuadrosDesdeCorte_ >= 15;
+  corte_ = cambioFuente || oemChanged || (menuChanged && !prev_.empty()) || (ventana_ ? corteImagen : mapCut);
+  if (video && !videoReturn_) {
+    if ((corte_ || (!ventana_ && guideCut && cuadrosDesdeCorte_ >= 15)) &&
+        videoTransition_.remember(guiaAntes_, guia_, sz_, corte_)) {
+      videoReference_ = {loS_, hiS_, focus_, pFondo_, pFrente_, even_};
+      corte_ = true;
+    }
+    if (corte_) videoTransition_.start(autoPlane());
+  }
+  if (videoReturn_) {
+    // A short seek or flash can outlast a frame but fall inside the
+    // detector's cooldown. Drop its geometry and reuse the earlier scale.
+    videoTransition_.start(autoPlane());
+    const auto &saved = videoReference_;
+    loS_ = saved.low;
+    hiS_ = saved.high;
+    focus_ = saved.focus;
+    pFondo_ = saved.back;
+    pFrente_ = saved.front;
+    even_ = saved.balance;
+    corte_ = false;
+    cuadrosDesdeCorte_ = 0;
+  }
   if (corte_) {
     cuadrosDesdeCorte_ = 0;
     cortes_++;
@@ -2135,7 +2330,7 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
      as not to drag the previous frame over the new shot. */
   /* the game's is neither smoothed over time nor cleaned: it is exact on each frame, and the smoothing (meant for the
      network's trembling) would only make it arrive late behind what moves */
-  const bool suavizar = prev_.size() == plane && smooth_ > 0.0f && !corte_ && !delJuego;
+  const bool suavizar = prev_.size() == plane && smooth_ > 0.0f && !corte_ && !videoReturn_ && !delJuego;
   /* CAREFUL: this weight stays PER ESTIMATION on purpose (v0.69). The previous map mixed here is the already processed
      OUTPUT (guided filter, dilation, local relief, two planes), and all that is applied on top again on each turn: what is
      seen is that loop's equilibrium point, and it depends on this weight. Making it "by time" changes the equilibrium
@@ -2393,7 +2588,10 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     } else {
       const bool from0 = firstPlane || oemMapBefore_;
       if (from0) even_.share = balance_.load();
-      evenOffset_.store(even_.follow(focusPlane(), focus_, cuantilBajo_.load(), cuantilAlto_.load(), balance_.load(), pasoEst, corte_ || from0));
+      const float offset = even_.follow(focusPlane(), focus_, cuantilBajo_.load(), cuantilAlto_.load(),
+                                        balance_.load(), pasoEst, corte_ || from0);
+      const float target = std::clamp(focusPlane() + offset, 0.0f, 1.0f);
+      evenOffset_.store(video ? videoTransition_.ease(target, pasoEst) - focusPlane() : offset);
     }
     oemMapBefore_ = oemMap;
   }
@@ -2429,7 +2627,19 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       seguidas.valido = true;
       seguidas.fondo = pFondo_;
       seguidas.frente = pFrente_;
-      fracFrente_ = aplicarPlanos(salida.data(), sz_ * sz_, seguidas, dureza_, muestras_);
+      // delJuego includes native, DLSS and Guesthouse-supplied maps.
+      // Only a network estimate may change its transfer function.
+      static const bool continuous = [] {
+        const char *v = std::getenv("SPATIALHUB_CONTINUOUS_DEPTH");
+        return !v || v[0] != '0';
+      }();
+      const bool inferred = continuous && !delJuego && !imageDepth && !oemMap;
+      fracFrente_ = estimated_planes::apply(salida.data(), sz_ * sz_, seguidas, dureza_, muestras_, inferred);
+      if (inferred && !muestras_ && dureza_ < 0.65f) {
+        static std::atomic<bool> reported{false};
+        if (!reported.exchange(true))
+          std::printf("[conversor] continuous inferred depth, strength %.2f, map %dx%d\n",dureza_,sz_,sz_);
+      }
     } else {
       pFondo_ = -1.0f;
       pFrente_ = -1.0f;
@@ -2465,11 +2675,6 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
       for (int x = 0; x < sz_; x++)
         if (enBanda(x, y)) salida[(size_t)y * (size_t)sz_ + (size_t)x] = pl;
   }
-  if (delJuego && juego_->flat()) {   /* (v1.43) a menu: the whole frame on the screen plane */
-    const float pp = planoPantalla_.load();
-    std::fill(salida.begin(), salida.end(), pp >= 0.0f ? pp : autoPlane());
-    fineDepth = FineDepth{};
-  }
   const auto tPlano1 = std::chrono::steady_clock::now();
   out.resize(plane);
   for (size_t i = 0; i < plane; i++) {
@@ -2477,6 +2682,10 @@ bool DepthNet::estimate(const uint8_t *rgba, int w, int h, std::vector<uint8_t> 
     out[i] = (uint8_t)(v * 255.0f + 0.5f);
   }
   prev_ = out;
+  // Keep geometry corrections out of the temporal history. Only the image-based
+  // performance estimate has the height prior. Never rewrite engine or neural maps.
+  if (imageDepth && !imageOnly_ && permitirJuego_.load() && mezcla_.load() > 0.0f)
+    rendimiento::alignUprights(out, guia_, sz_);
   /* (v1.43) the game's depth with more points, in the same scale as the map */
   fineW_ = fineH_ = 0;
   if (delJuego && fineDepth.w > 0) {

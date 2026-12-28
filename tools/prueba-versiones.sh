@@ -30,10 +30,12 @@ mira '[ "$(n)" = 2 ]' "se quedan dos"
 mira '[ "$(sh "$v" lista "$p" | cut -d"|" -f2 | tr "\n" " ")" = "1.18 1.17 " ]' "las dos ultimas, la mas nueva primero (la 1.16 se fue)"
 mira '[ "$(sh "$v" lista "$p" | cut -d"|" -f4 | tr "\n" " ")" = "si no " ]' "cada una con si funcionaba"
 instala 1.19
+touch "$p/lib/odysseyvk/VkLayer_odysseyvk_capa32.so"
 vieja=$(sh "$v" lista "$p" | sed -n 2p | cut -d"|" -f1)
 sh "$v" volver "$p" "$vieja" > /dev/null
 mira '[ "$(cat "$p/bin/odysseyvk")" = "1.17 bin/odysseyvk" ] && [ "$(cat "$p/lib/odysseyvk/VkLayer_odysseyvk_capa.so")" = "1.17 lib/odysseyvk/VkLayer_odysseyvk_capa.so" ]' \
      "volver a la segunda deja su programa y su capa"
+mira '[ ! -e "$p/lib/odysseyvk/VkLayer_odysseyvk_capa32.so" ]' "a legacy version does not inherit a newer 32-bit layer"
 mira '[ -x "$p/bin/odysseyvk" ] && ! ls "$p"/bin/*.volviendo > /dev/null 2>&1' "con sus permisos y sin restos"
 mira '[ "$(n)" = 2 ]' "y las guardadas siguen ahi"
 mira '! sh "$v" volver "$p" ../../bin > /dev/null 2>&1 && ! sh "$v" volver "$p" no-existe > /dev/null 2>&1' "una carpeta que no es de las guardadas no se acepta"

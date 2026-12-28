@@ -1,6 +1,6 @@
 # Build SpatialHub for each distribution on every push to main and upload the archives to the paquetes pre-release (only from main; a manual run on another branch only builds).
 # `spatialhub update` uses a compatible archive when available. The job summary lists the optional features in each build.
-name: Build on other distributions
+name: Build and release SpatialHub for Linux
 
 on:
   push:
@@ -170,21 +170,43 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Upload the packages
+    name: Verify packages and publish the Linux release
     needs: build
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    if: ${{ success() && github.ref == 'refs/heads/main' && github.repository == 'the-cave-dweller/SpatialHub' }}
     runs-on: ubuntu-latest
+    concurrency:
+      group: spatialhub-linux-publication
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: native-*
+          path: native
+
       - uses: actions/download-artifact@v8
         with:
           pattern: paquete-*
           path: paquetes
           merge-multiple: true
+
+      - name: Verify all seven native package pairs, launchers and archives
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libarchive-tools
+          bash tools/test_desktop_migration.sh
+          python3 -B tools/tests/test_native_release.py
+          python3 -B tools/tests/test_publish_linux.py
+          python3 -B tools/publish-linux.py --check
 
       - name: Upload to the «paquetes» pre-release
         shell: bash
@@ -205,6 +227,9 @@ jobs:
           shopt -s nullglob
           archives=(paquetes/*.tar.zst)
           gh release upload paquetes "${archives[@]}" paquetes/*.sha256 --clobber
+
+      - name: Publish a new version only after checking every uploaded digest
+        run: python3 -B tools/publish-linux.py --publish
 
       - name: Keep the last ten commits
         shell: bash

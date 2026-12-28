@@ -147,20 +147,30 @@ inline Model find(const std::vector<std::pair<std::string, std::string>> &where,
   return partial;
 }
 
-// Recheck the install while a game is open. Only metadata and stage lengths are read.
-inline std::string automaticName() {
+// Check manifests and stage lengths, never load weights to display the tabs.
+struct Installed {
+  bool detailer = false;
+  bool official = false;
+  std::string preferred() const { return detailer || !official ? "neural-re-detailer" : "official"; }
+};
+inline Installed installed() {
   using Clock = std::chrono::steady_clock;
   static thread_local Clock::time_point next;
-  static thread_local std::string name;
+  static thread_local Installed state;
   const auto now = Clock::now();
-  if (now >= next || name.empty()) {
-    const auto env = [](const char *key) { const char *v = std::getenv(key); return v ? v : ""; };
-    const auto paths = candidates("full", env("HOME"), env("XDG_DATA_HOME"), env("SPATIALHUB_NEURAL_MODEL"));
-    name = find(paths).whole ? "official" : "neural-re-detailer";
+  if (now >= next) {
+    const auto env = [](const char *key) { const char *v = std::getenv(key); return std::string(v ? v : ""); };
+    const auto home = env("HOME"), data = env("XDG_DATA_HOME");
+    const auto paths = candidates("full", home, data, env("SPATIALHUB_NEURAL_MODEL"));
+    state.official = find(paths).whole;
+    const auto folder = (data.empty() ? home + "/.local/share" : data) + "/spatialhub/plugins/neural/models/neural-re-detailer";
+    std::error_code ec;
+    state.detailer = std::filesystem::is_regular_file(folder + "/model.conf", ec) && read(folder).whole;
     next = now + std::chrono::seconds(2);
   }
-  return name;
+  return state;
 }
+inline std::string automaticName() { return installed().preferred(); }
 inline std::string effectiveName(const std::string &model) {
   return model.empty() || model == "auto" ? automaticName() : model;
 }

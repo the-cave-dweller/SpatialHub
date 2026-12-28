@@ -14,13 +14,19 @@ layout(set = 0, binding = 1) uniform sampler2D lumaPrev;
 layout(set = 0, binding = 2) uniform sampler2D lumaNew;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D outScene;
 layout(push_constant) uniform Push {
-  ivec2 size;       /* 1 x 1 */
+  ivec2 size;       /* one group for the scene decision and the horizontal pan */
   ivec2 flowSize;
   vec4 f;
+  vec4 g;   // x: two depth maps and no motion vectors
 } pc;
 
 const int kGrid = 48;   /* samples on the long side */
 shared vec4 partial[64];
+// A quarter of one percent of the width per bin. Only bidirectionally
+// consistent, nearly horizontal vectors may vote for the camera motion.
+const int kCentre = 128;
+shared uint bins[257];
+shared uint winner;
 
 void main() {
   const uint me = gl_LocalInvocationIndex;
@@ -28,12 +34,22 @@ void main() {
   const ivec2 grid = pc.flowSize.x >= pc.flowSize.y ? ivec2(kGrid, max(1, kGrid * pc.flowSize.y / pc.flowSize.x))
                                                     : ivec2(max(1, kGrid * pc.flowSize.x / pc.flowSize.y), kGrid);
   const int count = grid.x * grid.y;
+  const bool estimatePan = pc.g.x > 0.5;
+  if (estimatePan) {
+    if (me == 0u) winner = 0u;
+    for (uint i = me; i < 257u; i += 64u) bins[i] = 0u;
+    barrier();
+  }
   vec4 sum = vec4(0.0);   /* agreeing, d, d², samples */
   for (int s = int(me); s < count; s += 64) {
     const vec2 p = (vec2(s % grid.x, s / grid.x) + 0.5) / vec2(grid) * vec2(pc.flowSize);
     const vec2 v = textureLod(flow, p * inv, 0.0).xy;
     const vec2 back = textureLod(flow, (p + v) * inv, 0.0).zw;
     const float agree = length(v + back) < 0.6 + 0.12 * length(v) ? 1.0 : 0.0;
+    if (estimatePan && agree > 0.5 && abs(v.y) < 0.018 * pc.flowSize.x) {
+      int bin = int(round(400.0 * v.x * inv.x)) + kCentre;
+      if (bin > 0 && bin < 256) atomicAdd(bins[bin], 1u);
+    }
     const float d = textureLod(lumaNew, (p + v) * inv, 0.0).r - textureLod(lumaPrev, p * inv, 0.0).r;
     sum += vec4(agree, d, d * d, 1.0);
   }
@@ -41,6 +57,13 @@ void main() {
   barrier();
   for (uint half_ = 32u; half_ > 0u; half_ >>= 1) {
     if (me < half_) partial[me] += partial[me + half_];
+    barrier();
+  }
+  if (estimatePan) {
+    // Break ties deterministically. Keep the winning bin in the low byte.
+    uint best = 0u;
+    for (uint i = me; i < 256u; i += 64u) best = max(best, (bins[i] << 8u) | i);
+    atomicMax(winner, best);
     barrier();
   }
   if (me != 0u) return;
@@ -55,4 +78,16 @@ void main() {
      that agrees is 0.70 to 0.96 in one scene and 0.60 in the cut from the logo to the sea */
   const float other = max(smoothstep(pc.f.z, pc.f.w, rest), (1.0 - smoothstep(pc.f.x, pc.f.y, agreeing)) * smoothstep(0.06, 0.08, rest));
   imageStore(outScene, ivec2(0), vec4(agreeing, mean, rest, 1.0 - other));
+  float pan = 0.0, support = 0.0;
+  if (estimatePan && other < 0.25) {
+    const int peak = int(winner & 255u);
+    float votes = 0.0, shift = 0.0;
+    for (int i = max(peak - 3, 0); i <= min(peak + 3, 256); ++i) {
+      votes += bins[i];
+      shift += (i - kCentre) * float(bins[i]);
+    }
+    support = votes / n;
+    if (support > 0.12) pan = shift / votes * pc.flowSize.x / 400.0;
+  }
+  imageStore(outScene, ivec2(1, 0), vec4(pan, support, 0.0, 0.0));
 }

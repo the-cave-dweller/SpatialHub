@@ -3,6 +3,7 @@
    src/effects/effect_reshade.cpp (zlib), written again for the viewer: a single source per frame instead of one per
    swapchain image, all in GENERAL and with the Vulkan 1.3 dynamic rendering the weave already uses. */
 #include "efectos_vk.h"
+#include "fx_modules.h"
 
 #include "util.h"
 #include "vkdev.h"
@@ -301,6 +302,7 @@ void CadenaEfectos::destruir() {
 
 void CadenaEfectos::ajustar(const efectos::Ajustes &a) {
   ajustes_ = a;
+  settingsSerial_++;
   /* what only changes values is applied at once, without compiling: the next frame carries them */
   if (!cadena_.empty())
     for (size_t k = 0; k < cadena_.size(); k++)
@@ -362,8 +364,7 @@ bool CadenaEfectos::preparar(int fw, int fh, VkImageView *salida) {
     /* compile in another thread (a few ms per effect, but the drawing must not stop) */
     auto p = std::make_shared<Pedido>();
     p->clave = clave, p->w = w, p->h = h;
-    for (const efectos::Efecto &e : ajustes_.lista)
-      if (e.activo) p->lista.push_back(e);
+    p->lista = fxmodules::ordered(ajustes_.lista);
     pedido_ = p;
     std::thread([p] {
       auto disp = efectos::disponibles();
@@ -679,6 +680,19 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
       return false;
     }
   /* the textures */
+  // ReShade FX shares named textures across techniques. Import only
+  // declared producer/consumer pairs. The producer owns its images for
+  // the chain's lifetime. Consumers only borrow views for descriptor writes.
+  const Efecto *provider = nullptr;
+  if (const char *id = fxmodules::producer(e.nombre); *id) {
+    for (const auto &earlier : cadena_)
+      if (earlier.nombre == id) provider = &earlier;
+    if (!provider) {
+      if (err) *err = std::string("missing FX provider: ") + id;
+      return false;
+    }
+  }
+  std::vector<const Img *> imports(m.textures.size(), nullptr);
   e.texDe.assign(m.textures.size(), -1);
   for (size_t t = 0; t < m.textures.size(); t++) {
     const reshadefx::texture &tx = m.textures[t];
@@ -686,6 +700,20 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
     if (tx.semantic == "DEPTH") {
       e.texDe[t] = -2;
       continue;
+    }
+    if (provider && !anot(tx.annotations, "source")) {
+      const auto &upstream = *provider->comp->modulo;
+      const int index = textureIndex(upstream, tx.unique_name);
+      if (index >= 0) {
+        const int image = provider->texDe[index];
+        if (image < 0 || !fxmodules::compatible(upstream.textures[index], tx)) {
+          if (err) *err = "incompatible shared FX texture: " + tx.unique_name;
+          return false;
+        }
+        imports[t] = &provider->texs[image];
+        e.texDe[t] = -3;  // sampled only, never an attachment or a second owner
+        continue;
+      }
     }
     if (tx.type != reshadefx::texture_type::texture_2d) {
       if (err) *err = "la textura " + tx.name + " no es 2D";
@@ -784,7 +812,10 @@ bool CadenaEfectos::construirEfecto(Efecto &e, const efectos::Efecto &aj, std::s
       const int t = textureIndex(m, sm.texture_name);
       const int idx = t < 0 ? -1 : e.texDe[t];
       const int srgb = sm.srgb ? 1 : 0;
-      VkImageView v = idx == -1 ? (k == 0 ? a_.todo[srgb] : b_.todo[srgb]) : idx == -2 ? prof_.todo[0] : e.texs[idx].todo[srgb];
+      VkImageView v = idx == -3 ? imports[t]->todo[srgb]
+                    : idx == -2 ? prof_.todo[0]
+                    : idx == -1 ? (k == 0 ? a_.todo[srgb] : b_.todo[srgb])
+                                : e.texs[idx].todo[srgb];
       ii[k * m.samplers.size() + s] = {e.muestreadores[s], v, VK_IMAGE_LAYOUT_GENERAL};
       VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
       w.dstSet = e.setMuestras[k], w.dstBinding = (uint32_t)s, w.descriptorCount = 1;
@@ -1058,6 +1089,10 @@ void CadenaEfectos::grabar(VkCommandBuffer cb, VkImage fuente, int fw, int fh, V
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                        VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, nullptr, 0, nullptr);
   sucia_ = conTiempo;
+}
+
+bool CadenaEfectos::changesWithTime() const {
+  return std::any_of(cadena_.begin(), cadena_.end(), [](const Efecto &e) { return e.conTiempo; });
 }
 
 std::string CadenaEfectos::resumen() const {

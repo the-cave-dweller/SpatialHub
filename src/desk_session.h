@@ -20,6 +20,7 @@
 namespace desk3d {
 
 struct RevealFrame;
+struct SeeThroughFrame;
 
 class Session {
 public:
@@ -47,10 +48,19 @@ public:
   /* (2.0) our window is not where the screen starts (KWin moved it): where it has to go back to, in the desktop's points */
   /* (2.4.1) and the size it should have, and where it is now and how large (for the log) */
   bool misplaced(int &x, int &y, int &w, int &h, int seen[4] = nullptr) const;
-  /* the map, if it changed since the last call: two bytes per point, as the weave takes it. `w` x `h` is half the screen's own points */
-  bool take(std::vector<uint8_t> &rg, int &w, int &h, std::array<float, 4> &gazeFront);
+  /* the map, if it changed since the last call: two bytes per point, as the weave takes it. `w` x `h` is half the screen's own points.
+     (3.5.14) `lateMs`: how long the oldest map not taken yet waited for this call */
+  bool take(std::vector<uint8_t> &rg, int &w, int &h, std::array<float, 4> &gazeFront, double *lateMs = nullptr);
+  /* (3.5.14) a map is there that take() has not given yet */
+  bool fresh() const;
+  /* (3.5.14) A descriptor that turns readable when a new map is painted or the reveal strips change (an eventfd that lives as
+     long as this object), for the viewer's loop to sleep on; drainWake() empties it, before the loop looks at fresh() again */
+  int wakeFd() const;
+  void drainWake();
   void gazeTilt(bool on);
   std::shared_ptr<const RevealFrame> reveal() const;
+  /* (3.6.32) the desktop and how much of it is seen through the windows over it (desk_see_through.h); none = nothing to correct */
+  std::shared_ptr<const SeeThroughFrame> seeThrough(std::array<float, 8> &rects) const;
   /* ---- the videos ---- */
   struct Part { int id = 0; float at[4] = {0, 0, 0, 0}; };   /* x, y, width and height, from 0 to 1 of the screen */
   /* a small copy of the whole screen, `side` x `side`, RGBA: about 15 times per second, while the screen changes */

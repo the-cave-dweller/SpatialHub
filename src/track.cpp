@@ -2,6 +2,7 @@
 #include "gaze.h"
 #include "head_pose.h"
 #include "face_mesh.h"   /* (3.1.2) */
+#include "face_choice.h"   /* (4.0) */
 
 #include <opencv2/calib3d.hpp>
 #include <opencv2/core.hpp>
@@ -259,7 +260,8 @@ bool HeadTracker::init(const CameraCalibration &calib, const TrackerTransform &x
    image). */
 static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &set,
                        std::vector<cv::Point2f> &eyes, float &score, int &faces, std::string &why,
-                       cv::Rect *caja = nullptr, bool *realce = nullptr, headpose::Landmarks *landmarks = nullptr) {
+                       cv::Rect *caja = nullptr, bool *realce = nullptr, headpose::Landmarks *landmarks = nullptr,
+                       const facechoice::Lock *lock = nullptr) {
   /* the network is loaded only once: creating it per frame would cost tens of ms */
   static cv::Ptr<cv::FaceDetectorYN> detector;
   static std::string usedModel;
@@ -335,25 +337,25 @@ static bool detectEyes(const uint8_t *gray, int w, int h, const TrackSettings &s
     why = "sin cara";
     return false;
   }
-  /* the face with the highest score; on a tie, the largest. Besides, both eyes must fall inside the box and as far apart as
-     they should: it discards false detections with crazy landmarks */
-  int best = -1;
-  double bestKey = -1;
+  /* both eyes must fall inside the box and as far apart as they should: it discards false detections with crazy landmarks.
+     (4.0) Among the faces left, the one being followed, or on a new search the nearest and most centred (face_choice.h);
+     before, the one with the highest score */
+  std::vector<facechoice::Face> valid;
+  std::vector<int> validRow;
   for (int row = 0; row < out.rows; row++) {
     const float *v = out.ptr<float>(row);
     const double area = (double)v[2] * (double)v[3];
-    const double clave = (double)v[14] * 1e6 + (area > 1e6 ? 1e6 : area);
     const double dx = std::fabs((double)v[4] - (double)v[6]), dy = std::fabs((double)v[5] - (double)v[7]);
     const double separacion = std::hypot(dx, dy);
     if (separacion < 0.08 * area / (v[3] > 0 ? v[3] : 1) || separacion > 0.75 * (double)v[2]) continue;
     const bool dentro = v[4] >= v[0] && v[4] <= v[0] + v[2] && v[5] >= v[1] && v[5] <= v[1] + v[3] &&
                         v[6] >= v[0] && v[6] <= v[0] + v[2] && v[7] >= v[1] && v[7] <= v[1] + v[3];
     if (!dentro) continue;
-    if (clave > bestKey) {
-      bestKey = clave;
-      best = row;
-    }
+    valid.push_back({0.5 * ((double)v[4] + (double)v[6]), 0.5 * ((double)v[5] + (double)v[7]), separacion, (double)v[14]});
+    validRow.push_back(row);
   }
+  const int chosen = facechoice::choose(valid.data(), (int)valid.size(), lock ? *lock : facechoice::Lock(), (double)w, (double)h);
+  const int best = chosen < 0 ? -1 : validRow[(size_t)chosen];
   if (best < 0) {
     why = "cara descartada por los ojos";
     return false;
@@ -597,8 +599,10 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
   const bool fittingFace = set_.sampleHeadAngles && modelHeightAttempts_ < kFaceFitAttempts &&
                            modelHeightCount_ < modelHeightSamples_.size();
   headpose::Landmarks landmarks, rightLandmarks;
+  facechoice::Lock followed = followed_;
+  followed.on = followedAt_ >= 0.0 && tNow - followedAt_ <= facechoice::kHold;
   const bool okL = detectEyes(left, w, h, set_, eyesL, scoreL, out.facesLeft, whyL, nullptr, &realceL,
-                             set_.sampleGaze || set_.sampleHeadAngles ? &landmarks : nullptr);
+                             set_.sampleGaze || set_.sampleHeadAngles ? &landmarks : nullptr, &followed);
   if (out.facesLeft > 0) sinCaraDesde_ = -1.0, sinCaraSalto_ = 0;
   else if (sinCaraDesde_ < 0.0) sinCaraDesde_ = tNow;
   /*   - Without a face in the left view there is no pose: the right one is not looked at.
@@ -618,8 +622,11 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     okR = true;
   } else if (okL) {
     derechaSaltada_ = 0;
+    /* (4.0) the same face as in the left view: the one nearest to it there */
+    const facechoice::Lock sameFace{true, 0.5 * (double)(eyesL[0].x + eyesL[1].x), 0.5 * (double)(eyesL[0].y + eyesL[1].y),
+                                    std::hypot((double)(eyesL[0].x - eyesL[1].x), (double)(eyesL[0].y - eyesL[1].y))};
     okR = detectEyes(right, w, h, set_, eyesR, scoreR, out.facesRight, whyR, nullptr, &realceR,
-                     fittingFace ? &rightLandmarks : nullptr);
+                     fittingFace ? &rightLandmarks : nullptr, &sameFace);
     if (fittingFace) {
       ++modelHeightAttempts_;
       stereoLandmarks = okR;
@@ -762,6 +769,11 @@ bool HeadTracker::process(const uint8_t *left, const uint8_t *right, int w, int 
     return true;
   }
   publish(raw, out);
+  if (out.accepted && !out.predicted) {   /* (4.0) the face being followed, for the next frames' choice (face_choice.h) */
+    followed_ = {true, 0.5 * (double)(eyesL[0].x + eyesL[1].x), 0.5 * (double)(eyesL[0].y + eyesL[1].y),
+                 std::hypot((double)(eyesL[0].x - eyesL[1].x), (double)(eyesL[0].y - eyesL[1].y))};
+    followedAt_ = tNow;
+  }
   if (set_.sampleGaze && out.accepted && !out.predicted) {
     gaze::Point measured;
     out.gazeValid = gaze::relativePupils(left, w, h, {eyesL[0].x, eyesL[0].y}, {eyesL[1].x, eyesL[1].y},
@@ -880,7 +892,10 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
   std::string porQue;
   cv::Rect caja;
   headpose::Landmarks landmarks{};
-  if (!detectEyes(gray, w, h, set_, ojos, puntaje, caras, porQue, &caja, nullptr, set_.sampleHeadAngles ? &landmarks : nullptr)) {
+  const double tNow = ahora();
+  facechoice::Lock followed = followed_;
+  followed.on = followedAt_ >= 0.0 && tNow - followedAt_ <= facechoice::kHold;
+  if (!detectEyes(gray, w, h, set_, ojos, puntaje, caras, porQue, &caja, nullptr, set_.sampleHeadAngles ? &landmarks : nullptr, &followed)) {
     out.detected = false;
     out.faces = caras;
     out.reason = porQue;
@@ -912,6 +927,11 @@ bool HeadTracker::processMono(const uint8_t *gray, int w, int h, TrackSample &ou
      to keep the image's x, so a head moving right was measured moving left */
   const double cm[3] = {-x * 0.1, y * 0.1, z * 0.1};
   const bool published = publish(cm, out);
+  if (published && out.accepted && !out.predicted && ojos.size() >= 2) {   /* (4.0) the face being followed (face_choice.h) */
+    followed_ = {true, 0.5 * (double)(ojos[0].x + ojos[1].x), 0.5 * (double)(ojos[0].y + ojos[1].y),
+                 std::hypot((double)(ojos[0].x - ojos[1].x), (double)(ojos[0].y - ojos[1].y))};
+    followedAt_ = tNow;
+  }
   /* (2.7.9) where the head points, for the foveated neural rendering: the same face model as the stereo path, on a pinhole
      camera made of the assumed field, and the camera's frame taken as the panel's the way the position above is: x turned
      over (the image's right is the viewer's left), y up, z the distance. Yaw grows to the viewer's right and pitch downwards,

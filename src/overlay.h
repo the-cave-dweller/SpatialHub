@@ -9,6 +9,7 @@
 #define ODYSSEY_OVERLAY_H
 
 #include <cstdint>
+#include <atomic>
 #include <memory>
 
 #include "vkui.h"
@@ -16,6 +17,7 @@
 #include <utility>
 #include <vector>
 
+namespace gameintro { struct Cover; }
 struct DesktopDepthPointer;
 
 class Overlay {
@@ -27,6 +29,10 @@ public:
 
   /* Connects to the compositor and binds the overlay layer. Returns false if the compositor does not offer wlr-layer-shell
      (in that case the service will go on giving notice through the notification centre). */
+  // Called by the service on a short-lived worker. Uses a private Wayland
+  // connection and a surface which never accepts keyboard or pointer input.
+  static bool showGameIntro(const std::string &output, const gameintro::Cover &art, const std::string &title,
+                            bool animate, bool track, const std::atomic<bool> &cancelled);
   bool open(std::string *err = nullptr);
   bool available() const;
   bool openDesktopBeam(const std::string &output, int alpha);
@@ -40,7 +46,7 @@ public:
      flat and no. */
   void showAsk(const std::string &titulo, const std::string &cuerpo);
   // A passive guide centered vertically on the right edge.
-  void showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed);
+  void showPadHints(bool keyboard, bool keyboardUp, bool video, bool youtube, bool collapsed, bool capturedOutput);
   bool showPadWindowFrame(const padframe::Layout &frame, bool flat, const std::array<float, 3> &accent,
                           const std::string &captureViewer = {});
   bool padWindowHasAnchor() const;
@@ -71,6 +77,7 @@ public:
     int item = -1, sub = 0;
     float frac = 0.0f;     /* where the slider is at */
     bool soltado = true;   /* false while a slider is being dragged */
+    desktophome::ShelfPoint shelf{};
   };
   Hud &hud();
   /* `velo` (experimental branch): with the panel over a game, under the panel goes a transparent layer that covers the
@@ -168,7 +175,7 @@ public:
   /* (v1.16) to test the service: answer the card as if it had been clicked (`3d`, `2d` or `close`) */
   void contestaPrueba(const std::string &accion);
   /* (v1.16) and to drag (a slider): press at (x, y), move to (x, y) with the button down, release */
-  void ratonPrueba(int que, float x, float y);   /* que: 1 = press, 0 = move, -1 = release */
+  void ratonPrueba(int que, float x, float y);   /* 2 = secondary press, 1 = press, 0 = move, -1 = release */
 
   /* Preference of screen for the card (name or model, case insensitive; for instance "DP-4"). Without this it is chosen by
      itself, and by default the words odyssey / syncmaster / g90 are looked for in the monitor the compositor announces.
@@ -196,6 +203,7 @@ public:
 
   /* All the screens the compositor announced, to choose `pantalla=`. */
   std::vector<std::string> pantallas() const;
+  std::vector<std::pair<std::string, std::string>> namedOutputs() const;
 
   /* Monitor where the card was placed and its scale, for the messages. */
   std::string outputName() const;

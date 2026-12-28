@@ -4,7 +4,7 @@
 
    The sections, their keys (what prefs remembers and `SPATIALHUB_HUD_SETTINGS` asks for), their names and icons, and the rule that lays
    the tiles out: the columns come from the width the card has, in the hub's points (so a screen at a higher scale, with fewer points,
-   gets fewer), and the tiles take the height there is, keeping about 1.9:1. Header-only and pure; tools/test_settings_sections.cpp */
+   gets fewer), and the tiles share the available height. Header-only and pure; tools/test_settings_sections.cpp */
 #pragma once
 
 #include <algorithm>
@@ -30,7 +30,7 @@ inline const Info &info(int s) {
       {"smoothness", "Fluidez (FG)", -1},
       {"effects", "Efectos", 5},
       {"neural", "Renderizado neuronal", 5},
-      {"offload", "Offload", -1},
+      {"offload", "Distribuidor de carga entre tarjetas", -1},
       {"camera", "Cámara y seguimiento", -1},
       {"games", "Juegos e integraciones", 2},
       {"plugins", "Complementos", -1},
@@ -108,6 +108,97 @@ inline int ownColumnSide(int tabsSide, float bodyWidth, float scale = 1.0f) {
   if (tabsSide != 2 && tabsSide != 3) return -1;
   if (bodyWidth < kOwnLeastBody * std::max(1.0f, std::min(2.0f, scale))) return -1;
   return tabsSide == 3 ? 0 : 1;
+}
+
+/* A heading between two groups is not a focusable cell. Convert item offsets to grid offsets and back. */
+inline int move(int count, int columns, int at, int dx, int dy, int heading) {
+  if (heading >= 0 && at == heading) return -1;
+  const int to = panellayout::gridMove(count, columns, at - (heading >= 0 && at > heading), dx, dy);
+  return to + (heading >= 0 && to >= heading);
+}
+
+/* Uniform tiles need only the first cell and the two strides. Drawing and hit testing share the same coordinates. */
+struct Home {
+  Grid main, pages;
+  panellayout::Cell heading;
+  float mainX = 0, pageX = 0, pageY = 0, height = 0, rowGap = kGap;
+  bool joined = false;
+
+  panellayout::Cell category(int i) const {
+    return {mainX + (float)(i % main.columns) * (main.w + kGap), (float)(i / main.columns) * (main.h + rowGap), main.w, main.h};
+  }
+  panellayout::Cell page(int i) const {
+    return {pageX + (float)(i % pages.columns) * (pages.w + kGap), pageY + (float)(i / pages.columns) * (pages.h + kGap), pages.w, pages.h};
+  }
+};
+
+constexpr float kShortHeight = 72.0f;   /* two lines of title, live state and padding */
+inline Home home(float width, float height, int count, int links, float scale, int tabsSide, float labelWidth) {
+  constexpr float title = 36.0f, slim = 54.0f;
+  Home p;
+  Grid &g = p.main;
+  g = layout(width, height, count, scale);
+  // Allow a full last row with the page group in its free cells. Keep wide names legible
+  // by using one fewer column when the complete grid fits at normal height.
+  if (links > 0) {
+    const int total = count + links;
+    for (int cols = g.columns; cols >= std::max(2, g.columns - 1); --cols) {
+      if (links >= cols || total % cols != 0) continue;
+      const int rows = total / cols;
+      const float least = cols == g.columns ? title + slim : kLeastHeight;
+      if (height < (float)rows * (least + kGap) - kGap) continue;
+      g.columns = cols;
+      g.rows = rows;
+      g.w = (width + kGap) / (float)cols - kGap;
+      p.joined = true;
+      break;
+    }
+  }
+  int side = -1;
+  if (links > 1 && !p.joined && ownColumnSide(tabsSide, width, scale) >= 0) {
+    const Grid narrower = layout(width - kOwnColumnWidth - kGap, height, count, scale);
+    if (narrower.rows == g.rows) {
+      side = ownColumnSide(tabsSide, width, scale);
+      g = narrower;
+      if (side == 0) p.mainX = kOwnColumnWidth + kGap;
+    }
+  }
+  const bool below = links && !p.joined && side < 0;
+  // A compact shortcut still leaves 144 points for the text beside its icon and arrow.
+  const bool inlineLabel = below && width >= labelWidth + (float)links * (254.0f + kGap);
+  p.pages = layout(side >= 0 ? kOwnColumnWidth : width, 0, links, scale);
+  if (inlineLabel) {
+    p.pages.columns = links;
+    p.pages.rows = 1;
+    p.pages.w = (width - labelWidth) / (float)links - kGap;
+  }
+  // Spend spare height on the shortcut's state first, then grow the main tiles up to a landscape aspect ratio.
+  const float headingSpace = inlineLabel ? 0 : title;
+  const float mainMinimum = (float)g.rows * (kLeastHeight + kGap) - kGap;
+  p.pages.h = below && height >= mainMinimum + headingSpace + (float)p.pages.rows * (kLeastHeight + kGap) ? kLeastHeight : slim;
+  const float reserved = below ? headingSpace + (float)p.pages.rows * (p.pages.h + kGap) : 0;
+  if (height - reserved < mainMinimum) p.rowGap = 10;
+  const float most = std::clamp(g.w / 1.9f, kMostHeight, 192.0f);
+  g.h = std::floor(std::clamp((height - reserved + p.rowGap) / (float)g.rows - p.rowGap, kShortHeight, most));
+  p.height = (float)g.rows * (g.h + p.rowGap) - p.rowGap;
+  if (!links) return p;
+  if (p.joined) {
+    const auto slot = p.category(count);
+    p.pageX = slot.x;
+    p.pageY = slot.y + title;
+    p.pages = {links, 1, g.w, g.h >= title + kShortHeight ? g.h - title : slim};
+    p.heading = {slot.x, slot.y, width - slot.x, title};
+  } else if (inlineLabel) {
+    p.pageX = labelWidth + kGap;
+    p.pageY = p.height + kGap;
+    p.heading = {0, p.pageY + (p.pages.h - title) * 0.5f - 3.0f, labelWidth, title};
+  } else {
+    p.pageX = side == 1 ? width - kOwnColumnWidth : 0;
+    p.pageY = (below ? p.height + kGap : 0) + title;
+    p.heading = {p.pageX, p.pageY - title, below ? width : kOwnColumnWidth, title};
+  }
+  p.height = std::max(p.height, p.page(links - 1).y + p.pages.h);
+  return p;
 }
 
 }  // namespace settingsgrid

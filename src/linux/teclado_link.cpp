@@ -1,6 +1,7 @@
 /* teclado_link.cpp — the controller keyboard's socket, as its clients see it: the service (controller as the desktop's mouse) and the hub's
    panel (a text field opened with the controller). The keyboard process itself is teclado.cpp */
 #include "teclado.h"
+#include "pad_symbols.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -24,7 +25,7 @@ void KeyboardLink::drop() {
   if (fd_ >= 0) ::close(fd_);
   fd_ = -1;
   shown_ = field_ = false;
-  lead_ = -1;
+  lead_ = layout_ = -1;
 }
 
 void KeyboardLink::send(const std::string &m) {
@@ -65,6 +66,13 @@ void KeyboardLink::step(double now) {
     int shown = 0, field = 0;
     if (std::sscanf(b, "state %d %d", &shown, &field) == 2) shown_ = shown != 0, field_ = field != 0;
   }
+}
+
+void KeyboardLink::layout(pad::Family family) {
+  if (fd_ < 0 || layout_ == int(family)) return;
+  const auto packet = std::string("layout ") + pad::familyName(family);
+  if (::send(fd_, packet.data(), packet.size(), MSG_NOSIGNAL | MSG_DONTWAIT) >= 0) layout_ = int(family);
+  else if (errno != EAGAIN) drop();
 }
 
 void KeyboardLink::lead(bool on) {

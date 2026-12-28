@@ -1,5 +1,6 @@
 /* accounts.cpp — see accounts.h */
 #include "accounts.h"
+#include "library_schedule.h"
 
 #include <algorithm>
 #include <cctype>
@@ -13,6 +14,7 @@
 #include <filesystem>
 #include <functional>
 #include <poll.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -274,10 +276,14 @@ bool epicLibrary(std::vector<Item> &items, std::string &user, std::string *err) 
   }
   std::string inst;
   json::Value iv;
-  if (run(toolArgs(kEpic, {"list-installed", "--json"}), toolEnv(kEpic), &inst, nullptr, 300) && json::parse(inst, iv) && iv.isArray())
-    for (const json::Value &g : iv.items)
-      for (Item &it : items)
-        if (it.id == g.text("app_name")) it.installed = true, it.platform = g.text("platform");
+  if (!run(toolArgs(kEpic, {"list-installed", "--json"}), toolEnv(kEpic), &inst, err, 300) ||
+      !json::parse(inst, iv) || !iv.isArray()) {
+    if (err && err->empty()) *err = "legendary: incomplete installed list";
+    return false;
+  }
+  for (const json::Value &g : iv.items)
+    for (Item &it : items)
+      if (it.id == g.text("app_name")) it.installed = true, it.platform = g.text("platform");
   std::string u;
   json::Value uv;
   if (readAll(configDir(kEpic) + "/user.json", u) && json::parse(u, uv)) user = uv.text("displayName");
@@ -304,8 +310,12 @@ bool gogLibrary(std::vector<Item> &items, std::string &user, std::string *err) {
       return false;
     }
     json::Value v;
-    if (!json::parse(body, v)) break;
+    if (!json::parse(body, v) || !v.get("products") || !v.get("products")->isArray()) {
+      if (err) *err = "GOG: incomplete library page";
+      return false;
+    }
     if (const json::Value *tp = v.get("totalPages"); tp && tp->kind == json::Value::Number) pages = std::max(1, std::atoi(tp->s.c_str()));
+    if (pages > 60) { if (err) *err = "GOG: page limit exceeded"; return false; }
     if (const json::Value *ps = v.get("products"); ps && ps->isArray())
       for (const json::Value &p : ps->items) {
         Item it;
@@ -320,7 +330,13 @@ bool gogLibrary(std::vector<Item> &items, std::string &user, std::string *err) {
   /* (phase 2) what was installed from here */
   std::string t;
   json::Value reg;
-  if (readAll(configDir(kGog) + "/installed.json", t) && json::parse(t, reg) && reg.isArray())
+  const auto installedPath = configDir(kGog) + "/installed.json";
+  const bool hasRegistry = exists(installedPath);
+  if (hasRegistry && (!readAll(installedPath, t) || !json::parse(t, reg) || !reg.isArray())) {
+    if (err) *err = "Invalid installed.json";
+    return false;
+  }
+  if (hasRegistry)
     for (const json::Value &g : reg.items)
       for (Item &it : items)
         if (it.id == g.text("id")) it.installed = true, it.platform = g.text("platform");
@@ -351,7 +367,13 @@ bool amazonLibrary(std::vector<Item> &items, std::string &user, std::string *err
     }
     if (!it.id.empty()) items.push_back(it);
   }
-  if (readAll(configDir(kAmazon) + "/nile/installed.json", t) && json::parse(t, v) && v.isArray())
+  const auto installedPath = configDir(kAmazon) + "/nile/installed.json";
+  const bool hasRegistry = exists(installedPath);
+  if (hasRegistry && (!readAll(installedPath, t) || !json::parse(t, v) || !v.isArray())) {
+    if (err) *err = "Invalid installed.json";
+    return false;
+  }
+  if (hasRegistry)
     for (const json::Value &g : v.items)
       for (Item &it : items)
         if (it.id == g.text("id")) it.installed = true, it.platform = "Windows";
@@ -571,14 +593,27 @@ std::string toolPath(int a) {
 
 bool available(int a) { return !toolPath(a).empty(); }
 
-Status status(int a) {
+// writeCache puts the timestamp first. Reading just this field keeps the All
+// filter independent of library size. Legacy caches fall back to the file date.
+static long long lastUpdate(int a) {
+  const auto path = cacheFile(a);
+  FILE *file = std::fopen(path.c_str(),"rbe");
+  if (!file) return 0;
+  long long value = 0;
+  const bool ok = std::fscanf(file, " { \"updated\" : %16lld", &value)==1;
+  std::fclose(file);
+  return ok && value>0 ? value : mtimeOf(path)/1000;
+}
+
+Status status(int a, bool readCatalogue) {
   Status s;
   if (a < 0 || a >= kCount) return s;
   s.signedIn = signedInFiles(a);
   s.refreshing = refreshing(a);
   std::string t;
   json::Value v;
-  if (readAll(cacheFile(a), t) && json::parse(t, v)) {
+  if (!readCatalogue && s.signedIn) s.updated = lastUpdate(a);
+  if (readCatalogue && readAll(cacheFile(a), t) && json::parse(t, v)) {
     s.user = v.text("user");
     if (const json::Value *u = v.get("updated")) s.updated = std::atoll(u->s.c_str());
   }
@@ -652,14 +687,45 @@ void startRefresh(int a) {
   spawnSelf({"--stores-refresh", kKey[a]});
 }
 
+// Timestamps survive application restarts. Ignore unrelated account files
+// and never consume pending interactive sign-in codes from a scheduled job.
+static bool dueAccount(int a) {
+  return signedInFiles(a) && !exists(codeFile(a)) &&
+         storesync::due(::time(nullptr), lastUpdate(a), mtimeOf(errorFile(a))/1000);
+}
+
+void startDueRefresh() {
+  for (int a=0; a<kCount; ++a)
+    if (dueAccount(a) && available(a) && !refreshing(a)) {
+      spawnSelf({"--stores-refresh", "--due"});
+      break;
+    }
+}
+
 int refreshMain(const std::string &which) {
+  const bool automatic = which == "--due";
+  if (automatic) {
+    const auto *offline = std::getenv("SPATIALHUB_OFFLINE");
+    if ((offline && std::strcmp(offline,"1")==0) || !busyWith().empty()) return 0;
+  }
   int rc = 0;
   for (int a = 0; a < kCount; a++) {
-    if (!which.empty() && which != kKey[a]) continue;
+    if (!automatic && !which.empty() && which != kKey[a]) continue;
+    if (automatic && !dueAccount(a)) continue;
     if (!available(a) || refreshing(a)) continue;
-    writeAtomic(markFile(a), std::to_string((long)::getpid()) + "\n");
+    // The HUD, the account manager and a second panel may request the same account.
+    // Serialize only that store and release the lock even after an early return or crash.
+    std::error_code ec;
+    std::filesystem::create_directories(cacheBase()+"/stores",ec);
+    struct Lock { int fd; ~Lock() { if (fd>=0) ::close(fd); } };
+    const Lock lock{::open((markFile(a)+".lock").c_str(),O_CREAT|O_WRONLY|O_CLOEXEC|O_NOFOLLOW,0600)};
+    if (lock.fd<0) { rc=1; continue; }
+    if (::flock(lock.fd, LOCK_EX|LOCK_NB)!=0) { if (errno!=EWOULDBLOCK) rc=1; continue; }
+    // Both the panel and resident service may have noticed the deadline.
+    if (automatic && (!dueAccount(a) || !busyWith().empty())) continue;
+    if (!writeAtomic(markFile(a), std::to_string((long)::getpid())+"\n")) { rc=1; continue; }
     std::string err;
-    if (!signInNow(a, &err)) {
+    if (!automatic && !signInNow(a, &err)) {
       std::fprintf(stderr, "[stores] %s: sign in failed: %s\n", kKey[a], err.c_str());
       setError(a, err.empty() ? std::string("sign in failed") : err);
       ::unlink(markFile(a).c_str());
@@ -673,13 +739,17 @@ int refreshMain(const std::string &which) {
     std::vector<Item> items;
     std::string user;
     const bool ok = a == kEpic ? epicLibrary(items, user, &err) : a == kGog ? gogLibrary(items, user, &err) : amazonLibrary(items, user, &err);
-    if (ok) {
-      writeCache(a, items, user);
+    // Logging out while a client is still working must leave its cache empty.
+    if (!signedInFiles(a)) {
+      ::unlink(markFile(a).c_str());
+      continue;
+    }
+    if (ok && writeCache(a, items, user)) {
       setError(a, "");
       std::printf("[stores] %s: %zu games in the library\n", kKey[a], items.size());
       std::fflush(stdout);
       const int got = fetchCovers(a, items);
-      if (got > 0) writeCache(a, items, user);   /* touched again: the panel takes the new covers */
+      if (got > 0 && signedInFiles(a)) writeCache(a, items, user);   /* touched again: the panel takes the new covers */
       std::printf("[stores] %s: %d covers brought\n", kKey[a], got);
     } else {
       std::fprintf(stderr, "[stores] %s: the library could not be brought: %s\n", kKey[a], err.c_str());
@@ -852,11 +922,15 @@ std::string progressSignature() {
   return s;
 }
 
-std::string signature() {
-  std::string s;
-  for (int a = 0; a < kCount; a++)
-    s += std::to_string(mtimeOf(cacheFile(a))) + (signedInFiles(a) ? "S" : "-") + (refreshing(a) ? "R" : "-") + std::to_string(mtimeOf(errorFile(a))) + "|";
-  return s;
+std::string signature(std::string *activity) {
+  std::string data, progress;
+  for (int a = 0; a < kCount; a++) {
+    data += std::to_string(mtimeOf(cacheFile(a))) + (signedInFiles(a) ? "S|" : "-|");
+    progress += (refreshing(a) ? "R" : "-") + std::to_string(mtimeOf(errorFile(a))) + "|";
+  }
+  if (!activity) return data + progress;
+  *activity = std::move(progress);
+  return data;
 }
 
 namespace {

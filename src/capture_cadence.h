@@ -1,10 +1,24 @@
 #pragma once
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 
 namespace capture_cadence {
 using Clock = std::chrono::steady_clock;
+
+// Avoid a PipeWire restart when a background video window still
+// delivers normal 60 fps playback. Recheck every sample period; a slow
+// window can still trigger the existing, visibility-checked recovery.
+inline bool keepVideoWindow(bool weft, bool forceMonitor, double panelHz, double windowFps,
+                            double sixAcceptedFps = 0.0) {
+  if (!weft || forceMonitor || !(panelHz > 1.0)) return false;
+  if (windowFps >= 0.97 * std::min(60.0, panelHz)) return true;
+  // Restarting a healthy 53 fps window for 165 Hz can freeze the
+  // picture for hundreds of milliseconds. Use accepted pairs, not
+  // raw buffers, and retain normal recovery if the source slows.
+  return std::min(windowFps, sixAcceptedFps) >= 0.97 * panelHz / 6.0;
+}
 
 struct Sample {
   Clock::time_point arrival{};

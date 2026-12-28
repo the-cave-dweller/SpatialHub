@@ -27,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "neural_history.h"
 #include "neural_viewer.h"
 #include "neural_viewer_host.h"
 #include "neural_offload_choice.h"
@@ -47,10 +48,21 @@ public:
   /* the device is idle and about to go */
   void stop();
   bool running() const { return self_ != nullptr; }
+  void original(const std::string &window, neuralviewer::Original frame) {
+    if (running()) temporal_.observe(window, frame);
+  }
 
   /* the settings and who acts inside the game: called with every source frame and once a turn; it looks at the file once a
      second. `content`: neuralviewer::Content, or -1 while it is not known what the viewer is over */
   void look(int content, const std::string &gameKey, long gamePid, double now);
+  void gameModelScale(float scale) {
+    if (scale != gameScale_) gameScale_ = scale, configured_ = false;
+  }
+  void videoModelLimit(float limit) {
+    if (limit != videoLimit_) videoLimit_ = limit, configured_ = false;
+  }
+  void viewerOnly(bool value) { if (viewerOnly_ != value) viewerOnly_ = value, configured_ = false; }
+  const std::string &gamePci() const { return gamePci_; }
   neuraloffload::ViewerHandoff gameHandoff() const { return handoff_; }
   double gameSourceFps() const { return sourceFps_; }
   /* (2.7.5) the screen this viewer shows on: empty for the 3D monitor, its key (pantallas::keyOf) for any other, whose own
@@ -115,11 +127,13 @@ private:
   uint64_t serial_ = 0, frames_ = 0;
 
   /* the flow: the last two frames, small, and Weft's analysis of them */
+  neuralviewer::TemporalHistory temporal_;
   Weft weft_;
   VkImg pair_[2];
   int pairW_ = 0, pairH_ = 0, srcW_ = 0, srcH_ = 0, newest_ = 0;
   bool pairFresh_ = true, havePrevious_ = false, flowBroken_ = false;
 
+  float videoLimit_ = 1.0f, gameScale_ = 0.0f;
   /* the settings */
   bool areaFaces_[3] = {}, depthFoveation_[3] = {}, headFoveation_[3] = {};
   int wideFollow_ = -1;
@@ -132,6 +146,8 @@ private:
   bool configured_ = false;
   /* (3.0) the game's plugin handed its network to this viewer (neural_offload.h, «la muestra ella»): the game's own look runs here */
   bool handed_ = false;
+  bool viewerOnly_ = false;
+  std::string gamePci_;
   neuraloffload::ViewerHandoff handoff_ = neuraloffload::ViewerHandoff::None;
   double sourceFps_ = 0.0;
   std::string monitorKey_, outputPci_;

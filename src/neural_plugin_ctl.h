@@ -628,7 +628,7 @@ inline std::string profilesDir() {
    the prebuilt release, checked against its SHA-256, into the user's plugin folder, and the model looked for. For one user; no
    root, nothing of the system is touched */
 inline constexpr const char *kInstallCommand =
-    "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh";
+    "curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | SPATIALHUB_PLUGIN_HOST_QUERY=1 sh";
 
 /* ---- (2.7.0) the panel's preview line over the running game (the header says how it goes) ---- */
 inline constexpr double kLineLasts = 2.5;   /* seconds a written line counts for; the panel writes it again every second */

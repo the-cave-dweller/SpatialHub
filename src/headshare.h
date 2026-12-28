@@ -2,8 +2,7 @@
 
    Rodolfo: «si estoy en modo 3d y entro al hub, la vista previa de juegos en espera pierde la cámara, ¿no puedes compartir la cámara entre
    todos tus servicios?», «recuerda que somos un runtime». The monitor's camera cannot be opened twice. The viewer of a 3D session (Full 3D
-   mode too) tracks the head from it, and the hub's covers at rest (and the controller's carousel) asked for it again with `odysseyvk
-   headstream`, which could not open it. Now whoever has the camera writes its last pose here, every frame, and whoever needs one reads it
+   mode too) tracks the head from it, and the hub's covers at rest (and the controller's carousel) asked for it again with `spatialhub headstream`, which could not open it. Now whoever has the camera writes its last pose here, every frame, and whoever needs one reads it
    instead of opening the camera.
 
    A few bytes of POSIX shared memory, /spatialhub-head-UID, with a sequence number around each write (odd while it is being written): the

@@ -101,19 +101,19 @@ LXQt panel, including auto-hide behavior, before enabling the adapter.
 
 Inside gamescope 3.17 without a screen (it announces `zwlr_layer_shell_v1` and nothing of KDE's), on 28 Nov:
 
-- `odysseyvk serve` left with “the compositor does not offer org_kde_plasma_window_management”. With the systemd unit that was a
+- `spatialhub serve` left with “the compositor does not offer org_kde_plasma_window_management”. With the systemd unit that was a
   restart every 4 seconds, without end and without telling anyone.
 - The settings panel opens and paints: the layer on top does not depend on KDE.
-- `odysseyvk environment` gives there: layer yes; service, capture and shortcuts no.
+- `spatialhub environment` gives there: layer yes; service, capture and shortcuts no.
 
 And what was changed because of it: where the service cannot work, it writes the table in its log, gives one notice per desktop
 with a notification and leaves with 3, which the unit does not retry.
 
 On GNOME Shell 51.1 (Mutter 51.1), headless and apart, with the AppIndicator extension, on 30 Nov (1.62):
 
-- `odysseyvk environment` is right, and `odysseyvk serve` gives its notice once and leaves with 3.
+- `spatialhub environment` is right, and `spatialhub serve` gives its notice once and leaves with 3.
 - The settings panel does not open (no `zwlr_layer_shell_v1`): since 1.62 a notification says so. The workshop window
-  (`odysseyvk-ajustes`) opens, and so does the viewer by hand (`odysseyvk play`), at 60 frames per second.
+  (`spatialhub-workshop`) opens, and so does the viewer by hand (`spatialhub play`), at 60 frames per second.
 - The tray icon is put up by the service, so there is none. Put up alone, for the test, the extension takes it and its menu works.
 - Up to 1.61 opening the panel on a Mutter without a keyboard brought the whole desktop down: the keyboard was asked for before the
   compositor announced one.

@@ -5,6 +5,16 @@ Documentation=https://github.com/the-cave-dweller/SpatialHub
 PartOf=graphical-session.target
 After=graphical-session.target
 Wants=graphical-session.target
+# (3.6.28) A start that cannot work is not tried without end. MEASURED on 21 Dec 2026: an update of a system library left
+# the program unable to load at all, and the service was started again every 4 seconds for hours, over 12,000 times
+# (systemd's default limit, 5 starts in 10 seconds, is never reached with RestartSec=4). Now 20 starts in 5 minutes end
+# it: the unit stays failed (`systemctl --user status odysseyvk-serve` says start-limit-hit) until the next session,
+# `spatialhub service start` or an update. A compositor that restarts is back in a few seconds, far inside the limit.
+StartLimitIntervalSec=300
+StartLimitBurst=20
+# And the session is told when that happens (odysseyvk-serve-notice.service): the program itself when it can run, a plain
+# notification with the loader's words when it cannot even be loaded.
+OnFailure=odysseyvk-serve-notice.service
 
 [Service]
 Type=simple

@@ -34,6 +34,9 @@
 
    It is turned on per game, like MangoHud or Neural Forge: with `ODYSSEYVK=1` in the launch options (the manifest declares
    it an implicit layer with that variable; ODYSSEYVK_DISABLE=1 removes it). Without it, it is not loaded.
+   (4.0) Except for the frames of a game drawn on another card than the desktop's (direct_present.h), which only this layer can
+   take straight to the viewer: where the game's switch has the layer off, `spatialhub game` loads it with
+   SPATIALHUB_LAYER_BRIDGE=1 and it does that and nothing else (see «bridge only»).
      - log:       /tmp/odysseyvk-capa-<uid>/capa-<pid>.log
      - dump:      touch /tmp/odysseyvk-capa-<uid>/volcar   (looked at once per second) or
        ODYSSEYVK_CAPA_VOLCAR_TRAS=<seconds> since DLSS's first launch
@@ -84,6 +87,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 
 #include "anticheat.h"
 #include "process_role.h"
+#include "depth_timeline.h"
 #include "feature_guard.h"
 #include "depth_device.h"
 #include "reflex_state.h"
@@ -93,6 +97,7 @@ typedef uint64_t(VKAPI_PTR *PFN_vkGetImageViewHandle64NVX)(VkDevice device, cons
 #include "../src/neural_offload_choice.h"
 #include "../src/offload.h"
 #include "protocolo.h"
+#include "present_map.h"   /* (3.5.6) Neural Forge's present numbers to the viewer */
 #include "direct_upload_vk.h"
 
 #define EXPORTA extern "C" __attribute__((visibility("default")))
@@ -114,6 +119,7 @@ std::string carpetaVolcados();
 FILE *g_log = nullptr;
 bool sonda();
 bool inerte();   /* (v1.18) the game carries anticheat, or (3.1.2) this process is a launcher or helper: the layer does nothing (see «inert») */
+bool bridgeOnly();   /* (4.0) loaded for the frames straight to the viewer alone: every other feature is off (see «bridge only») */
 int modoUso();   /* (v1.18) ODYSSEYVK_PROF_USO: see «the depth by use» */
 /* (v1.18) No game may write a line per frame (Rodolfo: «asegurate de que ningun juego pueda escribir una linea por
    cuadro»). MEASURED in Raji, 27 Nov: a line that came out on each frame gave 16,000 lines (3 MB) in 8 minutes and 10 MB
@@ -378,6 +384,8 @@ struct Dispositivo {
     reflexstate::Mode reflex = reflexstate::Unknown;
     reflexstate::Frames frames;
     std::vector<VkImage> imgs;
+    ShLineage line{};   /* (3.5.6) its present count, as Neural Forge counts it (present_map.h) */
+    bool bridged = false;   /* (3.5.6) the bridge takes it (direct_present.h): its presents are answered here, never passed down */
   };
   std::unordered_map<VkSwapchainKHR, Swap> swaps;
   std::unordered_map<VkQueue, uint32_t> familias;
@@ -473,6 +481,7 @@ struct Dispositivo {
   VkDeviceMemory stageMem = VK_NULL_HANDLE;
   uint64_t stageSlot = 0;
   bool stageFailed = false;
+  uint32_t profHuecos = ODVK_PROF_HUECOS;   /* (3.5.6) the depth ring's slots (depthSlots): more in Neural Forge's two-GPU route */
   std::vector<Retirada> retiradas;
   double shmCreada = 0.0;
   /* (v1.13) what the game's card reads for us (the depth, the HUD layer, the probe) is not released until kAplazar presents
@@ -664,10 +673,31 @@ bool inerte() {
   static const bool i = processRole().helper || !anticheatDelJuego().empty();   /* the name first: no folder to look through */
   return i;
 }
+/* ---- (4.0) bridge only: the layer in a game whose own switch has it off ---- The frames of a game drawn on another card than
+   the desktop's can only go straight to the viewer from inside the game (direct_present.h), and this layer is where that is
+   done. MEASURED on 23 Dec 2026 (Clash: Artifacts of Chaos on the RTX 4090, the desktop on the RTX 5080, the layer off for the
+   game): without it the game's window crossed cards on the CPU, 67 frames a second with the card at 26 % and the picture cut
+   in bands. So `spatialhub game` loads the layer there with SPATIALHUB_LAYER_BRIDGE=1 beside ODYSSEYVK=1 (src/direct_arm.h), and
+   in that mode the layer is the bridge and nothing else, as the game's switch asks:
+     - it hooks the swapchain's calls and the present (the ones the direct path answers) and vkDestroyDevice; not the images,
+       the views, the submits, the render passes, Reflex's markers or NVIDIA's kernel launches;
+     - the device gets the queue of the layer's own and VK_EXT_external_memory_host only when the path goes on that device; a
+       device on the desktop's own card is made exactly as the game asks;
+     - no depth or HUD mask is shared, no neural plugin is opened, no frame limit or forced FIFO, no frame count, no present
+       map, no Smoke and no timeline: every one of those switches reads as off (below, each where it is decided).
+   With the variable and the direct frames not armed (a line written by hand) it hooks nothing but vkDestroyDevice. With an
+   anticheat, or in a launcher or helper, it is inert as always */
+bool bridgeOnly() {
+  static const bool b = [] {
+    const char *e = std::getenv(SH_DIRECT_BRIDGE_ENV);
+    return e && e[0] == '1' && !e[1];
+  }();
+  return b;
+}
 bool sonda() {
   static const bool s = [] {
     const char *e = std::getenv("ODYSSEYVK_CAPA_SONDA");
-    return e && e[0] == '1';
+    return e && e[0] == '1' && !bridgeOnly();
   }();
   return s;
 }
@@ -685,14 +715,14 @@ bool sonda() {
 int fifoForzado() {
   static const int f = [] {
     const char *e = std::getenv("ODYSSEYVK_FIFO");
-    return e && (e[0] == '1' || e[0] == '2') && !inerte() ? 1 : 0;
+    return e && (e[0] == '1' || e[0] == '2') && !inerte() && !bridgeOnly() ? 1 : 0;
   }();
   return f;
 }
 bool limiteActivo() {
   static const bool l = [] {
     const char *e = std::getenv("ODYSSEYVK_FPS");
-    return e && std::atoi(e) >= 10 && !inerte();
+    return e && std::atoi(e) >= 10 && !inerte() && !bridgeOnly();
   }();
   return l;
 }
@@ -700,7 +730,7 @@ bool limiteActivo() {
 bool compartirActivo() {
   static const bool c = [] {
     const char *e = std::getenv("ODYSSEYVK_COMPARTIR");
-    return !(e && e[0] == '0');
+    return !(e && e[0] == '0') && !bridgeOnly();
   }();
   return c;
 }
@@ -709,7 +739,7 @@ bool hudActivo() {
   static const bool h = [] {
     const char *e = std::getenv("ODYSSEYVK_HUD");
     const char *c = std::getenv("ODYSSEYVK_COMPARTIR");
-    return !(e && e[0] == '0') && !(c && c[0] == '0');
+    return !(e && e[0] == '0') && !(c && c[0] == '0') && !bridgeOnly();
   }();
   return h;
 }
@@ -1004,6 +1034,101 @@ uint64_t monotonoNs() {
   return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec;
 }
 
+/* (3.5.6) THE PRESENT MAP (present_map.h): with SPATIALHUB_PRESENT_MAP=1 (the launcher's Neural Forge two-GPU route) each
+   present of each swapchain is written down with its lineage count, the way Neural Forge counts them below us, and the newest
+   depth copy recorded so far. One region per process, made on the first present by whichever device presents; the device
+   that made it removes it when it closes. Everything here runs under g_mx */
+bool presentMapWanted() {
+  static const bool w = [] {
+    const char *e = std::getenv("SPATIALHUB_PRESENT_MAP");
+    return e && std::strcmp(e, "1") == 0 && !bridgeOnly();
+  }();
+  return w;
+}
+struct PresentMapRegion {
+  volatile ShPresentMapHead *head = nullptr;
+  Dispositivo *owner = nullptr;
+  bool failed = false;
+  char name[64] = {};
+} g_presentMap;
+uint32_t g_lineEpochs = 0;
+
+bool presentMapOpen(Dispositivo *d) {
+  if (g_presentMap.head) return true;
+  if (g_presentMap.failed) return false;
+  /* those of games that were killed: a pid that no longer exists */
+  if (DIR *dir = opendir("/dev/shm")) {
+    while (dirent *e = readdir(dir)) {
+      long other = 0;
+      if (std::sscanf(e->d_name, "spatialhub-present-%ld", &other) == 1 && other > 0 && other != (long)getpid() &&
+          kill((pid_t)other, 0) != 0 && errno == ESRCH)
+        shm_unlink((std::string("/") + e->d_name).c_str());
+    }
+    closedir(dir);
+  }
+  shPresentMapName((long)getpid(), g_presentMap.name, sizeof g_presentMap.name);
+  shm_unlink(g_presentMap.name);   /* that of an earlier process with this pid */
+  const int fd = shm_open(g_presentMap.name, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+  void *m = MAP_FAILED;
+  if (fd >= 0 && ftruncate(fd, SH_PRESENT_MAP_BYTES) == 0)
+    m = mmap(nullptr, SH_PRESENT_MAP_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  const int err = errno;
+  if (fd >= 0) close(fd);
+  if (m == MAP_FAILED) {
+    if (fd >= 0) shm_unlink(g_presentMap.name);
+    g_presentMap.failed = true;
+    anota("[present-map] could not make %s: %s", g_presentMap.name, std::strerror(err));
+    return false;
+  }
+  volatile ShPresentMapHead *h = (volatile ShPresentMapHead *)m;
+  h->version = SH_PRESENT_MAP_VERSION, h->pid = (int32_t)getpid(), h->entries = SH_PRESENT_MAP_ENTRIES, h->written = 0;
+  __atomic_store_n(&h->magic, SH_PRESENT_MAP_MAGIC, __ATOMIC_RELEASE);
+  g_presentMap.head = h, g_presentMap.owner = d;
+  anota("[present-map] %s: each present's lineage count and depth copy, for Neural Forge's finished frames", g_presentMap.name);
+  return true;
+}
+
+void publishPresent(Dispositivo *d, Dispositivo::Swap &sw, uint64_t now) {
+  ShPresentEntry e{};
+  e.present = ++sw.line.presents;
+  e.devicePresents = (uint64_t)d->presentes;
+  e.depthSeq = d->seq;
+  e.presentNs = now;
+  e.epoch = sw.line.epoch;
+  e.width = (uint16_t)std::min<uint32_t>(sw.ext.width, 65535u), e.height = (uint16_t)std::min<uint32_t>(sw.ext.height, 65535u);
+  shPresentWrite(g_presentMap.head, &e);
+}
+
+/* counted before the call goes down: Neural Forge counts at its own entry, below us. Only what goes down counts: the presents
+   of a swapchain the bridge takes are answered by the layer itself (directPresent) and Neural Forge never sees them, so
+   counting them would put our count ahead of its own for the rest of the lineage (a switch from our frames to its, or a
+   bridge started before `frames = forge`). In a present that mixes both, the window's own swapchains still go down */
+void publishPresents(Dispositivo *d, const VkPresentInfoKHR *pi) {
+  if (!presentMapOpen(d)) return;
+  const uint64_t now = monotonoNs();
+  for (uint32_t i = 0; i < pi->swapchainCount; i++) {
+    const auto it = d->swaps.find(pi->pSwapchains[i]);
+    if (it != d->swaps.end() && !it->second.bridged) publishPresent(d, it->second, now);
+  }
+}
+
+/* the bridge's own presents down the chain: the window's first frame of a swapchain it takes (directPresent's `down`) */
+void publishWentDown(Dispositivo *d, const std::vector<VkSwapchainKHR> &down) {
+  if (down.empty() || !presentMapOpen(d)) return;
+  const uint64_t now = monotonoNs();
+  for (VkSwapchainKHR sw : down) {
+    const auto it = d->swaps.find(sw);
+    if (it != d->swaps.end()) publishPresent(d, it->second, now);
+  }
+}
+
+void presentMapClose(Dispositivo *d) {
+  if (!g_presentMap.head || g_presentMap.owner != d) return;
+  munmap((void *)g_presentMap.head, SH_PRESENT_MAP_BYTES);
+  shm_unlink(g_presentMap.name);
+  g_presentMap.head = nullptr, g_presentMap.owner = nullptr;
+}
+
 /* Releases the current region WITHOUT waiting for the card: only valid for one the card has not used (a failure when
    creating it) or when closing the device, after waiting for it (cerrarCompartidas).
    MEASURED (26 Nov 16:50, Cyberpunk frozen on changing DLSS from 1920x1080 to 1280x720): the card used to be waited for
@@ -1016,11 +1141,11 @@ uint64_t monotonoNs() {
    whole new frame, passes it to the shared memory in the same order the card would use (protocolo.h): seqAntes, the data,
    seqDespues and the header's ultimoSeq. If the card started stepping on that slot while it was being copied (its seqAntes
    is no longer the same), it is not taken as good. It does not take g_mx */
-void pasarEspejo(Dispositivo::Espejo *e, uint64_t &hecho, size_t dondeSeq, uint64_t inicio, uint64_t tamHueco) {
+void pasarEspejo(Dispositivo::Espejo *e, uint64_t &hecho, size_t dondeSeq, uint64_t inicio, uint64_t tamHueco, uint64_t slots) {
   uint64_t seq;
   std::memcpy(&seq, e->de + dondeSeq, 8);
-  if (!seq || seq == hecho || !tamHueco) return;
-  const uint64_t off = inicio + (seq % e->huecos) * tamHueco;
+  if (!seq || seq == hecho || !tamHueco || !slots) return;
+  const uint64_t off = inicio + (seq % slots) * tamHueco;
   uint64_t antes, despues;
   std::memcpy(&antes, e->de + off, 8);
   std::memcpy(&despues, e->de + off + tamHueco - 8, 8);
@@ -1040,8 +1165,9 @@ void pasarEspejo(Dispositivo::Espejo *e, uint64_t &hecho, size_t dondeSeq, uint6
 void hiloEspejo(Dispositivo::Espejo *e) {
   uint64_t prof = 0, hud = 0;
   while (!e->parar.load()) {
-    pasarEspejo(e, prof, offsetof(OdvkProfCabecera, ultimoSeq), ODVK_PROF_CABECERA, e->tamHueco);
-    pasarEspejo(e, hud, offsetof(OdvkProfCabecera, hudUltimoSeq), e->hudInicio, e->hudTamHueco);
+    /* (3.5.6) the depth ring may hold more slots than the HUD's three */
+    pasarEspejo(e, prof, offsetof(OdvkProfCabecera, ultimoSeq), ODVK_PROF_CABECERA, e->tamHueco, e->huecos);
+    pasarEspejo(e, hud, offsetof(OdvkProfCabecera, hudUltimoSeq), e->hudInicio, e->hudTamHueco, ODVK_PROF_HUECOS);
     std::this_thread::sleep_for(std::chrono::microseconds(1500));
   }
 }
@@ -1096,7 +1222,22 @@ void cerrarCompartidas(Dispositivo *d) {
   d->retiradas.clear();
 }
 
-/* the whole region (header + 3 slots), mapped here and imported in Vulkan */
+/* (3.5.6) THE DEPTH RING'S LENGTH. Neural Forge's finished frame reaches the viewer 50-90 ms after the game's present (3-5
+   frames at 60 FPS), and the viewer reads the depth of that very present (present_map.h): three slots are long gone by then.
+   SPATIALHUB_DEPTH_SLOTS (the launcher sets 8 in that route) asks for 3 to 16; the ring is cut so that it stays within
+   192 MiB, never below 3. The HUD mask and the card's stage buffer keep three */
+uint32_t depthSlots(uint64_t slotBytes) {
+  static const uint32_t wanted = [] {
+    const char *e = std::getenv("SPATIALHUB_DEPTH_SLOTS");
+    const long v = e && *e ? std::strtol(e, nullptr, 10) : (long)ODVK_PROF_HUECOS;
+    return (uint32_t)std::max(3L, std::min(16L, v));
+  }();
+  uint32_t n = wanted;
+  while (n > ODVK_PROF_HUECOS && (uint64_t)n * slotBytes > (192ull << 20)) n--;
+  return n;
+}
+
+/* the whole region (header + the depth slots + the HUD's three), mapped here and imported in Vulkan */
 bool crearCompartida(Dispositivo *d, const Imagen &im) {
   retirarCompartida(d);
   const bool dos = im.formato == VK_FORMAT_D16_UNORM || im.formato == VK_FORMAT_D16_UNORM_S8_UINT;
@@ -1104,8 +1245,9 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
   const uint64_t a = d->alineacionHost < 4096 ? 4096 : d->alineacionHost;
   auto redondea = [a](uint64_t v) { return (v + a - 1) / a * a; };
   const uint64_t hueco = redondea(ODVK_PROF_DATOS + (uint64_t)im.w * im.h * bpp + 8);
+  const uint32_t slots = depthSlots(hueco);
   /* (version 2) and behind, the three of the HUD mask: 2 MB per layer (version 3: two layers) */
-  const uint64_t hudInicio = redondea(ODVK_PROF_CABECERA + ODVK_PROF_HUECOS * hueco);
+  const uint64_t hudInicio = redondea(ODVK_PROF_CABECERA + slots * hueco);
   const uint64_t hudHueco = redondea(ODVK_PROF_DATOS + ODVK_HUD_CAPAS * (uint64_t)ODVK_HUD_ANCHO * ODVK_HUD_ALTO * 4 + 8);
   const uint64_t total = hudInicio + ODVK_PROF_HUECOS * hudHueco;
   const std::string nombre = nombreShm();
@@ -1144,8 +1286,9 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
   c->ancho = im.w, c->alto = im.h;
   c->formato = (uint32_t)im.formato;
   c->bytesPunto = (uint32_t)bpp;
-  c->huecos = ODVK_PROF_HUECOS;
+  c->huecos = slots;
   c->tamHueco = hueco;
+  d->profHuecos = slots;
   c->hudAncho = ODVK_HUD_ANCHO, c->hudAlto = ODVK_HUD_ALTO;
   c->hudBytesPunto = 4;
   c->hudHuecos = ODVK_PROF_HUECOS;
@@ -1237,7 +1380,7 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
     std::memset(mapa, 0, ODVK_PROF_CABECERA);   /* its ultimoSeq, to zero: there is nothing yet */
     Dispositivo::Espejo *e = new Dispositivo::Espejo;
     e->de = (uint8_t *)mapa, e->a = d->shm;
-    e->huecos = ODVK_PROF_HUECOS, e->tamHueco = hueco, e->hudInicio = hudInicio, e->hudTamHueco = hudHueco;
+    e->huecos = slots, e->tamHueco = hueco, e->hudInicio = hudInicio, e->hudTamHueco = hudHueco;
     e->hilo = std::thread(hiloEspejo, e);
     d->espejo = e;
     return nullptr;
@@ -1257,8 +1400,9 @@ bool crearCompartida(Dispositivo *d, const Imagen &im) {
   d->shmCreada = ahora();
   std::atomic_thread_fence(std::memory_order_release);
   c->magia = ODVK_PROF_MAGIA;   /* the last one: with it the viewer can read */
-  anota("[compartir] %s lista: %ux%u %s, %u huecos de %llu bytes (%.1f MB)", nombre.c_str(), im.w, im.h,
-        formato(im.formato).c_str(), ODVK_PROF_HUECOS, (unsigned long long)hueco, total / 1048576.0);
+  anota("[compartir] %s ready: %ux%u %s, %u slots of %llu bytes (%.1f MB)", nombre.c_str(), im.w, im.h,
+        formato(im.formato).c_str(), slots, (unsigned long long)hueco, total / 1048576.0);
+  anota("[share] depth ring: %u slots of %.1f MB", slots, hueco / 1048576.0);
   return true;
 }
 
@@ -1283,14 +1427,14 @@ std::string guardApp() {
 bool guardActive() {
   static const bool s = [] {
     const char *e = std::getenv("SPATIALHUB_SMOKE");
-    return !(e && e[0] == '0');
+    return !(e && e[0] == '0') && !bridgeOnly();
   }();
   return s;
 }
 /* (3.0.56) Smoke's timeline of the game session (crash_timeline.h): only under `spatialhub game` (SPATIALHUB_GAME_SESSION), a few
    lines per game. A game in a loop cannot flood it: at most kTimelineSwapchains swapchains are noted, and the file has its cap */
 const std::string &timelineSession() {
-  static const std::string s = crashline::session();
+  static const std::string s = bridgeOnly() ? std::string() : crashline::session();
   return s;
 }
 void timeline(const char *kind, const std::string &text) {
@@ -1480,7 +1624,7 @@ void grabarCompartida(Dispositivo *d, VkCommandBuffer cb, VkImage img, const Ima
   marcarLectura(d, img);
   const OdvkProfCabecera *c = (const OdvkProfCabecera *)d->shm;
   const uint64_t seq = ++d->seq;
-  const uint64_t hueco = odvkHueco(c, seq % ODVK_PROF_HUECOS);
+  const uint64_t hueco = odvkHueco(c, seq % d->profHuecos);   /* (3.5.6) the ring's own length; the stage below keeps three */
   VkMemoryBarrier mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
   auto paso = [&](VkPipelineStageFlags de, VkAccessFlags acDe) {
     mb.srcAccessMask = acDe;
@@ -1784,7 +1928,9 @@ void copiaPorUso(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri) 
   d->usoCopiadaEn = d->presentes;
   d->tUso = ahora();   /* (v1.18) it has it ready: DLSS's way keeps quiet */
   const long antes = d->copias;
+  const uint64_t beforeSeq = d->seq;
   compartir(d, cb, source, it->second, layout);
+  if (d->shm && d->seq != beforeSeq) depth_timeline::recorded(d->shm, d->presentes, d->seq, 1);
   if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->origen = 1;   /* the viewer says where it comes from */
   if (d->copias != antes && d->usoCopias++ == 0)
     anota("[uso] primera copia: antes de la limpieza, en el diseno %d · %d pasadas y %d limpiezas en el cuadro anterior",
@@ -1809,7 +1955,7 @@ void copiaPorUso(Dispositivo *d, VkCommandBuffer cb, const VkRenderingInfo *ri) 
 bool nombresActivo() {
   static const bool s = [] {
     const char *e = std::getenv("ODYSSEYVK_CAPA_NOMBRES");
-    return e && e[0] == '1';
+    return e && e[0] == '1' && !bridgeOnly();
   }();
   return s;
 }
@@ -2290,7 +2436,11 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
       anota("[extra] lanzamiento %ld · %zu extra:%s", d->lanzamientos, li->extraCount, crudo.c_str());
       for (size_t i = 0; i < li->extraCount && i < 2; i++) {
         const uintptr_t v = (uintptr_t)li->pExtras[i];
-        if (v > 0x10000 && v < 0x7fffffffffffull && (v % 8) == 0) {
+        if (v > 0x10000 &&
+#if UINTPTR_MAX > UINT32_MAX
+            v < 0x7fffffffffffull &&
+#endif
+            (v % 8) == 0) {
           const uint32_t *w = (const uint32_t *)li->pExtras[i];
           std::string hex;
           for (int k = 0; k < 16; k++) {
@@ -2343,7 +2493,9 @@ VKAPI_ATTR void VKAPI_CALL CmdCuLaunchKernelNVX(VkCommandBuffer cb, const VkCuLa
     if (d->neural) neuralGather(d, li, elegida, imElegida, &neural);
     /* (3.0.54) Smoke leaves the plugin's hook alone (feature_guard.h, «debe excluirlo»): the plugin has its own watchdog */
     if (elegida != VK_NULL_HANDLE && dlssComparte(d)) {
+      const uint64_t beforeSeq = d->seq;
       compartir(d, cb, elegida, imElegida);
+      if (d->shm && d->seq != beforeSeq) depth_timeline::recorded(d->shm, d->presentes, d->seq, 0);
       if (d->shm) ((volatile OdvkProfCabecera *)d->shm)->origen = 0;
     }
     if (prof != VK_NULL_HANDLE) {
@@ -2444,12 +2596,22 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
     std::lock_guard<std::mutex> g(g_mx);
     Dispositivo::Swap &w = d->swaps[*sw];
     w.fmt = ci->imageFormat, w.ext = ci->imageExtent, w.copiable = copiable;
+    w.bridged = false;   /* (3.5.6) set below once the bridge says it takes it */
+    if (presentMapWanted()) {   /* (3.5.6) oldSwapchain carries the count on, as in Neural Forge */
+      const auto old = ci->oldSwapchain ? d->swaps.find(ci->oldSwapchain) : d->swaps.end();
+      w.line = shLineageForNew(old != d->swaps.end() && old->first != *sw ? &old->second.line : nullptr, &g_lineEpochs);
+    }
     /* phase 3c: the output size, the HUD's */
     d->salidaW = ci->imageExtent.width, d->salidaH = ci->imageExtent.height;
     anota("[cadena] de presentacion %ux%u %s%s", ci->imageExtent.width, ci->imageExtent.height,
           formato(ci->imageFormat).c_str(), sonda() && !copiable ? " (no se puede copiar)" : "");
   }
-  if (r == VK_SUCCESS && d->direct) directCreated(d, *sw, ci, c.presentMode, directo, directoPorque);   /* (3.2.34) */
+  if (r == VK_SUCCESS && d->direct && directCreated(d, *sw, ci, c.presentMode, directo, directoPorque) &&   /* (3.2.34) */
+      presentMapWanted()) {   /* (3.5.6) its presents do not reach Neural Forge: not counted (publishPresents) */
+    std::lock_guard<std::mutex> g(g_mx);
+    const auto it = d->swaps.find(*sw);
+    if (it != d->swaps.end()) it->second.bridged = true;
+  }
   if (r == VK_SUCCESS && g_timelineSwapchains.fetch_add(1) < kTimelineSwapchains) {   /* (3.0.56) */
     static const char *kModes[] = {"IMMEDIATE", "MAILBOX", "FIFO", "FIFO_RELAXED"};
     const int m = (int)c.presentMode;
@@ -2712,8 +2874,7 @@ VkResult presentarCapturando(Dispositivo *d, VkQueue q, const VkPresentInfoKHR *
   limpiar();
   return r;
 }
-/* (v1.27) THE GAME'S FPS LIMIT: ODYSSEYVK_FPS=<n> (Integraciones → «Límite de FPS»; set by the Steam line and by `odysseyvk
-   juego` on launching). Rodolfo: «si quiero un refresh rate limitado, que se autoajusten para que no se conflictuen y no
+/* (v1.27) THE GAME'S FPS LIMIT: ODYSSEYVK_FPS=<n> (Integraciones → «Límite de FPS»; set by the Steam line and by `spatialhub game` on launching). Rodolfo: «si quiero un refresh rate limitado, que se autoajusten para que no se conflictuen y no
    causen los tirones». It goes HERE, on top of MAKO and gamescope, because it is the only place where it clashes with
    neither. MEASURED on 29 Nov with vkcube inside gamescope at 75 Hz: `gamescope --framerate-limit 50` does not limit the
    game (75 frames with FIFO, 21,500 without it: it goes without gamescope's WSI layer), and what limits the output below
@@ -2746,7 +2907,20 @@ void limitarFps() {
   }
 }
 
+/* (4.0) bridge only: the frame goes to the viewer or down to the window, and nothing is limited, counted or measured */
+VkResult bridgePresent(VkQueue q, const VkPresentInfoKHR *pi) {
+  Dispositivo *d;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    d = dispositivo(q);
+  }
+  VkResult r = VK_SUCCESS;
+  if (d->direct && directPresent(d, q, pi, &r)) return r;
+  return d->present(q, pi);
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR *pi) {
+  if (bridgeOnly()) return bridgePresent(q, pi);
   limitarFps();
   /* (v1.27) in FIFO: the mode changes this present brings (back as they were on leaving, whichever way it leaves) */
   struct ModosDeVuelta {
@@ -2790,6 +2964,8 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
     std::lock_guard<std::mutex> g(g_mx);
     d = dispositivo(q);
     d->presentes++;
+    if (d->shm && pi->swapchainCount == 1) depth_timeline::present(d->shm, d->presentes, monotonoNs());
+    if (presentMapWanted()) publishPresents(d, pi);   /* (3.5.6) present_map.h */
     if (modoUso() != 0) elegirPorUso(d);   /* (v1.18) the depth by use */
     uint64_t reflexSignal = 0, frames = 0, renderWork = 0;
     if ((d->hasReflexMode || d->hasReflexFrames) && pi->swapchainCount == 1) {
@@ -2849,7 +3025,12 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue q, const VkPresentInfoKHR
   if (d->neural) neuralPresent(d, d->presentes);
   if (d->direct) {   /* (3.2.34) the layer's own swapchains: the frame goes to the viewer, not to the window */
     VkResult rd = VK_SUCCESS;
-    if (directPresent(d, q, pi, &rd)) {
+    std::vector<VkSwapchainKHR> wentDown;
+    if (directPresent(d, q, pi, &rd, presentMapWanted() ? &wentDown : nullptr)) {
+      if (!wentDown.empty()) {   /* (3.5.6) the window's first frame did reach Neural Forge: counted as it counts it */
+        std::lock_guard<std::mutex> g(g_mx);
+        publishWentDown(d, wentDown);
+      }
       /* (3.2.38) a lost card is noted here too, as below */
       if (rd == VK_ERROR_DEVICE_LOST && !d->timelineLost) d->timelineLost = true, timeline("device-lost", "vkQueuePresentKHR");
       if (rd == VK_ERROR_DEVICE_LOST && guardActive()) guardDeviceLost(d);
@@ -3309,7 +3490,7 @@ VKAPI_ATTR void VKAPI_CALL CmdBeginRenderPass2KHR(VkCommandBuffer cb, const VkRe
 bool modoPrueba() {
   static const bool p = [] {
     const char *e = std::getenv("ODYSSEYVK_CAPA_PRUEBA");
-    return e && e[0] == '1';
+    return e && e[0] == '1' && !bridgeOnly();
   }();
   return p;
 }
@@ -3386,6 +3567,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
     d = dispositivo(device);
     g_dev.erase(llave(device));
     g_generacion.fetch_add(1);   /* the drawings' per-thread cache pointed to this one */
+    presentMapClose(d);          /* (3.5.6) */
     anota("[dispositivo] cerrado · numeros pedidos %ld · lanzamientos %ld · con profundidad %ld", d->pedidos,
           d->lanzamientos, d->conProfundidad);
   }
@@ -3467,7 +3649,9 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice fisico, const VkDev
   const bool wantsReflex = std::any_of(exts.begin(), exts.end(), [](const char *name) { return !std::strcmp(name, "VK_NV_low_latency2"); });
   const std::string devicePci = (!inerte() && (guardActive() || wantsReflex)) || (desktop && *desktop) || (display && *display) ? physicalDevicePci(inst, fisico) : std::string();
   if (direct && !directOnDesktopCard(devicePci, desktop)) directRequestQueue(inst, fisico, c2, directo);
-  if (!inerte()) {   /* (v1.18) with anticheat, the device exactly as the game asked for it */
+  /* (v1.18) with anticheat, the device exactly as the game asked for it; (4.0) and in for the frames alone, unless the path goes
+     on this device: then with the shared memory the card writes them into, and the queue asked for above */
+  if (!inerte() && (!bridgeOnly() || directo.asked)) {
     uint32_t n = 0;
     std::vector<VkExtensionProperties> todas;
     if (inst->enumExt && inst->enumExt(fisico, nullptr, &n, nullptr) == VK_SUCCESS) {
@@ -3710,6 +3894,12 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *ci, co
   else if (inerte() && !processRole().helper)
     anota("[anticheat] este juego lleva %s: la capa se queda inerte (no engancha nada ni comparte la profundidad); el 3D usa la de la red",
           anticheatDelJuego().c_str());
+  static bool bridgeSaid = false;   /* under g_mx */
+  if (bridgeOnly() && !inerte() && !bridgeSaid)   /* (4.0) said once per process */
+    bridgeSaid = true, anota(directArmed() ? "[bridge] the layer is off for this game and was loaded for its frames alone (%s=1): they go straight to the "
+                                             "viewer while it asks for them; no depth, no HUD mask, no neural plugin, no frame limit, no frame count"
+                                           : "[bridge] loaded for the frames alone (%s=1) and the direct frames are not armed: nothing is hooked",
+                             SH_DIRECT_BRIDGE_ENV);
   if (nombresActivo()) {   /* (v1.18) the names probe: without VK_EXT_debug_utils on none can arrive */
     bool con = false;
     for (uint32_t i = 0; i < ci->enabledExtensionCount; i++)
@@ -3739,6 +3929,23 @@ PFN_vkVoidFunction gancho(const char *n) {
 #define G(nombre, fn) if (!std::strcmp(n, nombre)) return (PFN_vkVoidFunction)&fn
   if (inerte()) {   /* (v1.18) with anticheat: only release what was noted when closing the device; the rest, to the one below */
     G("vkDestroyDevice", DestroyDevice);
+    return nullptr;
+  }
+  if (bridgeOnly()) {   /* (4.0) only what names a swapchain's images, for the frames straight to the viewer (see «bridge only») */
+    G("vkDestroyDevice", DestroyDevice);
+    if (!directArmed()) return nullptr;
+    G("vkCreateSwapchainKHR", CreateSwapchainKHR);
+    G("vkGetSwapchainImagesKHR", GetSwapchainImagesKHR);
+    G("vkDestroySwapchainKHR", DestroySwapchainKHR);
+    G("vkAcquireNextImageKHR", AcquireNextImageKHR);
+    G("vkAcquireNextImage2KHR", AcquireNextImage2KHR);
+    G("vkReleaseSwapchainImagesEXT", ReleaseSwapchainImagesEXT);
+    G("vkReleaseSwapchainImagesKHR", ReleaseSwapchainImagesEXT);
+    G("vkWaitForPresentKHR", WaitForPresentKHR);
+#ifdef VK_KHR_present_wait2
+    G("vkWaitForPresent2KHR", WaitForPresent2KHR);
+#endif
+    G("vkQueuePresentKHR", QueuePresentKHR);
     return nullptr;
   }
   /* (2.6.31) the neural plugin's own hooks, only with it in: the game's compute state and where its command buffers are */
@@ -3776,6 +3983,10 @@ PFN_vkVoidFunction gancho(const char *n) {
 #endif
   G("vkDestroySwapchainKHR", DestroySwapchainKHR);
   if (fifoForzado()) G("vkCreateSwapchainKHR", CreateSwapchainKHR);   /* (v1.27) */
+  if (presentMapWanted()) {   /* (3.5.6) each present's lineage count for Neural Forge's finished frames (present_map.h) */
+    G("vkCreateSwapchainKHR", CreateSwapchainKHR);
+    G("vkQueuePresentKHR", QueuePresentKHR);
+  }
   if (directArmed()) {   /* (3.2.34) the frames straight to the viewer: everything that names a swapchain's images */
     G("vkCreateSwapchainKHR", CreateSwapchainKHR);
     G("vkGetSwapchainImagesKHR", GetSwapchainImagesKHR);
@@ -3819,7 +4030,7 @@ PFN_vkVoidFunction gancho(const char *n) {
 }
 /* NVX's only if the device below has them: otherwise, returning them would make one believe they exist */
 PFN_vkVoidFunction ganchoNvx(const char *n) {
-  if (inerte()) return nullptr;   /* (v1.18) */
+  if (inerte() || bridgeOnly()) return nullptr;   /* (v1.18) with anticheat; (4.0) or in for the frames alone */
   if (!std::strcmp(n, "vkGetImageViewHandleNVX")) return (PFN_vkVoidFunction)&GetImageViewHandleNVX;
   if (!std::strcmp(n, "vkGetImageViewHandle64NVX")) return (PFN_vkVoidFunction)&GetImageViewHandle64NVX;
   if (!std::strcmp(n, "vkCmdCuLaunchKernelNVX")) return (PFN_vkVoidFunction)&CmdCuLaunchKernelNVX;
@@ -4137,6 +4348,7 @@ static void arreglarGamescope() {
   static bool mirado = false;
   if (mirado) return;
   mirado = true;
+  if (bridgeOnly()) return;   /* (4.0) in for the frames alone: the game's variables stay as its line and the launcher left them */
   const char *g = std::getenv("GAMESCOPE_WAYLAND_DISPLAY");
   if (const char *q = std::getenv("ODYSSEYVK_GAMESCOPE_WSI"); q && q[0] == '1') return;
   if (!(g && *g)) {

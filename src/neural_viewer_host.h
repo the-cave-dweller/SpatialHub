@@ -110,7 +110,7 @@ inline constexpr const char *kHistory[3] = {"0", "1", "still"};
 
 /* what the panel writes the first time a page is switched on: the network on half the picture (a 4K frame at full size
    costs several frames of the screen), and for the desktop a history that stays in place, where almost nothing moves */
-inline Settings starting(int content, bool reuseEdits = false) {
+inline Settings starting(int content, bool reuseEdits) {
   Settings s;
   s.modelResolution = 0.5f;
   s.reuseEdits = reuseEdits;
@@ -121,10 +121,12 @@ inline Settings starting(int content, bool reuseEdits = false) {
   return s;
 }
 
+inline Settings starting(int content) { return starting(content, content == Video); }
+
 /* (2.7.5) the first settings on a screen other than the 3D monitor (the CRT, a second monitor) of w x h: the largest of the
    network's sizes whose picture stays near 1.2 Mpx, about 7 ms on the RTX 5080, so that the pass fits a 75 Hz refresh (13.3 ms)
-   with room for the rest of the frame. Measured on the 4090: 3.7 Mpx 13.5 ms (COORDINACION-IA, hito 2) */
-inline Settings startingOn(int content, int w, int h, bool reuseEdits = false) {
+   with room for the rest of the frame. A 3.7 Mpx pass took 13.5 ms on the RTX 4090. */
+inline Settings startingOn(int content, int w, int h, bool reuseEdits) {
   Settings s = starting(content, reuseEdits);
   if (w <= 0 || h <= 0) return s;
   for (float r : neuralown::kResolutions)
@@ -135,6 +137,8 @@ inline Settings startingOn(int content, int w, int h, bool reuseEdits = false) {
   if ((double)w * s.modelResolution * (double)h * s.modelResolution > 1.2e6) s.modelResolution = neuralown::kResolutions[4];
   return s;
 }
+
+inline Settings startingOn(int content, int w, int h) { return startingOn(content, w, h, content == Video); }
 
 inline void take(Settings &s, const neuralown::Lines &lines) {
   for (const auto &[k, v] : lines) {
@@ -181,6 +185,9 @@ inline neuralown::Lines linesOf(const std::string &text, const std::string &sect
   int follow = -1;
   const std::vector<neuralown::Section> all = neuralown::sections(text);
   const std::string screen = screenOf(section), base = baseOf(section);
+  // Apply the same default to the panel, first toggle and the module. A saved
+  // video or monitor choice overrides it, even before the page is enabled.
+  if (base == kSections[Video]) out.emplace_back(kReuseEditsKey, "1");
   const bool game = base.rfind("viewer:", 0) == 0;
   if (own) *own = false;
   /* (2.7.5) another screen: first the 3D monitor's look, without its switch */
@@ -245,18 +252,35 @@ inline bool needsFaceDetection(const neuralown::Lines &lines) {
 }
 
 /* The viewer owns the cache and contrast preferences. */
+// Keep one network shape through multiplier changes. The 4K/165 Hz
+// viewer measured 13 ms for a 2561x1441 pass, vs 6.06 ms per refresh.
+// Limit only the model's working image. Never resize the capture, depth,
+// stereo output or saved settings. Quantize down for stable allocations.
+inline float videoModelLimit(int w, int h, double hz) {
+  if (w < 1 || h < 1 || !(hz >= 140.0) || double(w) * h < 6.0e6) return 1.0f;
+  // At 165 Hz the 720p network took ~5.4 ms of a 6.06 ms refresh
+  // on capture turns, before interpolation and presentation. Keep the
+  // model shape stable through selector changes (960x540 for UHD/165).
+  const double pixels = std::min(1.0e6, 1.5e8 / hz);
+  return std::clamp(float(std::floor(12.0 * std::sqrt(pixels / (double(w) * h))) / 12.0), 0.25f, 1.0f);
+}
+
 inline std::string moduleLines(const std::string &text, const std::string &section, const std::string &aside = std::string(),
-                               bool contrastSupported = false, bool *depthFoveation = nullptr, int wideFollow = -1) {
-  auto lines = neuralfovea::screenDefaults(wideFollow);
+                               bool contrastSupported = false, bool *depthFoveation = nullptr, int wideFollow = -1,
+                               float videoLimit = 1.0f) {
+  auto lines = neuralfovea::screenDefaults(wideFollow < 0 ? -1 : int(neuralfovea::Depth));
   const auto saved = linesOf(text, section);
   lines.insert(lines.end(), saved.begin(), saved.end());
   std::string out;
+  const bool limit = videoLimit < 1.0f && parse(text, section).modelResolution > videoLimit;
   bool reuseEdits = false, contrast = false;
   for (const auto &[k, v] : lines) {
+    if (limit && k == "model_resolution") continue;
     if (k == kReuseEditsKey) reuseEdits = v == "1";
     else if (k == kContrastKey) contrast = v == "1";
     else if (!moduleIntervalKey(k) && k != "aside" && !neuralcompare::oldLookKey(k)) out += k + " = " + v + "\n";
   }
+  if (limit) out += "model_resolution = " + std::to_string(videoLimit) + "\n";
   out += "foveated_faces = 1\n";
   out += moduleIntervalLine(reuseEdits);
   const bool needsDepth = usesDepthFoveation(lines);
@@ -270,7 +294,7 @@ inline std::string moduleLines(const std::string &text, const std::string &secti
 inline std::string handoffModuleLines(const std::string &text, const std::string &app, const std::string &monitor,
                                       const Settings &viewer, const std::string &aside, bool contrastSupported, bool *depthFoveation = nullptr, int wideFollow = -1) {
   const auto all = neuralown::sections(text);
-  auto look = neuralfovea::screenDefaults(wideFollow);
+  auto look = neuralfovea::screenDefaults(wideFollow < 0 ? -1 : int(neuralfovea::Depth));
   std::string out = "enabled = 1\nhistory = flow\n";
   for (const auto &[k,v] : look) out += k + " = " + v + "\n";
   int follow = -1;
@@ -474,6 +498,18 @@ inline bool versionAtLeast(const std::string &v, int major, int minor, int patch
   if (std::sscanf(v.c_str(), "%d.%d.%d", &a, &b, &c) < 2) return false;
   return a != major ? a > major : b != minor ? b > minor : c >= patch;
 }
+// The viewer identifies the physical output. A wide movie on a standard monitor
+// must not enable extra tracking. The in-game layer negotiates its own settings.
+inline bool configureWideFocus(std::string &lines, const std::string &version, int wideFollow, bool depth, bool area) {
+  int revision = 0;
+  if (!versionAtLeast(version, 0, 5, 30) &&
+      !(std::sscanf(version.c_str(), "0.5.29.%d", &revision) == 1 && revision >= 3)) return false;
+  const bool wide = depth && area && wideFollow >= 0;
+  const bool track = wide && wideFollow == neuralfovea::Head;
+  lines += track ? "foveated_wide_focus = head\n" : wide ? "foveated_wide_focus = center\n" : "foveated_wide_focus = off\n";
+  return track;
+}
+
 /* the installed module, or empty: SPATIALHUB_NEURAL_VIEWER names one outright (the tests) */
 inline std::string installedModule() {
   if (const char *e = std::getenv("SPATIALHUB_NEURAL_VIEWER"); e && e[0]) return ::access(e, R_OK) == 0 ? std::string(e) : std::string();
@@ -682,7 +718,7 @@ inline Status parseStatus(const std::string &text) {
 }
 /* the module of the viewer that runs now: the status file written last, if it is fresh (a viewer that closed leaves its file
    behind, with `closing = 1` or simply old). The module writes it at least once a second */
-inline Status statusNow(double fresh = 3.0) {
+inline Status statusNow(double fresh = 3.0, long onlyPid = 0) {
   Status best;
   const std::string dir = neuralswitch::stateDir();
   DIR *d = ::opendir(dir.c_str());
@@ -691,6 +727,7 @@ inline Status statusNow(double fresh = 3.0) {
   while (const dirent *e = ::readdir(d)) {
     const std::string name = e->d_name;
     if (name.rfind("neural-viewer-status-", 0) != 0 || name.find(".tmp") != std::string::npos) continue;
+    if (onlyPid > 0 && name != "neural-viewer-status-" + std::to_string(onlyPid)) continue;
     struct stat st {};
     const std::string path = dir + "/" + name;
     if (::stat(path.c_str(), &st) != 0) continue;
@@ -755,7 +792,16 @@ struct Claim {
   int content = -1;      /* Content, or -1 not known yet */
   bool wants = false;    /* the user's switch for what it shows, on that screen */
   double since = 0.0;    /* when it began showing that content, in seconds of the wall clock */
+  std::string viewerPci;  /* actual viewer device, which can differ from the output */
 };
+// A viewer can be open but idle, playing a movie, or serving a different game.
+// Only label the card as active when both the claim and a recent pass agree.
+inline bool activeGamePass(const Status &s, const Claim &claim, const std::string &app, const std::string &output) {
+  return !app.empty() && claim.app == app && claim.output == output && claim.content == Game && claim.wants &&
+         !claim.viewerPci.empty() && claim.pid == s.pid && s.found && s.capable && s.enabled && s.aside.empty() &&
+         (s.content == "game" || s.content == kSections[Game]) && s.network == "ready" && s.ran > 0 &&
+         s.age >= 0.0 && s.lastRan >= 0.0 && s.age + s.lastRan <= 3.0;
+}
 inline double wallSeconds() {
   return (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count() / 1000.0;
 }
@@ -765,7 +811,7 @@ inline std::string claimText(const Claim &c) {
   std::snprintf(since, sizeof since, "%.3f", c.since);
   return "pid = " + std::to_string(c.pid) + "\nscreen = " + c.screen + "\noutput = " + c.output + "\nname = " + c.name + "\napp = " + c.app +
          "\ncontent = " + (c.content >= 0 && c.content < 3 ? kSections[c.content] : "none") + "\nwants = " + (c.wants ? "1" : "0") +
-         "\nsince = " + since + "\n";
+         "\nsince = " + since + "\nviewer_pci = " + c.viewerPci + "\n";
 }
 inline Claim parseClaim(const std::string &text) {
   Claim c;
@@ -779,6 +825,7 @@ inline Claim parseClaim(const std::string &text) {
       else if (k == "content") c.content = v == kSections[Desktop] ? Desktop : v == kSections[Video] ? Video : v == kSections[Game] ? Game : -1;
       else if (k == "wants") c.wants = v == "1";
       else if (k == "since") c.since = std::atof(v.c_str());
+      else if (k == "viewer_pci") c.viewerPci = v;
     }
   return c;
 }

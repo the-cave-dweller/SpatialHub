@@ -105,9 +105,13 @@ std::string deJuego(const std::string &appid) {
   const std::string appinfo = integ::raizSteam() + "/appcache/appinfo.vdf";
   const std::string sAppinfo = sello(appinfo);
   const std::string s = sello(ruta) + "|" + sAppinfo;
-  std::lock_guard<std::mutex> g(g_mx);
-  if (const auto it = g_vistos.find(appid); it != g_vistos.end() && it->second.sello == s) return it->second.cual;
+  {
+    std::lock_guard<std::mutex> g(g_mx);
+    if (const auto it = g_vistos.find(appid); it != g_vistos.end() && it->second.sello == s) return it->second.cual;
+  }
+  // A background scan on a slow drive must not lock every other game's lookup.
   std::string cual = enCarpeta(carpetaDeJuego(appid));
+  std::lock_guard<std::mutex> g(g_mx);
   if (cual.empty() || cual == "anticheat") {
     if (g_vac.sello != sAppinfo) g_vac.sello = sAppinfo, g_vac.con = vacDeAppinfo(appinfo);
     if (g_vac.con.count((uint32_t)std::strtoul(appid.c_str(), nullptr, 10))) cual = "VAC";

@@ -80,7 +80,7 @@ public:
 
   /* ---- the viewer's thread ---- */
   bool reserve(VkSemaphore *signal);
-  uint64_t send(VkImage frame, int slot, const std::vector<float> &moments, const std::vector<VkImage> &rings);
+  uint64_t send(VkImage frame, int slot, const std::vector<float> &moments, const std::vector<VkImage> &rings, bool gameEdges = true);
   bool here(uint64_t ticket, size_t i);
   /* the pictures back from the other card go up to their ring images now (once a turn, whatever is shown) */
   void pump() {
@@ -102,6 +102,10 @@ public:
   /* every picture of the batch is back and uploaded (or was never coming) */
   bool batchDone(uint64_t ticket);
   Figures figures() const;
+  /* (3.6.30) how fast the picture moved between the last two real frames the other card analysed (the median of its coarse
+     flow, in widths per real frame: what the guard against fast motion goes by, game_motion.h), and in `measured` how many
+     have been measured since it was opened. < 0 before the first */
+  float speed(uint64_t *measured) const;
 
 private:
   enum class Stage { Free, Reserved, Queued, Working, Done, Lost };
@@ -128,6 +132,7 @@ private:
     uint64_t ticket = 0;
     int slot = 0;
     bool good = false;
+    bool gameEdges = false;
     std::vector<float> moments;
     std::vector<int> pictures;
     double began = 0.0;
@@ -177,4 +182,10 @@ private:
   VkCommandPool poolThere_ = VK_NULL_HANDLE;
   std::vector<VkCommandBuffer> cbsThere_;   /* [0] the frame up and the composing, then one read-back per picture */
   std::vector<VkFence> fencesThere_;
+  /* (3.6.30) the coarse flow of each analysis, read back there for its speed: a few kilobytes that do not cross */
+  WeftRemote::Buffer coarseThere_;
+  int coarseLevel_ = -1;
+  /* under mutex_ */
+  float speed_ = -1.0f;
+  uint64_t speeds_ = 0;
 };

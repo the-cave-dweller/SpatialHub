@@ -46,7 +46,10 @@ using Ajustes = std::map<std::string, std::string>;
      pantalla_completa cursor gs_otros                    (-w -h, -W -H; "" = not set), scale -S, -f, the cursor
      native                                               gamescope without upscaling and at the monitor's resolution: the
                                                           line says no size (see isNative)
-     opciones                                             after %command%: «--launcher-skip» */
+     opciones                                             after %command%: «--launcher-skip»
+     cpu_cores                                            (3.5.12) auto | cache | frequency | off: the game's CPU cores on
+                                                          a CPU with two L3 sizes, set by `spatialhub game` (cpu_placement.h);
+                                                          it adds nothing to the line */
 const std::vector<std::string> &claves();
 /* each key's default (everything off; gamescope, if set, at 2048x1536 over 3840x2160 stretched) */
 const Ajustes &deFabrica();
@@ -129,7 +132,9 @@ int runningEffectsInGame(const std::string &appid);
 inline constexpr const char *kEffectsLayerKey = ".effects_layer";
 inline constexpr const char *kEffectsConfigKey = ".effects_config";
 inline constexpr const char *kEffectsViewerOnlyKey = "efectos_solo_visor";
-// Per-game ReShade policy. An explicit 0 or 1 overrides detection. An empty setting restores detection.
+// Keep the original key for existing profiles. This policy covers all managed game layers.
+bool gameLayerKey(const std::string &key);
+// A per-game shield adds to platform detection. Clearing it restores detection.
 bool effectsViewerOnly(const Estado &e, const std::string &appid);
 bool managedEffectsConfig(const std::string &path);
 std::string rutaCapaEfectos(const std::string &appid);
@@ -224,6 +229,7 @@ bool steamCerradoDeVerdad();
    it is another one (before, it remade it whole: reading and parsing the ~100 KB of localconfig.vdf and walking /proc) */
 std::string firma();
 /* appid → its launch options (those that have none do not appear) */
+std::map<std::string, std::string> steamPlayHistory();
 bool leerSteam(std::map<std::string, std::string> &opciones, std::string *err = nullptr);
 /* writes those lines (appid → line) in localconfig.vdf with Steam closed: first it keeps a copy in
    ~/.local/state/odysseyvk/steam/ (the first of all stays for ever), writes apart and changes the file in one go, and
@@ -318,6 +324,20 @@ const std::vector<TarjetaJuego> &tarjetasParaJuego();
 std::string pciJuego();
 // The launch, the panel and the live switch share the same single-GPU policy.
 bool forgeUsesTwoCards(const Ajustes &settings, bool launchEnvironment = false);
+/* (3.5.6) NEURAL FORGE'S ROUTE (launch_decision.h, forgeRoute): with one GPU the old rules; with two, only the route where
+   Neural Forge 4.8 hands its finished frame to the viewer on the monitor's card. forgeUsesTwoCards is !forgeRoute().allowed,
+   so its callers keep their meaning. What only a launch knows (gamescope, its HDR, a generator in the game) comes in `facts`;
+   without them the settings say what they can. An empty `outputConnector` is the monitor chosen for games */
+struct ForgeLaunchFacts {
+  bool insideGamescope = false, hdrWanted = false, generatesInGame = false;
+};
+struct ForgeRoute : launchdecision::ForgeRoute {
+  std::string offloadGpu;   /* the monitor's card for NEURAL_FORGE_OFFLOAD_GPU, «10de:2c02@0000:02:00.0» */
+  std::string socket;       /* where the viewer listens for the finished frames (forge_sink_path.h) */
+  std::string outputName;   /* the monitor card's name, for the log */
+};
+ForgeRoute forgeRoute(const Ajustes &settings, bool launchEnvironment = false, const std::string &outputConnector = std::string(),
+                      const ForgeLaunchFacts *facts = nullptr);
 /* (2.6.20) the computer's cards as the Offload section counts them (offload.h): each one's link (the lesser of the card and
    its slot, like Secundaria's) and the speed it runs at as read now; the processor's own is among them, marked */
 std::vector<offload::Card> offloadCards();

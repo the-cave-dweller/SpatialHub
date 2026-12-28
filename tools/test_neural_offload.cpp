@@ -2,6 +2,7 @@
 // section's row (Ajustes, this machine's cards as /sys gives them), what choosing it writes, and the game page's own choice.
 // Run through tools/test_neural_offload.sh, which gives it a temporary home. NEURAL_OFFLOAD_RENDER=/path.png also paints Ajustes
 // (path-1.png, path-2.png… one per screenful) and the game page's row.
+#include "efectos.h"
 #include "glutil.h"
 #include "idioma.h"
 #include "integraciones.h"
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 
@@ -134,17 +136,86 @@ int main() {
     check(glPngSave(path.c_str(), width, height, rgba.data()), "save CPU render " + path);
   };
   fill();
-  if (has("plegar:offload-model")) {
-    check(has("offload_render") && !has("offload_neural"), "the main route is visible with the neural settings folded");
-    check(apply("plegar:offload-model", 0) && has("offload_neural"), "the neural card selector opens within Offload");
+  if (has("offload_game_effects")) {
+    check(has("offload_render") && has("offload_stage_analysis") && has("offload_stage_compose") && has("offload_stage_viewer"),
+          "the main routes are available without opening diagnostics");
+    check(row("offload_stage_analysis").tipo == Hud::ItemPanel::Opciones &&
+          row("offload_stage_analysis").opciones.size() == 3, "automatic or either GPU");
+    if (has("offload_neural"))
+      check(row("offload_neural").tipo == Hud::ItemPanel::Opciones, "installed neural renderer has direct controls");
+    const auto original = efectos::cargar({});
+    const auto originalState = integ::cargar();
+    const auto routing = fileText(offload::path());
+    const auto folder = std::filesystem::path(efectos::carpetaPropia()) / "Shaders";
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "Clarity.fx") << "float Exposure;\n";
+    std::ofstream(folder / "Focus.fx") << "texture SceneDepth : DEPTH;\n";
+    std::ofstream(folder / "Film.fx") << "float Grain;\n";
+    auto profile = original;
+    profile.lista = {{"Clarity", true, {{"Exposure", "0.5"}}, {}}, {"Focus", true, {}, {}}, {"Film", true, {}, {}}};
+    profile.puestos = true;
+    check(efectos::guardar({}, profile), "set up an ordered chain");
+    if (row("offload_render").opciones.size() > 1) check(apply("offload_render", 1), "choose the other GPU for the game");
+    fill();
+    if (row("offload_game_effects").estadosOpc.at(1) == 0) {
+      auto state = integ::cargar();
+      integ::fijar(state, "730390", "efectos_juego", "1");
+      check(integ::guardar(state), "keep a game override");
+      prefs::efectosDe("730390");
+      check(apply("offload_game_effects", 1) && row("offload_game_effects").elegido == 1, "game route for inherited effects");
+      check(apply("plegar:offload-shaders", 0) && has("offload_fx:Clarity"), "expand per-effect placement");
+      check(row("offload_fx:Clarity").estadosOpc.at(1) == 0 && row("offload_fx:Focus").estadosOpc.at(1) == 2 &&
+            row("offload_fx:Film").estadosOpc.at(1) == 2, "depth and order block only the incompatible choices");
+      check(apply("offload_fx:Clarity", 1), "move a single compatible effect");
+      check(!apply("offload_fx:Focus", 1) && error == idioma::tr("Este efecto requiere la profundidad del visor."), "depth stays in the viewer");
+      check(!apply("offload_fx:Film", 1) && !error.empty(), "a later effect cannot jump ahead of a viewer pass");
+      const auto saved = efectos::cargar({});
+      check(saved.lista.size() == 3 && saved.lista[0].route == efectos::EffectRoute::Game &&
+            saved.lista[0].valores == profile.lista[0].valores && saved.lista[1].route == efectos::EffectRoute::Inherit &&
+            saved.lista[2].route == efectos::EffectRoute::Inherit, "only the selected route changes");
+      check(fileText(offload::path()) == routing, "effect settings do not move the viewer or Weft");
+      if (const char *prefix = std::getenv("GPU_PLACEMENT_RENDER")) {
+        prefs::settingsSection("offload");
+        fill();
+        paint(std::string(prefix) + "-placement.png");
+      }
+      check(apply("plegar:offload-shaders", 0) && !has("offload_fx:Clarity"), "collapse placement");
+      check(apply("offload_game_effects", 0), "return to viewer by default");
+      check(integ::efectivo(integ::cargar(), "730390")["efectos_juego"] == "1", "preserve the game's own route");
+      std::puts("PASS individual GPU routes, game override, depth and chain order");
+    } else {
+      check(!apply("offload_game_effects", 1) && !error.empty(), "missing layer cannot be selected");
+    }
+    check(integ::guardar(originalState) && efectos::guardar({}, original), "restore test profiles");
+    prefs::efectosDe("*");
+    st.pestana = 5;
+    st.corrida = 0;
+    fill();
+    if (has("efx:tab")) apply("efx:tab", 0);
+    if (has("efx:pagina")) apply("efx:pagina", 1);
+    check(has("haz:puesto") && !row("haz:puesto").valor, "ShaderBeam starts off");
+    if (const char *prefix = std::getenv("GPU_PLACEMENT_RENDER")) paint(std::string(prefix) + "-off.png");
+    if (!row("haz:puesto").apagado) {
+      check(apply("haz:puesto", 0) && row("haz:auto").valor, "first enable selects automatic scan");
+      if (const char *prefix = std::getenv("GPU_PLACEMENT_RENDER")) paint(std::string(prefix) + "-auto.png");
+      if (!row("haz:auto").apagado) {
+        check(apply("haz:auto", 0) && !row("haz:auto").valor, "manual selection is saved");
+        check(apply("haz:puesto", 0) && apply("haz:puesto", 0) && !row("haz:auto").valor, "manual selection survives toggling");
+      }
+      check(efectos::guardar({}, original), "restore test timing");
+      std::puts("PASS ShaderBeam off, automatic on first use, timing survives toggles");
+    }
+    st.pestana = 3;
+    prefs::settingsSection("offload");
+    fill();
+  }
+  if (!has("offload_neural")) {
+    std::printf("test_neural_offload: this machine shows no Offload section with the plugin (one card, or the plugin not found): neural controls skipped\n");
+    return 0;
   }
   const std::string areaConflict = idioma::tr("Para usar la ida y vuelta, desactiva «Detalle donde miras» en este juego.");
   check(!apply("offload_neural", 2) && error == areaConflict, "the default area explains why the round trip is unavailable");
   check(apply("efx:nf:fov_on:", 0), "turn the area off through the available control");
-  if (!has("offload_neural")) {
-    std::printf("test_neural_offload: this machine shows no Offload section with the plugin (one card, or the plugin not found): arithmetic only\n");
-    return 0;
-  }
   Hud::ItemPanel &r = row("offload_neural");
   check(r.opciones.size() == 4 && r.ayudas.size() == 4, "four ways, each with its help");
   check(r.elegido == 0, "Automatic by default");
@@ -174,15 +245,18 @@ int main() {
   fill();
   check(apply("efx:tab", 1), "the neural rendering tab");
   // (3.0.6) SpatialHub's renderer needs our layer in the game (option_conflicts.h): refused without it, then the layer on
-  if (has("efx:nf:donde:730390")) {
-    check(!apply("efx:nf:donde:730390", 1) && error == idioma::tr("SpatialHub en el juego necesita su capa: enciende ODYSSEYVK=1 en las Integraciones de este juego"),
+  const bool local = has("efx:nf:donde_local:730390");
+  const std::string route = local ? "efx:nf:donde_local:730390" : "efx:nf:donde:730390";
+  if (has(route)) {
+    check(!apply(route, local ? 0 : 1) && error == idioma::tr("SpatialHub en el juego necesita su capa: enciende ODYSSEYVK=1 en las Integraciones de este juego"),
           "without our layer it is refused: " + error);
     integ::Estado e = integ::cargar();
     integ::fijar(e, "730390", "odysseyvk", "1");
     check(integ::guardar(e), "Raji's layer on");
     fill();
-    apply("efx:nf:donde:730390", 1);   // SpatialHub's renderer in the game, for Raji
+    apply(route, local ? 0 : 1);   // SpatialHub's renderer in the game, for Raji
   }
+  if (has("plegar:efx-nf-more") && !has("efx:nf:tarjeta:730390")) apply("plegar:efx-nf-more", 0);
   if (!has("efx:nf:tarjeta:730390")) {
     std::printf("test_neural_offload: the game page shows its card only with SpatialHub's renderer chosen for the game: not checked here\n");
     return 0;

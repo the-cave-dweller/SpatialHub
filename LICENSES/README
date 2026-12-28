@@ -1,18 +1,35 @@
-OdysseyVK / SpatialHub
+SpatialHub / OdysseyVK
 Copyright (C) 2026 the-cave-dweller
 
-From version 3.0.30 on, under the PolyForm Noncommercial License 1.0.0 (SPDX: PolyForm-Noncommercial-1.0.0; its text is
-../LICENSE, from https://polyformproject.org/licenses/noncommercial/1.0.0). Anybody may use it, share it and change it for
-any noncommercial purpose, keeping the licence's text or URL and the "Required Notice:" line of ../LICENSE with every copy.
-The author keeps all rights, including commercial use. For any other use, ask the author (https://github.com/the-cave-dweller).
-The author may take voluntary donations from whoever wants to help: that is not selling it, and the licence is the same for
-everybody.
+From 4.0, the author's own work in SpatialHub is offered under the SpatialHub
+Personal Use License 1.0 (LicenseRef-SpatialHub-Personal-1.0). See ../LICENSE.
+It is free of charge for personal, non-commercial use, and its section 3
+welcomes contributions. The author reserves commercial rights in that work. Requests for written permission
+may be directed to https://github.com/the-cave-dweller.
 
-The versions published before this one stay under the licence they were published with, for whoever has them: CC BY-NC-SA 4.0
-from 1.98 to 3.0.28, and MIT before 1.98.
+Releases before 4.0 retain the terms under which they were published.
+- From 3.0.30 up to 4.0, PolyForm Noncommercial License 1.0.0.
+  Keep the terms and Required Notice in PolyForm-Noncommercial-1.0.0.txt.
+- From 1.98 through 3.0.28, CC BY-NC-SA 4.0.
+- Before 1.98, MIT. See MIT-origins.txt.
+
+Noa3 retains copyright in their contributions. The following changes in the
+SpatialHub history remain under PolyForm Noncommercial 1.0.0, including
+where those changes are carried into 4.0 and later.
+- a078ed5949e1070ff4bd120dbd47af57337ce567  Return from head calibration
+- 1f2e7b4876634f2458ca91ffd8130cb37a8ce40c  Camera and tracking translations
+- cf2a719de176ae03fba9aa80405478347fb33321  Display selection per window
+- 7339aaf56d883c6c858284f1712ea1a34b632506  Preserve output when the display list is empty
+
+Noa3's earlier contributions received under MIT remain under MIT, as recorded
+in MIT-origins.txt. Other prior contributions retain their respective terms.
+The author cannot grant commercial rights in work belonging to others.
 
 What comes from others keeps its license and its notice, which are kept here and next to it:
 - The work this one began from, under MIT, and the contributions received under MIT: MIT-origins.txt.
+- assets/game-effects/ contains separate ReShade effects and headers. Clarity credits
+  Ioxa and AstrayFX. RGB Sharpening credits the ReShade community and CeeJay.dk.
+  ReShade.fxh carries the CC0-1.0 identifier. See the notices in the individual files.
 - third_party/ (each folder says it): the ReShade FX compiler, BSD-3-Clause.
 - modelos/ (modelos/LEEME.txt): the face models, YuNet (OpenCV, Apache-2.0) and MediaPipe's face mesh (Google, Apache-2.0).
 - The Barlow letters, SIL Open Font License 1.1: assets/fuentes/OFL-Barlow.txt.

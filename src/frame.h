@@ -14,6 +14,7 @@ struct GpuFrame {
   uint64_t modifier = 0;
   uint32_t fourcc = 0;
   bool dmabuf = false;
+  bool foreign = false; /* (3.5.14) drawn on another card than the one importing it (the compositor's) */
   bool valid() const { return fd >= 0 && w > 0 && h > 0 && fourcc != 0; }
 };
 

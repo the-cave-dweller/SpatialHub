@@ -96,7 +96,7 @@ the same halves. *Now* says what the running game is really doing. The model is 
 plugin: choose it in the first-run picker or in **Settings › Plugins**, or install it per user, without root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | SPATIALHUB_PLUGIN_HOST_QUERY=1 sh
 ```
 
 It runs the network before DLSS inside the game (*In the game · SpatialHub* under *Where it runs*) and on the finished
@@ -142,8 +142,9 @@ computer with a button to copy it; or turn on the 3D monitor before logging in.
 <p align="center"><img src="img/readme/new.svg" width="960" alt="Since 2.0: Full 3D mode, every store in one list, controller mode, and ultrawide"></p>
 
 Windows can sit in front of the glass, on it or behind it, and as you move your head the layers travel at different
-speeds. With **Gaze and head tilt**, the active window tilts with your posture. **Recenter head position** takes a new
-reading from the hub. The Plasma panel keeps its plane.
+speeds. With **Gaze and head tilt**, the active window tilts with your posture. The resting posture follows how you
+sit, so the tilt levels itself after you settle, and a look at another screen leaves it in place. **Recenter head
+position** takes a new reading from the hub at once. The Plasma panel keeps its plane.
 
 ### The depth debug view
 
@@ -233,6 +234,9 @@ hub, Effects, the debug view, the desktop and, in a Steam game, the Steam overla
 - **Desktop:** the wheel moves and resizes windows; Start toggles a window between maximized and its size.
 - **Video:** in YouTube the triggers skip back and forward.
 - **Game:** one View press stays in the game; two open the side guide and hand the controller to the hub.
+- **Windows in a Guesthouse VM:** with [vm-device-bridge](https://github.com/the-cave-dweller/vm-device-bridge), a separate
+  program, your controllers also play in the VM's games while its window is in front, and stay on Linux. The wheel then
+  has Windows' Xbox button, and the Gamepad tab the *Controllers in Windows* row.
 
 The **Gamepad** tab tests buttons, axes and rumble and saves your controls per mode. With *Interface animations* off in
 Settings, everything changes at once.

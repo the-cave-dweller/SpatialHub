@@ -122,6 +122,12 @@ inline bool shouldWarn(const Card &compositor, const std::string &displayPci) {
   return compositor.source == Source::Wayland && !compositor.pci.empty() && !displayPci.empty() && compositor.pci != displayPci;
 }
 
+/* (3.5.14) Whether the viewer treats a captured DMA-BUF frame as drawn on another card than its own (`viewerPci`), and so
+   does not import a modifier its Vulkan does not list (sourceFromDma). Only on the compositor's own word, as shouldWarn: a
+   boot_vga guess naming the wrong card would refuse frames NVIDIA imports fine on its own card. Without it the import is
+   tried, and twelve failures still send a real cross-card capture to memory */
+inline bool drawnElsewhere(const Card &compositor, const std::string &viewerPci) { return shouldWarn(compositor, viewerPci); }
+
 /* What the viewer leaves in its state (`captura_memoria`) when the capture fell back to memory, and how the hub reads it:
    «<reason> <compositor pci or -> <viewer pci or ->». Reasons: «other-card» (the compositor is on another card: its frames
    cannot be imported), «format» (the card cannot import this format) */

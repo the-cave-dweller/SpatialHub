@@ -63,6 +63,12 @@ public:
      MXAO the flag stayed on and the depth network kept running for nobody (34 ms per map, a third of a core and 16 % of its
      card) until the session closed */
   bool conProfundidad() const { return conProf_ && !cadena_.empty(); }
+  /* (3.6.32) for a second chain with the same settings: these, how many times they have been set, and whether what comes out
+     depends on when it runs */
+  const efectos::Ajustes &settings() const { return ajustes_; }
+  uint64_t settingsSerial() const { return settingsSerial_; }
+  bool changesWithTime() const;
+  bool readsDepth() const { return conProfundidad() && !skipUnusedDepth_; }   /* and not only names it, as ReShade.fxh does */
   /* for the log: what runs and what does not */
   std::string resumen() const;
 
@@ -125,6 +131,7 @@ private:
 
   VkDev *dev_ = nullptr;
   efectos::Ajustes ajustes_;
+  uint64_t settingsSerial_ = 0;
   std::vector<Efecto> cadena_;
   std::vector<efectos::Efecto> ajustesCadena_;   /* those of each effect of the chain, in order */
   Img a_, b_, prof_;

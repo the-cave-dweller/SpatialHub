@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <string>
 
 static int failures = 0;
@@ -67,6 +68,33 @@ static covered_depth::Settings settingsFromEnvironment() {
   return s;
 }
 
+// Compare both vertical passes with an independent clipped window,
+// including windows crossing the last full block into a shorter one.
+static bool windows() {
+  std::mt19937 random(918);
+  for (int h = 1; h <= 85; ++h) {
+    const int w = int(random() % 65) + 1;
+    std::vector<uint8_t> input(size_t(h)*w), prefix(input.size()), suffix(input.size());
+    for (auto &v : input) v = uint8_t(random());
+    for (int r : {1, 2, 4, 9, h/3, h, h+1}) {
+      auto lo = input, hi = input;
+      covered_depth::detail::vertical<true>(lo, prefix, suffix, w, h, r);
+      covered_depth::detail::vertical<false>(hi, prefix, suffix, w, h, r);
+      for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+          uint8_t low = 255, high = 0;
+          for (int k = std::max(0, y-r); k <= std::min(h-1, y+r); ++k) {
+            low = std::min(low, input[size_t(k)*w+x]);
+            high = std::max(high, input[size_t(k)*w+x]);
+          }
+          if (lo[size_t(y)*w+x] != low || hi[size_t(y)*w+x] != high) return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
 int main(int argc, char **argv) {
   if (argc >= 3) {
     std::vector<uint8_t> map, rgb, guide;
@@ -105,6 +133,17 @@ int main(int argc, char **argv) {
       }
     }
     return 0;
+  }
+  check(windows(), "both extrema agree with clipped reference windows");
+  {
+    covered_depth::Memory memory;
+    Scene s = scene(false, true);
+    covered_depth::flattenHidden(s.map, s.side, s.guide.data(), 4, {}, &memory);
+    const bool started = *std::max_element(memory.weight.begin(), memory.weight.end()) > 0.0f;
+    std::fill(s.map.begin(), s.map.end(), 50);
+    covered_depth::flattenHidden(s.map, s.side, s.guide.data(), 4, {}, &memory);
+    check(started && *std::max_element(memory.weight.begin(), memory.weight.end()) == 0.0f,
+          "a flat frame still decays the last card");
   }
   {
     Scene s = scene(true, false);

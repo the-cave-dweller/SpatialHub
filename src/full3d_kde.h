@@ -2,7 +2,7 @@
 
    Rodolfo: «enable deslizar hacia atras by default on kde while the 3d mode is active, and set my current animation speed, you can revert it
    once off», and then «baje la animacion, esta mejor esta velocidad». KWin's «Slide back» effect (a window that is raised slides over the
-   others instead of jumping in front) and half the normal animation speed by default. KDE settings changed in Full 3D are kept as
+   others instead of jumping in front) and the last speed before Instant by default. KDE settings changed in Full 3D are kept as
    Full 3D preferences. The previous desktop values are restored when the mode ends, including after a service restart.
    Handing the screen to a game is part of the same Full 3D session. */
 #pragma once

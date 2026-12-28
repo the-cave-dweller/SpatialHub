@@ -81,6 +81,12 @@ int main() {
     const ssize_t n = ::recv(conn, b, sizeof b - 1, MSG_DONTWAIT);
     return n > 0 ? std::string(b, (size_t)n) : std::string();
   };
+  link.layout(pad::Family::DualSense);
+  check(heard() == "layout dualsense", "the keyboard receives the active controller layout");
+  link.layout(pad::Family::DualSense);
+  check(heard().empty(), "a steady controller does not keep waking the input method");
+  link.layout(pad::Family::Xbox);
+  check(heard() == "layout xbox", "switching to a generic pad restores Xbox prompts");
   link.show();
   check(heard() == "show", "A on a field: «show»");
   link.showIfLead();

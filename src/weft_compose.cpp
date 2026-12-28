@@ -1,6 +1,8 @@
 /* weft_compose.cpp — see weft_compose.h */
 #include "weft_compose.h"
 
+#include "game_motion.h"
+
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -139,6 +141,7 @@ void WeftCompose::close(bool deviceAlive) {
   failure_.clear(), cardName_.clear();
   sequence_ = tickets_ = lastQueued_ = 0, lastSlot_ = -1, reserved_ = -1;
   figures_ = Figures{};
+  speed_ = -1.0f, speeds_ = 0;
 }
 
 bool WeftCompose::failed(std::string *why) {
@@ -155,6 +158,11 @@ std::string WeftCompose::cardName() const {
 WeftCompose::Figures WeftCompose::figures() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return figures_;
+}
+float WeftCompose::speed(uint64_t *measured) const {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (measured) *measured = speeds_;
+  return speed_;
 }
 
 /* ---- the viewer's thread ---- */
@@ -173,7 +181,7 @@ bool WeftCompose::reserve(VkSemaphore *signal) {
   return false;
 }
 
-uint64_t WeftCompose::send(VkImage frame, int slot, const std::vector<float> &moments, const std::vector<VkImage> &rings) {
+uint64_t WeftCompose::send(VkImage frame, int slot, const std::vector<float> &moments, const std::vector<VkImage> &rings, bool gameEdges) {
   const uint64_t sequence = ++sequence_;
   if (!here_ || frame == VK_NULL_HANDLE || reserved_ < 0) return 0;
   slot &= 1;
@@ -216,6 +224,7 @@ uint64_t WeftCompose::send(VkImage frame, int slot, const std::vector<float> &mo
       job.pictures.push_back(free), job.moments.push_back(moments[i]);
     }
   }
+  job.gameEdges = gameEdges;
   job.stage = Stage::Queued, job.ticket = ticket, job.slot = slot, job.good = good, job.began = seconds();
   queue_.push_back((int)(&job - jobs_));
   wake_.notify_one();
@@ -318,6 +327,14 @@ bool WeftCompose::openThere(std::string *err) {
   Weft::Options options = options_;
   options.analysisOnly = false;
   if (!weftThere_.init(there_.phys(), d, w_, h_, views, most_, options, err)) return false;
+  /* (3.6.30) the coarse flow's read-back, for the speed the guard against fast motion goes by. Without it Weft composes the
+     same and the speed is not known */
+  coarseLevel_ = weftThere_.coarseLevel();
+  if (const VkDeviceSize bytes = (VkDeviceSize)weftThere_.levelWidth(coarseLevel_) * (VkDeviceSize)weftThere_.levelHeight(coarseLevel_) * 8;
+      bytes == 0 || !WeftRemote::makeBuffer(there_, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT, coarseThere_, nullptr)) {
+    WeftRemote::dropBuffer(d, coarseThere_);
+    coarseLevel_ = -1;
+  }
   /* the display card's pages, taken by this card too: all of them or none (then a buffer of its own each and a copy) */
   shared_ = true;
   for (int i = 0; i < kJobs && shared_; i++)
@@ -370,6 +387,7 @@ void WeftCompose::closeThere() {
     weftThere_.destroy();
     for (Job &job : jobs_) WeftRemote::dropBuffer(d, job.frameThere);   /* over the display card's pages: those are not freed here */
     for (Picture &p : pictures_) WeftRemote::dropBuffer(d, p.there);
+    WeftRemote::dropBuffer(d, coarseThere_);
     for (Input &in : inputs_) {
       if (in.view) vkDestroyImageView(d, in.view, nullptr);
       if (in.image) vkDestroyImage(d, in.image, nullptr);
@@ -383,6 +401,7 @@ void WeftCompose::closeThere() {
   weftThere_.abandon();
   for (Job &job : jobs_) job.frameThere = WeftRemote::Buffer{};
   for (Picture &p : pictures_) p.there = WeftRemote::Buffer{};
+  coarseThere_ = WeftRemote::Buffer{}, coarseLevel_ = -1;
   cbsThere_.clear(), fencesThere_.clear(), poolThere_ = VK_NULL_HANDLE;
   there_.destroy();
 }
@@ -413,9 +432,21 @@ bool WeftCompose::work(Job &job, double *upMs) {
   vkCmdCopyBufferToImage(cb, job.frameThere.buffer, input, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
   const VkImageMemoryBarrier give = general(input, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &give);
-  weftThere_.recordAnalysis(cb, job.slot);
+  weftThere_.recordAnalysis(cb, job.slot, job.gameEdges);
+  /* (3.6.30) this pair's coarse flow, for its speed: only when the frame before went there too (the flow is of a pair) */
+  const bool measured = job.good && coarseLevel_ >= 0 && coarseThere_.buffer;
+  if (measured) {
+    const VkImage coarse = weftThere_.levelFlow(coarseLevel_);
+    const VkBufferImageCopy level = whole(weftThere_.levelWidth(coarseLevel_), weftThere_.levelHeight(coarseLevel_));
+    const VkImageMemoryBarrier t = general(coarse, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &t);
+    vkCmdCopyImageToBuffer(cb, coarse, VK_IMAGE_LAYOUT_GENERAL, coarseThere_.buffer, 1, &level);
+    toHost(cb, coarseThere_.buffer);
+    const VkImageMemoryBarrier g = general(coarse, VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &g);
+  }
   const size_t n = job.good ? job.pictures.size() : 0;
-  for (size_t i = 0; i < n; i++) weftThere_.recordGenerate(cb, job.slot, job.moments[i], (uint32_t)i);
+  for (size_t i = 0; i < n; i++) weftThere_.recordGenerate(cb, job.slot, job.moments[i], (uint32_t)i, job.gameEdges);
   if (!submit(d, there_.queue(), cb, fencesThere_[0])) return false;
   /* each picture in a submission of its own, so that the first one is back before the last is read */
   for (size_t i = 0; i < n; i++) {
@@ -440,7 +471,16 @@ bool WeftCompose::work(Job &job, double *upMs) {
     if (here_->copyQueue() != VK_NULL_HANDLE) pumpLocked();   /* its upload starts now, not at the viewer's next turn (only on a queue of ours alone) */
   }
   if (vkWaitForFences(d, 1, &fencesThere_[0], VK_TRUE, 2000000000ull) != VK_SUCCESS) return false;
+  float speed = -1.0f;
+  if (measured) {
+    const int lw = weftThere_.levelWidth(coarseLevel_), lh = weftThere_.levelHeight(coarseLevel_);
+    std::vector<float> flow((size_t)lw * lh * 4);
+    const uint16_t *half = (const uint16_t *)coarseThere_.mapped;
+    for (size_t i = 0; i < flow.size(); i++) flow[i] = gamemotion::halfToFloat(half[i]);
+    speed = gamemotion::speedOfFlow(flow.data(), lw, lh);
+  }
   std::lock_guard<std::mutex> lock(mutex_);
+  if (measured) speed_ = speed, speeds_++;
   for (size_t i = n; i < job.pictures.size(); i++) {   /* not good: none of them comes */
     Picture &p = pictures_[job.pictures[i]];
     p.state = p.wanted ? Pic::Lost : Pic::Free;

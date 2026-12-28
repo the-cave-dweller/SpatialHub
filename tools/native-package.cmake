@@ -29,7 +29,9 @@ set(CPACK_DEBIAN_PACKAGE_RELEASE 1)
 set(CPACK_DEBIAN_PACKAGE_SECTION video)
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
 set(CPACK_RPM_PACKAGE_RELEASE 1)
-set(CPACK_RPM_PACKAGE_LICENSE "PolyForm-Noncommercial-1.0.0")
+# lib/odysseyvk/desktop.sha256 records the staged binaries: rpmbuild must not strip or rewrite them.
+set(CPACK_RPM_SPEC_INSTALL_POST "/bin/true")
+set(CPACK_RPM_PACKAGE_LICENSE "LicenseRef-SpatialHub-Personal-1.0")
 
 if(SPATIALHUB_PACKAGE STREQUAL workshop)
   set(CPACK_PACKAGE_NAME spatialhub-workshop)
@@ -50,4 +52,10 @@ else()
   set(CPACK_RPM_PACKAGE_REQUIRES "curl, /usr/bin/ffmpeg, /usr/bin/pkexec, xdg-utils, zstd")
   # CPACK_RPM_PACKAGE_RECOMMENDS needs CMake 4.1; the spec tag works with every version.
   set(CPACK_RPM_SPEC_MORE_DEFINE "Recommends: mpv, ${SPATIALHUB_RECOMMENDED_PLUGINS_TEXT}")
+  # (3.6.28) ONNX Runtime is opened at run time (src/ort_runtime.h), so SHLIBDEPS and rpm's automatic requirements do not see
+  # it: package-native.sh names the package it came from where this was built. Without the 2D-to-3D converter, none.
+  if(DEFINED ENV{SPATIALHUB_ORT_PACKAGE} AND NOT "$ENV{SPATIALHUB_ORT_PACKAGE}" STREQUAL "")
+    string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", $ENV{SPATIALHUB_ORT_PACKAGE}")
+    string(APPEND CPACK_RPM_PACKAGE_REQUIRES ", $ENV{SPATIALHUB_ORT_PACKAGE}")
+  endif()
 endif()

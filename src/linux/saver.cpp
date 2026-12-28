@@ -681,6 +681,7 @@ int cmdSaver(int argc, char **argv) {
 /* ---- by themselves ---- */
 struct SaverKeeper::Impl {
   std::thread thread;
+  std::atomic<bool> suspended{false};
   std::atomic<bool> quit{false};
   std::function<std::vector<Screen>()> screens;
   std::function<bool(const std::string &)> busy;
@@ -703,7 +704,9 @@ void SaverKeeper::Impl::run() {
   while (!quit) {
     idle.step(150);
     const double t = clockNow();
-    if (t - lookedAt > 1.0) {
+    const bool paused = suspended.load();
+    if (paused) lookedAt = -10.0; // refresh immediately on return, including any monitor changes
+    if (!paused && t - lookedAt > 1.0) {
       lookedAt = t;
       const auto outputs = screens();
       chosen.clear();
@@ -733,7 +736,7 @@ void SaverKeeper::Impl::run() {
     }
     const bool locked = sessionLock.blocksPlayback();
     for (const auto &[connector, c] : chosen) {
-      const bool wanted = !locked && idle.idle(wait(c)) && !busy(connector);
+      const bool wanted = !paused && !locked && idle.idle(wait(c)) && !busy(connector);
       pid_t &p = out[connector];
       if (p > 0 && !alive(p)) p = 0;
       if (!wanted) tried[connector] = 0.0;
@@ -776,6 +779,7 @@ bool SaverKeeper::start(std::function<std::vector<Screen>()> screens, std::funct
   d->thread = std::thread([this] { d->run(); });
   return true;
 }
+void SaverKeeper::suspend(bool pause) { d->suspended.store(pause); }
 void SaverKeeper::stop() {
   d->quit = true;
   if (d->thread.joinable()) d->thread.join();

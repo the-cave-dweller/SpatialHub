@@ -5,6 +5,7 @@
 //   c++ -std=c++17 -O2 tools/test_neural_viewer.cpp -o /tmp/test_neural_viewer && /tmp/test_neural_viewer
 #include "../src/neural_viewer_host.h"
 #include "../src/frame_trace.h"
+#include "../src/weft_neural.h"
 
 #include <cmath>
 #include <cstdio>
@@ -122,6 +123,24 @@ int main() {
     const std::string lines = moduleLines(file, "viewer:730390", "ours:730390");
     const std::string standardArea = "foveated = 1\nfoveated_follow = depth\nfoveated_faces = 1\npass1_coverage = area\n";
     require(effectiveFields(lines) == effectiveFields(standardArea + "enabled = 1\nmodel_resolution = 0.5\nstyle = natural\nmodel = mine\nmodel_interval = 1\naside = ours:730390\n"), "the module's lines: " + lines);
+    {
+      std::string viewer = lines;
+      weftneural::applyModelScale(viewer, weftneural::modelScale(1920, 1080));
+      auto expected = effectiveFields(lines);
+      expected["model_resolution"] = "1.000000";
+      require(effectiveFields(viewer) == expected, "1080p uses the full model without changing look, passes or history");
+      const std::string saved = file + "[730390@wide]\nmodel_resolution = 0.667\npass2_scale = 0.5\n";
+      auto handoff = [&] { return handoffModuleLines(saved, "730390", "wide", raji, "", false); };
+      auto original = handoff();
+      auto runtime = original;
+      weftneural::applyModelScale(runtime, weftneural::modelScale(5120, 1440));
+      auto fields = effectiveFields(runtime);
+      require(std::abs(std::stod(fields["model_resolution"]) - 0.53033) < 1e-5 &&
+                  fields["pass2_scale"] == "0.5" && fields["history"] == "flow", "wide handoff and explicit second pass");
+      auto manual = handoff();
+      require(!weftneural::applyModelScale(manual, 0.f) && manual == original &&
+                  effectiveFields(manual).at("model_resolution") == "0.667", "manual restores the monitor override");
+    }
     require(effectiveFields(moduleLines("[desktop]\nenabled = 1\naside = forged\n", "desktop")) == effectiveFields(standardArea + "enabled = 1\nmodel_interval = 1\n"), "an `aside` in the file is not the viewer's word");
     {
       const std::string inherited = "[default]\nviewer_reuse_edits = 1\nmodel_interval = 4\n"
@@ -131,7 +150,7 @@ int main() {
       require(neuralown::writeWhole(inherited), "install a fixture in the temporary home");
       require(read("viewer:1091500").reuseEdits && !read("viewer:1091500@CRT").reuseEdits && read("viewer:730390@CRT").reuseEdits,
               "game inheritance, monitor override and the game's override on that monitor");
-      require(!read("video").reuseEdits && !read("desktop").reuseEdits && !togglePreference("1091500", kReuseEditsKey),
+      require(read("video").reuseEdits && !read("desktop").reuseEdits && !togglePreference("1091500", kReuseEditsKey),
               "other content and in-game settings are independent");
       require(togglePreference("viewer:1091500", kReuseEditsKey) && !read("viewer:1091500").reuseEdits && read("viewer").reuseEdits &&
                   read("viewer:1091500").style == 1 && read("viewer:1091500").enabled,
@@ -141,8 +160,18 @@ int main() {
                   written.find("foveated_near = 1\n") != std::string::npos && neuralown::parse(written, "").modelInterval == 4 &&
                   moduleLines(written, "viewer:1091500").find("model_interval = 1\n") != std::string::npos,
               "switching off restores the interval and preserves model, foveation and in-game fields");
-      require(togglePreference("video@CRT", kReuseEditsKey) && read("video@CRT").reuseEdits && !read("video@CRT").enabled && !read("video@CRT").own,
-              "opting in before first use keeps the page off and its first-use defaults available");
+      require(starting(Video).reuseEdits && startingOn(Video, 3840, 2160).reuseEdits &&
+              !starting(Game).reuseEdits && !starting(Desktop).reuseEdits && !starting(Video, false).reuseEdits,
+              "first-use reuse defaults are scoped to video");
+      for (const std::string model : {"official", "neural-re-detailer"}) {
+        auto settings = "[video]\nmodel = " + model + "\n";
+        require(effectiveFields(moduleLines(settings, "video@CRT")).at("model_interval") == "2", "fresh video reuses edits");
+        settings += "viewer_reuse_edits = 0\n";
+        require(!parse(settings, "video@CRT").reuseEdits && effectiveFields(moduleLines(settings, "video@CRT")).at("model_interval") == "1",
+                "an explicit opt-out wins on both models");
+      }
+      require(togglePreference("video@CRT", kReuseEditsKey) && !read("video@CRT").reuseEdits && !read("video@CRT").enabled && !read("video@CRT").own,
+              "opting out before first use keeps the page off and its first-use defaults available");
       require(::unlink(neuralown::configPath().c_str()) == 0, "remove the fixture");
     }
     {
@@ -150,11 +179,25 @@ int main() {
                                "[viewer]\nfoveated = 1\nfoveated_follow = depth\nfoveated_faces = 0\nmodel_resolution = 0.5834\n"
                                "[viewer:1091500]\nstyle = natural\n";
       const auto wide = moduleLines("", "viewer@WIDE", "", true, nullptr, neuralfovea::Head);
-      require(wide.find("foveated = 1") != std::string::npos && wide.find("foveated_follow = head") != std::string::npos,
-              "enable head foveation on a fresh ultrawide");
+      require(wide.find("foveated = 1") != std::string::npos && wide.find("foveated_follow = depth") != std::string::npos,
+              "start ultrawide viewers with depth and faces");
+      for (const int screen : {-1, int(neuralfovea::Depth), int(neuralfovea::Head)}) {
+        auto settings = wide;
+        const bool head = configureWideFocus(settings, "0.5.29.3", screen, true, true);
+        const std::string expected = screen < 0 ? "off" : screen == neuralfovea::Head ? "head" : "center";
+        require(head == (screen == neuralfovea::Head) && effectiveFields(settings).at("foveated_wide_focus") == expected,
+                "ultrawide focus respects the actual display and its camera preference");
+      }
+      auto legacy = wide;
+      require(!configureWideFocus(legacy, "0.5.29.2", neuralfovea::Head, true, true) && legacy == wide,
+              "older plugins keep depth without requesting extra angles");
+      require(!configureWideFocus(legacy, "0.5.30", neuralfovea::Head, true, false) &&
+              !configureWideFocus(legacy, "0.5.30", neuralfovea::Head, false, true), "respect whole passes and other modes");
       bool wideDepth = false;
       moduleLines("[viewer@WIDE]\nfoveated_follow = depth\n", "viewer@WIDE", "", true, &wideDepth, neuralfovea::Head);
-      require(wideDepth, "a saved depth choice overrides the ultrawide follow default");
+      require(wideDepth, "a saved depth choice still requests a depth map");
+      moduleLines("[viewer@WIDE]\nfoveated_follow = head\n", "viewer@WIDE", "", true, &wideDepth, neuralfovea::Head);
+      require(!wideDepth, "an explicit head-only profile still wins");
       const std::string contrastLine = "foveated_contrast = 1\n";
       const std::string monitor = "viewer:1091500@CRT";
       require(neuralown::writeWhole(base), "install the depth fixture");
@@ -236,6 +279,18 @@ int main() {
 
     /* what a running viewer's module says */
     require(!statusNow().found, "no viewer runs");
+    {
+      auto s = parseStatus("pid = 101\ncontent = game\nenabled = 1\nnetwork = ready\nran = 20\nlast_ran = 0.02\n");
+      auto c = parseClaim("pid = 101\ncontent = viewer\noutput = DP-4\napp = 123\nwants = 1\nviewer_pci = 0000:03:00.0\n");
+      require(activeGamePass(s,c,"123","DP-4"), "running viewer on this game and output");
+      require(!activeGamePass(s,c,"321","DP-4") && !activeGamePass(s,c,"123","DP-2"), "do not borrow another game's or output's viewer");
+      s.age = 2.99;
+      require(!activeGamePass(s,c,"123","DP-4"), "ignore stale passes");
+      s.age = 0; s.aside = "in game";
+      require(!activeGamePass(s,c,"123","DP-4"), "a viewer standing aside is not running the model");
+      s.aside.clear(); c.pid++;
+      require(!activeGamePass(s,c,"123","DP-4"), "ignore another viewer process");
+    }
     put(root + "/state/neural-viewer-status-4242",
         "pid = 4242\ndevice = NVIDIA GeForce RTX 4090\nclosing = 0\ncapable = 1\ncontent = video\nenabled = 1\nenabled_desktop = 0\nenabled_video = 1\n"
         "enabled_game = 0\naside = \nnetwork = ready\nreason = \nmodel = official\ntraining = temporal\nsource_size = 3840x2160\nnetwork_size = 1920x1080\n"

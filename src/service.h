@@ -76,6 +76,36 @@ inline std::string unitText(std::string text, const std::string &bindir) {
   for (size_t at = 0; (at = text.find("@BINDIR@", at)) != std::string::npos; at += bindir.size()) text.replace(at, 8, bindir);
   return text;
 }
+/* (3.6.28) the unit that tells the session when the service stops at its start limit (the main unit's OnFailure=): its
+   name and its text. The text is here, and not only in systemd/, so that an install that was updated from inside the
+   program, which brings no unit files, gets it as well (migrateLegacyCommands). systemd/odysseyvk-serve-notice.service,
+   which the native packages carry, is the same text (tools/prueba_service.cpp compares them). */
+constexpr char kNoticeUnit[] = "odysseyvk-serve-notice.service";
+inline std::string noticeUnitText() {
+  return R"([Unit]
+Description=SpatialHub notice: its service stopped after too many failed starts
+Documentation=https://github.com/the-cave-dweller/SpatialHub
+# (3.6.28) Started by odysseyvk-serve.service's OnFailure=. The script speaks only when that unit's result is
+# start-limit-hit, and says why and how (lib/odysseyvk/service-notice.sh).
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh @BINDIR@/../lib/odysseyvk/service-notice.sh @BINDIR@/spatialhub
+)";
+}
+/* the folder of the program a unit of ours starts («ExecStart=/usr/local/bin/spatialhub serve» gives /usr/local/bin):
+   the notice unit of an install goes with that program, whichever program is the one writing it. Empty when the unit has
+   no ExecStart= with a whole path. */
+inline std::string unitBindir(const std::string &text) {
+  size_t at = text.rfind("ExecStart=", 0) == 0 ? 0 : text.find("\nExecStart=");
+  if (at == std::string::npos) return {};
+  at = text.find('=', at) + 1;
+  while (at < text.size() && (text[at] == '-' || text[at] == '@' || text[at] == '+' || text[at] == '!' || text[at] == ':')) at++;
+  const size_t end = text.find_first_of(" \t\n", at);
+  const std::string program = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+  const size_t bar = program.rfind('/');
+  return program.empty() || program[0] != '/' || bar == 0 ? std::string() : program.substr(0, bar);
+}
 
 /* (2.6.29) Commands are English only. An Exec=, TryExec= or ExecStart= line written by an earlier version may still name
    `odysseyvk`, `odysseyvk-panel` or `odysseyvk-ajustes`, or a Spanish argument of ours (`ajustes`, `juego`, `--juegos`): it
@@ -153,6 +183,35 @@ inline std::string modernCommandText(const std::string &text, const std::string 
 enum class Next { Again, End };
 inline Next after(bool signaled, int status) { return !signaled && (status == 0 || status == 3) ? Next::End : Next::Again; }
 constexpr int kWaitSeconds = 4;
+/* (3.6.28) and the unit's StartLimitIntervalSec=300 with StartLimitBurst=20: a `serve` that cannot start is not started
+   without end (an update of a system library left the program unable to load, and it was started 12,000 times in a day).
+   `starts`: when each of the last starts was, in seconds of any steady clock; one more at `now` is allowed while fewer than
+   the burst fall inside the interval. The old ones are dropped here */
+constexpr int kStartLimitSeconds = 300;
+constexpr int kStartLimitBurst = 20;
+/* (3.6.28) A unit written by an earlier install has no start limit and names no notice, and an update from inside the
+   program does not bring a new unit: it would go on starting every 4 seconds without end. Each of those keys that the
+   unit lacks goes in at the top of its [Unit] section. A key that is there, whatever its value, is the user's and stays. */
+inline std::string unitWithStartLimit(const std::string &text) {
+  const size_t unit = text.rfind("[Unit]\n", 0) == 0 ? 0 : text.find("\n[Unit]\n");
+  if (unit == std::string::npos) return text;
+  const size_t at = text.find('\n', unit == 0 ? 0 : unit + 1) + 1;   /* right after the [Unit] line */
+  auto has = [&text](const std::string &key) { return text.rfind(key, 0) == 0 || text.find("\n" + key) != std::string::npos; };
+  std::string add;
+  if (!has("StartLimitIntervalSec=") && !has("StartLimitInterval=")) add += "StartLimitIntervalSec=" + std::to_string(kStartLimitSeconds) + "\n";
+  if (!has("StartLimitBurst=")) add += "StartLimitBurst=" + std::to_string(kStartLimitBurst) + "\n";
+  if (!has("OnFailure=")) add += std::string("OnFailure=") + kNoticeUnit + "\n";
+  return add.empty() ? text : text.substr(0, at) + add + text.substr(at);
+}
+inline bool mayStart(std::vector<double> &starts, double now) {
+  size_t kept = 0;
+  for (double t : starts)
+    if (now - t < (double)kStartLimitSeconds) starts[kept++] = t;
+  starts.resize(kept);
+  if ((int)starts.size() >= kStartLimitBurst) return false;
+  starts.push_back(now);
+  return true;
+}
 constexpr long kLogMost = 2L << 20;   /* bytes of serve.log; then it starts again and that one stays as serve.log.1 */
 
 /* the kernel's messages since `seconds` ago, out of dmesg's («[12345.678901] text»), for where there is no journal. `uptime`: now */
@@ -189,6 +248,7 @@ Kind kind();
 std::string initNow();
 bool active();
 bool enabled();
+bool enabledForLogin();
 bool start(std::string *err = nullptr);
 bool stop();
 bool restart(std::string *err = nullptr);

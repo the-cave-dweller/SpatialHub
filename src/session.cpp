@@ -1,8 +1,11 @@
 /* session.cpp — the monitor's hardware, display and keys shared by the two viewers. */
 #include "session.h"
 
+#include "ajuste.h"
+#include "idioma.h"
 #include "pantallas.h"
 #include "panel_handoff.h"
+#include "optics_release.h"
 #include "util.h"
 
 #include <algorithm>
@@ -11,6 +14,17 @@
 #include <cstdlib>
 #include <cstring>
 #include <unistd.h>
+
+/* (3.5.10) why nothing is woven, in the log and on the service's card */
+static void tellLensAway(const lensowner::Report &board) {
+  const std::string holder = lensowner::holderOf(board);
+  std::fprintf(stderr, "[lente] The lens board is not usable by Linux: %s%s. No 3D is woven on this monitor\n",
+               lensowner::describe(board).c_str(), holder.empty() ? "" : (", held by " + holder).c_str());
+  std::string title;
+  std::vector<std::string> lines;
+  lensAwayNotice(board, holder, title, lines);
+  ajuste::pedirAviso(title, lines, 10);
+}
 
 static const char *rotW(int r) {
   const char *w = Panel::rotationWord(r);
@@ -23,6 +37,18 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
   if (ambiguousDevices_) {
     std::fprintf(stderr, "[panel] Cannot select the correct lens among identical 3D outputs\n");
     return;
+  }
+  /* (3.5.10) weave belongs to whoever holds the lens board (lens_owner.h). Without it (passed to a virtual machine, unplugged,
+     without its driver or its permission) nothing is touched and nothing is woven: before, this went on with a warning */
+  lensAway_ = false;
+  lensLost_ = false;
+  if (!o.noLens && lensowner::gateEnabled()) {
+    const lensowner::Report board = lensowner::look(pantallas::monitorOf(o.output)->lens.text());
+    if (!lensowner::weaveAllowed(board.state)) {
+      lensAway_ = true;
+      tellLensAway(board);
+      return;
+    }
   }
   /* 1) panel mode: the weave demands pixel by pixel (scale 1, normal rotation, 3840x2160). */
   if (!o.noPanel) {
@@ -185,16 +211,32 @@ void Rig::bringUp(const ViewerOpts &o, bool deferOptics) {
     const ViewerOpts &o = op;
     // Authenticate the lens in parallel with renderer startup.
     if (!o.noLens) {
+      /* (3.5.10) the board was seen usable a moment ago; if it went away since, or its port does not open, the session leaves
+         through the usual path (fallo) instead of weaving without the lens */
+      const bool gate = lensowner::gateEnabled();
       std::string port = Lens::findPort(*mon);
       if (port.empty()) {
         std::fprintf(stderr, "[aviso] lens not found (USB %s): is the monitor's USB-B cable missing?\n", mon->lens.text().c_str());
+        if (gate) {
+          lensLost_ = true;
+          tellLensAway(lensowner::look(mon->lens.text()));
+        }
       } else if (!lens.open(port)) {
-        std::fprintf(stderr, "[aviso] lente: %s\n", lens.lastError().c_str());
+        std::fprintf(stderr, "[aviso] lens: %s\n", lens.lastError().c_str());
+        if (gate) {
+          lensowner::Report board = lensowner::look(mon->lens.text());
+          if (lensowner::weaveAllowed(board.state)) board.state = lensowner::State::NoAccess;   /* sysfs looks fine, the port does not open */
+          lensLost_ = true;
+          tellLensAway(board);
+        }
       } else {
         std::printf("[lente] %s\n", port.c_str());
-        if (!lens.authenticate()) std::fprintf(stderr, "[aviso] autenticación de lente falló: %s\n", lens.lastError().c_str());
+        if (!lens.authenticate()) std::fprintf(stderr, "[aviso] lens authentication failed: %s\n", lens.lastError().c_str());
       }
     }
+    /* (3.5.10) without the lens nothing else is touched: the scaler is not opened and the monitor is not put into 3D, only to
+       be switched back to 2D while the session leaves */
+    if (lensLost_) return;
 
     if (!o.noScaler && !mon->scaler) {
       std::printf("[scaler] %s: no scaler known, none is touched\n", mon->name);
@@ -236,6 +278,10 @@ void Rig::switchOnOptics() {
 bool Rig::enableOpticsAfterFrame() {
   esperar();
   if (!opticsPending_) return true;
+  if (lensLost_) {   /* (3.5.10) the lens board's port was lost while starting: the scaler is not switched to 3D */
+    opticsPending_ = false;
+    return false;
+  }
   opticsPending_ = false;
   switchOnOptics();
   return lensOk && !fallo();
@@ -303,16 +349,17 @@ void Rig::stopOptics() {
   esperar();   /* (v1.12) if the lens or the scaler are still being set, let them finish first */
   if (scalerOn || scalerIncierto_) {
     /* (v1.16, PR #2) also if the switch-on was not confirmed: the monitor may have got it */
-    if (scaler.set3d(false)) std::printf("[scaler] modo 3D apagado (resid %d)\n", scaler.ultimoResid());
-    else std::fprintf(stderr, "[aviso] no se pudo confirmar el apagado del 3D del scaler: %s\n", scaler.lastError().c_str());
+    if (optics::turnOff(scaler, [&] { return scaler.set3d(false); }))
+      std::printf("[scaler] 3D mode off (resid %d)\n", scaler.ultimoResid());
+    else std::fprintf(stderr, "[aviso] Could not confirm 3D mode off: %s\n", scaler.lastError().c_str());
     scalerOn = false;
     scalerIncierto_ = false;
   }
   scaler.close();
   if (lens.isOpen()) {
     if (!opticsPending_) {
-      lens.off();
-      std::printf("[lente] devuelta a 2D\n");
+      if (optics::turnOff(lens, [&] { return lens.off(); })) std::printf("[lente] Returned to 2D\n");
+      else std::fprintf(stderr, "[lente] The lens did not confirm the return to 2D\n");
     }
     lens.close();
   }
@@ -633,4 +680,40 @@ void makeTestSbs(std::vector<uint8_t> &img, int w, int h, double t, double paral
     }
   }
   (void)rect;
+}
+
+void lensAwayNotice(const lensowner::Report &r, const std::string &holder, std::string &title, std::vector<std::string> &lines) {
+  using lensowner::State;
+  lines.clear();
+  switch (r.state) {
+    case State::Claimed:
+    case State::OtherDriver:
+      title = idioma::tr("La lente 3D está en uso por otro sistema");
+      lines.push_back(!holder.empty()                 ? idioma::trf("La tiene {}.", {holder})
+                      : r.state == State::OtherDriver ? idioma::trf("Su placa está con el controlador {}.", {r.driver})
+                                                      : std::string(idioma::tr("Por ejemplo, la máquina virtual.")));
+      lines.push_back(idioma::tr("El 3D de este monitor espera a que vuelva a Linux."));
+      break;
+    case State::Unbound:
+      title = idioma::tr("La placa de la lente 3D no tiene controlador");
+      lines.push_back(idioma::tr("Puede estar pasando a otro sistema, como la máquina virtual."));
+      lines.push_back(idioma::tr("El 3D de este monitor espera a que vuelva a Linux."));
+      break;
+    case State::NoAccess:
+      title = idioma::tr("No se puede abrir la lente 3D");
+      lines.push_back(idioma::trf("Falta permiso sobre {} (las reglas de udev de SpatialHub).", {"/dev/" + r.tty}));
+      lines.push_back(idioma::tr("Sin la lente, el 3D no se muestra en ese monitor."));
+      break;
+    case State::Absent:
+    case State::Usable:
+      title = idioma::tr("No se encuentra la placa de la lente 3D");
+      lines.push_back(idioma::tr("¿Falta el cable USB-B del monitor, o la tiene la máquina virtual?"));
+      lines.push_back(idioma::tr("Sin la lente, el 3D no se muestra en ese monitor."));
+      break;
+  }
+}
+
+void lensBackNotice(std::string &title, std::vector<std::string> &lines) {
+  title = idioma::tr("La lente 3D vuelve a estar en Linux");
+  lines = {idioma::tr("El 3D de este monitor funciona otra vez.")};
 }

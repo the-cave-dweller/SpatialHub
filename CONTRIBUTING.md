@@ -12,7 +12,7 @@ Code is written in **English**; the interface's source strings stay in **Spanish
 |---|---|
 | Identifiers, comments, log messages (`printf`, `fprintf`), commit messages | English, in new code and in the block you are already changing |
 | User-facing strings (`idioma::tr`, `idioma::trf`) | Spanish source text, translated in `tools/traducciones.py` and `tools/traducciones_ru.py` |
-| `CAMBIOS.md` | Spanish |
+| `CAMBIOS.md` | English for new releases. Preserve historical notes in their original language. |
 | Docs that exist in both languages (`README`, `REFERENCE`/`REFERENCIA`, `MANUAL`/`GUIA`) | Both, using the same command syntax |
 | The rest of the docs | English |
 
@@ -139,8 +139,36 @@ the assets of that versioned release with the distribution's package manager.
 
 Run the offline fixtures with `python3 tools/tests/test_native_release.py -v`.
 
-## License
+## License and commits
 
-SpatialHub is under the [PolyForm Noncommercial License 1.0.0](LICENSE) (from 3.0.30; earlier versions keep the license they
-were published with, see [LICENSES/README](LICENSES/README)). A contribution is given under that
-license. Third-party code keeps its own license and notice.
+From 4.0, the author's work in SpatialHub is covered by the
+[SpatialHub Personal Use License 1.0](LICENSE). Its section 3 welcomes contributions.
+Earlier versions and other contributors' work keep their [existing licenses](LICENSES/README).
+
+The people who publish a change sign it. The author and committer of each commit, and any
+`Signed-off-by` or `Co-authored-by` trailer, name the people who publish that change and
+answer for it. Before you push, check the author, committer, trailers, source headers, pull
+request text and release files, and turn off credits that a tool adds by itself. Preserve
+existing credits, mandatory disclosures and third-party notices.
+
+Describe how you tested the change and identify the permissions you can grant. You retain
+your copyright. The maintainer must obtain permission for the intended uses before including
+a submission. Keep all applicable notices and licenses intact.
+
+## Independent plugins
+
+You can distribute a separate plugin under your own license. Keep its notices with the module. See [section 6.1](LICENSE). Changes submitted to the host still follow the contribution rules above.
+
+## Linux releases
+
+Every push to `main` builds the runtime and Workshop on seven distribution images.
+The publication job first checks every package, launcher manifest and archive.
+Only successful builds refresh the rolling `paquetes` channel, including the old Arch filename.
+
+For a stable release, update `VERSION` and `CAMBIOS.md` and add the English release body
+in `docs/releases/v<VERSION>.md` in the same push. Start it with the existing donation
+button and use versioned links. Leave the tag to the workflow. It only promotes a newer
+version from the current tip of `main`, after checking all 28 uploaded files in the draft.
+A push without matching notes updates only the rolling channel. Existing stable tags stay
+in place. A retry can reuse a matching draft for the same commit. Review any conflicting
+draft or tag before proceeding.

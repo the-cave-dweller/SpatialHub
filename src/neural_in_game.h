@@ -23,6 +23,9 @@
 
 #include <unistd.h>
 
+#include "../capa/direct_share.h"   /* SH_DIRECT_BRIDGE_ENV */
+#include "forge_sink_path.h"
+
 namespace neuralingame {
 
 /* what a game's process has loaded. `known` is false when its environment could not be read: then nothing is said either way */
@@ -31,6 +34,7 @@ struct Loaded {
   bool forge = false;   /* Neural Forge's layer is in the process */
   bool ours = false;    /* SpatialHub's plugin is in the process */
   bool both = false;    /* (2.7.2) the two of them, for switching while the game runs (neural_switch.h): one acts at a time */
+  bool sink = false;    /* (3.5.6) Neural Forge hands its finished frames to this viewer (NEURAL_FORGE_SECOND_GPU_SINK names our socket) */
 };
 
 /* a NUL-separated environment (the way /proc/PID/environ gives it) says NAME=VALUE */
@@ -45,19 +49,40 @@ inline bool variableIs(const std::string &environment, const char *name, const c
   return false;
 }
 
+/* (3.5.6) the value of NAME in a NUL-separated environment; false when it is not there */
+inline bool variableValue(const std::string &environment, const char *name, std::string &value) {
+  const std::string prefix = std::string(name) + "=";
+  for (size_t a = 0; a < environment.size();) {
+    const size_t b = environment.find('\0', a);
+    const size_t end = b == std::string::npos ? environment.size() : b;
+    if (environment.compare(a, prefix.size(), prefix) == 0 && end - a >= prefix.size()) {
+      value = environment.substr(a + prefix.size(), end - a - prefix.size());
+      return true;
+    }
+    a = end + 1;
+  }
+  return false;
+}
+
 /* What the environment and the layer's log say. `logRead`: the log could be read at all; without it only the environment says.
-   The log's start is enough: the layer says whether the plugin came in as the game opens */
-inline Loaded loadedFrom(const std::string &environment, const std::string &layerLog, bool logRead) {
+   The log's start is enough: the layer says whether the plugin came in as the game opens. `sinkSocket`: where this viewer
+   listens for Neural Forge's finished frames (empty: forgesink::socketPath()) */
+inline Loaded loadedFrom(const std::string &environment, const std::string &layerLog, bool logRead, std::string sinkSocket = std::string()) {
   Loaded l;
   if (environment.empty()) return l;
   l.known = true;
   l.forge = variableIs(environment, "NEURAL_FORGE_ENABLE", "1") && !variableIs(environment, "NEURAL_FORGE_DISABLE", "1");
-  const bool layerOn = variableIs(environment, "ODYSSEYVK", "1") && !variableIs(environment, "ODYSSEYVK_DISABLE", "1");
+  /* (4.0) not a layer the launcher loaded for the direct frames alone (direct_arm.h): it opens no plugin */
+  const bool layerOn = variableIs(environment, "ODYSSEYVK", "1") && !variableIs(environment, "ODYSSEYVK_DISABLE", "1") &&
+                       !variableIs(environment, SH_DIRECT_BRIDGE_ENV, "1");
   const bool cameIn = !logRead || (layerLog.find("[neural-plugin]") != std::string::npos && layerLog.find(" loaded from ") != std::string::npos);
   /* with Neural Forge in, ours comes in only when the launch says both go, to be switched between (SPATIALHUB_NEURAL_SWITCH=1) */
   const bool switching = variableIs(environment, "SPATIALHUB_NEURAL_SWITCH", "1");
   l.ours = layerOn && variableIs(environment, "SPATIALHUB_NEURAL", "1") && (!l.forge || switching) && cameIn;
   l.both = l.ours && l.forge;
+  std::string sink;
+  if (sinkSocket.empty()) sinkSocket = forgesink::socketPath();
+  l.sink = l.forge && variableValue(environment, forgesink::kForgeSinkEnv, sink) && sink == sinkSocket;
   return l;
 }
 

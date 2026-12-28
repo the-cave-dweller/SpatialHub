@@ -419,7 +419,7 @@ int main() {
       require(!readFile(linePath(), &text), "and gone with the line");
       unsetenv("SPATIALHUB_NEURAL_LINE");
       require(linePath().rfind("/tmp/odysseyvk-capa-", 0) == 0, "by default in the layer's own folder, which Steam's container shares");
-      require(std::string(kInstallCommand).find("/the-cave-dweller/spatialhub-neural/main/install.sh | sh") != std::string::npos &&
+      require(std::string(kInstallCommand).find("/the-cave-dweller/spatialhub-neural/main/install.sh | SPATIALHUB_PLUGIN_HOST_QUERY=1 sh") != std::string::npos &&
                   std::string(kInstallCommand).find("sudo") == std::string::npos,
               "how to install it: its repository's one-line installer, for one user");
     }
@@ -487,6 +487,10 @@ int main() {
       require(loadedFrom(env("ODYSSEYVK=1\nSPATIALHUB_NEURAL=1\n"), "", false).ours, "a log that cannot be read leaves the environment to say");
       require(!loadedFrom(env("SPATIALHUB_NEURAL=1\n"), came, true).ours && !loadedFrom(env("ODYSSEYVK=1\nODYSSEYVK_DISABLE=1\nSPATIALHUB_NEURAL=1\n"), came, true).ours,
               "without SpatialHub's layer in the game there is no plugin either");
+      // (4.0) the layer loaded for the direct frames alone (capa/direct_share.h): the game's own switch has it off, and the plugin never comes in
+      require(!loadedFrom(env("ODYSSEYVK=1\nSPATIALHUB_LAYER_BRIDGE=1\nSPATIALHUB_NEURAL=1\n"), "", false).ours &&
+                  loadedFrom(env("ODYSSEYVK=1\nSPATIALHUB_LAYER_BRIDGE=0\nSPATIALHUB_NEURAL=1\n"), "", false).ours,
+              "a layer that is in for the frames alone brings no plugin");
       require(!loadedFrom("", came, true).known && !loadedFrom("", came, true).forge, "an environment that could not be read says nothing");
       require(!variableIs(env("XNEURAL_FORGE_ENABLE=1\nNEURAL_FORGE_ENABLE=10\n"), "NEURAL_FORGE_ENABLE", "1"), "whole names and values only");
       require(layerLogPath(603964) == "/tmp/odysseyvk-capa-" + std::to_string((long)::getuid()) + "/capa-603964.log", "the layer's log of a game");

@@ -41,6 +41,8 @@ struct Game {
   /* (3.0.12) its presentation came from the defaults (just in time the first time, fg_defaults.h), not from a choice: written
      `by-default`, and gone when a presentation is chosen. A CRT and ShaderBeam keep FIFO for it (fgpacing::route) */
   bool presentDefault = false;
+  int adaptiveFps = 0;
+  weftneural::Profile neural;
 };
 
 inline std::string path() { return rutaConfigOdyssey("weft-games"); }
@@ -61,13 +63,14 @@ inline Game parse(const std::string &text) {
     else if (w == "adaptive") g.target = 3;
     else if (w == "by-default") g.presentDefault = true;
     else if (w.size() == 2 && w[0] == 'x' && w[1] >= '2' && w[1] <= '6') g.multiplier = w[1] - '0';
+    else if (!weftlimit::read(w, g.adaptiveFps)) g.neural.read(w);
   }
   return g;
 }
 inline std::string words(const Game &g) {
   return std::string(g.selected ? "weft" : "other") + (g.on ? " on" : " off") + " x" + std::to_string(g.multiplier) +
          (g.justInTime ? " just-in-time" : g.mailbox ? " mailbox" : " fifo") +
-         (g.target == 1 ? " refresh" : g.target == 2 ? " half-refresh" : g.target == 3 ? " adaptive" : " multiplier") + (g.presentDefault ? " by-default" : "");
+         (g.target == 1 ? " refresh" : g.target == 2 ? " half-refresh" : g.target == 3 ? " adaptive" : " multiplier") + (g.presentDefault ? " by-default" : "") + weftlimit::token(g.adaptiveFps) + g.neural.token();
 }
 
 inline std::map<std::string, Game> load() {
@@ -92,6 +95,8 @@ inline Game byDefault(const std::string &screen = {}) {
   Game g;
   g.selected = fgdefaults::weftModel(d.model);
   g.on = g.selected && d.on, g.multiplier = d.multiplier, g.mailbox = d.present == 1, g.justInTime = d.present == 2, g.target = d.target;
+  g.adaptiveFps = d.adaptiveFps;
+  g.neural = d.neural;
   g.presentDefault = !fgdefaults::told(false);   /* nothing chosen in the defaults either: the built-in just in time */
   return g;
 }
@@ -112,6 +117,14 @@ inline bool rules(const Game &g) { return g.selected; }
    in the game, and MAKO asleep inside it would still be MAKO inside it */
 inline bool makoStaysOut(const std::string &exe) { return rules(of(exe)); }
 
+// C rename on Windows rejects an existing destination. Both saving a
+// second choice and restoring defaults need replacement in one operation.
+inline bool replaceProfile(const std::string &tmp, const std::string &to) {
+  std::error_code error;
+  std::filesystem::rename(tmp, to, error);
+  return !error;
+}
+
 /* true if it was written */
 inline bool store(const std::string &exe, const Game &game) {
   if (exe.empty() || exe.find('\n') != std::string::npos) return false;
@@ -126,7 +139,7 @@ inline bool store(const std::string &exe, const Game &game) {
        "multiplier | refresh | half-refresh | adaptive\n";
   for (const auto &kv : all) f << kv.first << " = " << words(kv.second) << "\n";
   f.close();
-  return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
+  return f.good() && replaceProfile(tmp, to);
 }
 
 /* (3.0.12) «Volver al por defecto»: the game's line goes, and it follows the games' scope again (fg_defaults.h). True if it was
@@ -141,7 +154,7 @@ inline bool forget(const std::string &exe) {
        "multiplier | refresh | half-refresh | adaptive\n";
   for (const auto &kv : all) f << kv.first << " = " << words(kv.second) << "\n";
   f.close();
-  return f.good() && std::rename(tmp.c_str(), to.c_str()) == 0;
+  return f.good() && replaceProfile(tmp, to);
 }
 
 }  // namespace weftprofile

@@ -20,7 +20,7 @@ namespace marca {
 inline const char *nombre(bool sin3D) { return sin3D ? "ShaderHub" : hubidentity::kProductName; }
 
 using Accent = std::array<float, 3>;
-enum class Palette { SpatialHub, ShaderHub, Performance, Oem, Dlss };
+enum class Palette { SpatialHub, ShaderHub, Performance, Oem, Dlss, VirtualHub };
 
 inline constexpr Accent kSpatialHubAccent{0.40f, 0.72f, 1.0f};
 inline constexpr Accent kShaderHubAccent{0.90f, 0.27f, 0.30f};
@@ -28,8 +28,11 @@ inline constexpr Accent kPerformanceAccent{0xDE / 255.0f, 0xAA / 255.0f, 0x7C / 
 inline constexpr Accent kOemAccent{0xA8 / 255.0f, 0x5C / 255.0f, 0xF6 / 255.0f};
 inline constexpr Accent kDlssAccent{0x76 / 255.0f, 0xB9 / 255.0f, 0.0f};
 
-inline constexpr std::array<Accent, 5> kAccents{
-    kSpatialHubAccent, kShaderHubAccent, kPerformanceAccent, kOemAccent, kDlssAccent};
+// Matches the neutral VirtualHub window on the Windows provider.
+inline constexpr Accent kVirtualHubAccent{0x9A / 255.0f, 0xA7 / 255.0f, 0xB4 / 255.0f};
+
+inline constexpr std::array<Accent, 6> kAccents{
+    kSpatialHubAccent, kShaderHubAccent, kPerformanceAccent, kOemAccent, kDlssAccent, kVirtualHubAccent};
 
 // A flat ShaderHub surface is red. SpatialHub uses purple for OEM, amber for Performance,
 // green for the DLSS feed, and blue for its other views.

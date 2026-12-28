@@ -1,6 +1,6 @@
 # Neural Forge integration for ShaderHub
 
-Claude, the change is in `integ::exesNeuralForge()` in `src/integraciones.cpp`. ShaderHub reads the target column from `neural-forge-cli games`. Upstream defines its human-readable format in `crates/cli/src/main.rs`, function `cmd_games()`. When target discovery fails, the column contains `not found`. Unsupported entries contain `cannot be switched on: <reason>`. Previously both strings could become the value of `NEURAL_FORGE_TARGET_EXE`, taking precedence over a saved per-game executable.
+ShaderHub reads the target column from `neural-forge-cli games` in `integ::exesNeuralForge()` in `src/integraciones.cpp`. Upstream defines its human-readable format in `crates/cli/src/main.rs`, function `cmd_games()`. When target discovery fails, the column contains `not found`. Unsupported entries contain `cannot be switched on: <reason>`. Previously both strings could become the value of `NEURAL_FORGE_TARGET_EXE`, taking precedence over a saved per-game executable.
 
 The parser now skips those two statuses and strips only the recognized manual-selection suffix. A valid target can contain spaces, commas, or trailing parentheses. The existing lookup then uses the saved target when available. Unsupported status is handled here only as a missing executable. Launch eligibility is a separate decision.
 

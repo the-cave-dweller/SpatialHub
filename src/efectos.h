@@ -89,6 +89,10 @@ EffectPartition partitionEffects(const std::vector<Efecto> &chain, EffectRoute i
 
 /* the defaults: Rodolfo's favourites (the vkdaedalus.conf of 27 Nov), with CRT and DPX off */
 Ajustes deFabrica();
+Ajustes gameDefaults();
+enum class GamePack { Unavailable, Available, Installed };
+GamePack gamePack();
+bool setGamePack(bool install, std::string *why);
 /* "" = all the games */
 std::string rutaAjustes(const std::string &appid);
 /* the game's if it has its own; otherwise, everybody's; otherwise, the defaults */
@@ -235,7 +239,7 @@ struct Bajada {
 Bajada leerBajada();
 /* `spatialhub effects ARGS...`, apart and loose (like mako::lanzarOrden) */
 bool lanzarOrden(const std::vector<std::string> &args, std::string *err = nullptr);
-/* (efectos_fuentes.cpp, only in `odysseyvk`) check some (all if `ids` is empty) and download one */
+/* (efectos_fuentes.cpp, only in `spatialhub`) check some (all if `ids` is empty) and download one */
 int comprobarFuentes(const std::vector<std::string> &ids, bool decir);
 /* (v1.18) deletes what OdysseyVK downloaded that ended up duplicated (same content or same name as another); how many */
 int limpiarDuplicados(bool decir);

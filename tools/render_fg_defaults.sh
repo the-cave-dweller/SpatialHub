@@ -18,8 +18,11 @@ paint() {   # paint NAME [VAR=VALUE...]
     SPATIALHUB_PLUGIN_PICKER=0 ODYSSEYVK_HUD_PNG="$out/$name.png" "$@" "$bin" ctl hud --w 1920 --h 1080 >/dev/null 2>&1 || true
   [ -s "$out/$name.png" ] && echo "$out/$name.png" || { echo "not painted: $name" >&2; exit 1; }
 }
+paint gpu-edges SPATIALHUB_HUD_GPU_MENU=0 ODYSSEYVK_HUD_EDGE_HINT=1
+paint gpu-menu SPATIALHUB_HUD_GPU_MENU=1
 paint ajustes-fg-defaults ODYSSEYVK_HUD_PANEL=4
 paint menu-game-own-adaptive ODYSSEYVK_HUD_MENU_FG=19 ODYSSEYVK_HUD_FPS=2
+paint menu-virtualhub ODYSSEYVK_HUD_ASK=0 ODYSSEYVK_HUD_MENU_FG=26 ODYSSEYVK_HUD_FPS=2
 paint menu-games-default ODYSSEYVK_HUD_MENU_FG=20
 paint menu-video-default ODYSSEYVK_HUD_MENU_FG=21
 ODYSSEYVK_IDIOMA=en paint menu-game-own-adaptive-en ODYSSEYVK_HUD_MENU_FG=19 ODYSSEYVK_HUD_FPS=2

@@ -4,6 +4,7 @@
 // conflicting pair shows the inactive side off with «Inactiva: …» and says it once in the footer.
 // Run through tools/test_option_conflicts_panel.sh, which gives it a temporary home. OPTION_CONFLICTS_RENDER=/dir paints the pages.
 #include "ajuste.h"
+#include "efectos.h"
 #include "fg_next_launch_state.h"
 #include "glutil.h"
 #include "idioma.h"
@@ -108,6 +109,62 @@ int main() {
   };
   const std::string mult = "fgj:multiplicador:" + exe;
   const std::string reasonWeft = idioma::tr("Necesita apagar Weft en este juego: en el menú FG del visor, «En el juego»");
+
+  // A renderer layer without its model or DLL is not a second generator.
+  unsetenv("MAKO_FG_HOST");
+  if (!mako::generadorInstalado() && mako::dllLossless().empty()) {
+    st.pestana = 3;
+    prefs::settingsSection("smoothness");
+    fill();
+    check(!has("fgdef:games:model") && has("fgdef:games:present"), "Weft game defaults without a picker");
+    check(!has("fg:install_layer") && !has("fg:instalar"), "no game downloads for Weft alone");
+    check(!has("fgdef:videos:model"), "no video picker for Weft alone");
+    check(!has("fg:install_layer") && !has("fg:instalar"), "no download offers when only Weft is available");
+    check(has("fgdef:videos:target") && has("fg:video"), "Weft video defaults are editable");
+    check(ajuste::fijarEnServeConf({{"fg_video_modelo", "mako"}, {"fg_video_activo", "si"}, {"fg_video", "3"}}, &error),
+          "save video configuration for a removed host");
+    const auto savedVideo = ajuste::leerServeConf();
+    fill();
+    check(!row("fg:video").valor && ajuste::leerServeConf() == savedVideo,
+          "opening the clean view leaves a missing video host saved but inactive");
+    check(apply("fg:video", 5), "explicitly select x6 for video");
+    const auto changed = ajuste::leerServeConf();
+    check(changed.at("fg_video_modelo") == "weft" && changed.at("fg_video") == "6" && changed.at("fg_video_activo") == "si",
+          "video x6 explicitly activates Weft");
+    const auto dll = std::filesystem::path(home) / ".local/share/Steam/steamapps/common/Lossless Scaling/Lossless.dll";
+    std::filesystem::create_directories(dll.parent_path());
+    const auto cleanSignature = prefs::firmaIntegraciones();
+    std::ofstream(dll) << "fixture";
+    check(prefs::firmaIntegraciones() != cleanSignature, "game page notices a newly installed Lossless.dll");
+    fill();
+    check(!has("fgdef:videos:model"), "LSFG does not add a video choice");
+    check(has("fgdef:games:model"), "LSFG adds a game choice");
+    check(!has("fg:install_layer") && !has("fg:instalar"), "no MAKO download alongside LSFG");
+    std::filesystem::remove(dll);
+    check(prefs::firmaIntegraciones() == cleanSignature, "game page notices an external removal");
+    fill();
+    check(!has("fgdef:games:model"), "removal returns to the clean view");
+    prefs::settingsSection("");
+    st.pestana = 2;
+    prefs::integracionesDe(app);
+    auto stale = weftprofile::byDefault();
+    stale.selected = false;
+    stale.on = true;
+    check(weftprofile::store(exe, stale), "save a stale in-game selection");
+    fill();
+    check(!has("fgw:model:" + exe) && !has(mult) && has("fgw:mult:" + exe), "only Weft for the game");
+    check(!row("fgw:mult:" + exe).valor && !weftprofile::of(exe).selected, "opening does not activate or replace a stale preset");
+    check(apply("fgw:mult:" + exe, 5) && weftprofile::of(exe).selected && weftprofile::of(exe).multiplier == 6,
+          "an explicit x6 action selects Weft");
+  }
+  // The conflict cases below require a usable host, not just a manifest.
+  setenv("MAKO_FG_HOST", "/usr/bin/true", 1);
+  st.pestana = 3;
+  prefs::settingsSection("smoothness");
+  fill();
+  check(has("fgdef:games:model"), "MAKO FG restores the game selector");
+  check(has("fgdef:videos:model"), "MAKO FG restores the video selector");
+  prefs::settingsSection("");
 
   // ---- Integraciones of game 4000: Weft is its model, so MAKO's generation is in grey with why, and refused ----
   {
@@ -310,6 +367,10 @@ int main() {
     weftprofile::Game w = weftprofile::byDefault();
     w.selected = true, w.stored = true, w.on = true, w.multiplier = 2, w.mailbox = true, w.justInTime = false;   // (3.0.12) the default is just in time
     check(weftprofile::store(exe, w), "Weft in Mailbox for the game");
+    // This conflict requires manual BFI. Automatic BFI follows the output.
+    auto effects = efectos::cargar(app);
+    effects.haz.bfiAuto = false;
+    check(efectos::guardar(app, effects), "manual BFI conflict fixture");
     st.pestana = 5;
     prefs::efectosDe(app);
     fill();

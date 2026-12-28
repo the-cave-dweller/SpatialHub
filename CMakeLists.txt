@@ -88,7 +88,11 @@ endif()
 # card; without a card it is done with the CPU and is much slower.
 # (2.0) through pkg-config's libonnxruntime first (Arch, Fedora, openSUSE, Debian and Ubuntu 26.04 have it), and also a folder of its own,
 # as in Microsoft's tarball (-DCMAKE_PREFIX_PATH=...)
-option(ODYSSEYVK_ORT "the 2D-to-3D converter with ONNX Runtime, when it is there" ON)
+# (3.6.28) Headers only: the library is not linked, it is opened at run time (src/ort_runtime.h). Linked, the program asked
+# for the version node of the release it was built with (OrtGetApiBase@VERS_1.29.0), which ONNX Runtime renames in every
+# release: the first update of the library left `spatialhub` unable to start. ORT_LIB is only looked for to tell the
+# program the folder it was in, for a library outside the loader's path.
+option(ODYSSEYVK_ORT "the 2D-to-3D converter with ONNX Runtime, when its headers are there" ON)
 pkg_check_modules(ORT_PC libonnxruntime)
 find_path(ORT_INC NAMES onnxruntime_cxx_api.h HINTS ${ORT_PC_INCLUDE_DIRS} PATH_SUFFIXES onnxruntime onnxruntime/core/session)
 find_library(ORT_LIB NAMES onnxruntime HINTS ${ORT_PC_LIBRARY_DIRS})
@@ -109,6 +113,7 @@ set(SP_FILES
   "weave.frag|weaveFragSpv"
   "weave.frag|weaveRefineFragSpv"
   "weave.frag|weaveFullSourceFragSpv"
+  "weave.frag|weaveDesktopFragSpv"
   "weave.frag|weaveFlatFragSpv"
   "weave.frag|weaveFlatPlainFragSpv"
   "hud.vert|hudVertSpv"
@@ -121,6 +126,7 @@ set(SP_FILES
   "card.vert|cardVertSpv"
   "card.frag|cardFragSpv"
   "efx_prof.frag|efxProfFragSpv"
+  "see_split.comp|seeSplitCompSpv"
   # Weft, our own frame generation (src/weft.h): compute shaders
   "weft_luma.comp|weftLumaCompSpv"
   "weft_down.comp|weftDownCompSpv"
@@ -139,6 +145,10 @@ foreach(entry ${SP_FILES})
   list(GET partes 1 variable)
   get_filename_component(nombre "${archivo}" NAME_WE)
   set(shader_defines "")
+  set(shader_extra "")
+  if(archivo STREQUAL "weave.frag" OR archivo STREQUAL "see_split.comp")
+    set(shader_extra "${CMAKE_SOURCE_DIR}/shaders/see_drag.glsl")
+  endif()
   if(variable STREQUAL "weaveRefineFragSpv")
     set(nombre "weave_refine")
     set(shader_defines "-DSPATIALHUB_REFINE_PASS=1")
@@ -148,6 +158,9 @@ foreach(entry ${SP_FILES})
   elseif(variable STREQUAL "weaveFlatFragSpv")
     set(nombre "weave_flat")
     set(shader_defines "-DSPATIALHUB_FLAT_OUTPUT=1")
+  elseif(variable STREQUAL "weaveDesktopFragSpv")
+    set(nombre "weave_desktop")
+    set(shader_defines "-DSPATIALHUB_FULL_SOURCE_WEAVE=1" "-DSPATIALHUB_DESKTOP_WEAVE=1")
   elseif(variable STREQUAL "weaveFullSourceFragSpv")
     set(nombre "weave_full_source")
     set(shader_defines "-DSPATIALHUB_FULL_SOURCE_WEAVE=1")
@@ -160,7 +173,7 @@ foreach(entry ${SP_FILES})
     OUTPUT "${hdr}"
     COMMAND ${GLSLANG} -V ${shader_defines} "${CMAKE_SOURCE_DIR}/shaders/${archivo}" -o "${spv}"
     COMMAND ${CMAKE_COMMAND} -DSRC=${spv} -DNAME=${variable} -DDST=${hdr} -P "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
-    DEPENDS "${CMAKE_SOURCE_DIR}/shaders/${archivo}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
+    DEPENDS ${shader_extra} "${CMAKE_SOURCE_DIR}/shaders/${archivo}" "${CMAKE_SOURCE_DIR}/cmake/embed.cmake"
     COMMENT "compilando shaders/${archivo} a SPIR-V")
   list(APPEND SP_GEN "${hdr}")
 endforeach()
@@ -361,6 +374,7 @@ add_executable(odysseyvk
   src/main.cpp
   src/profjuego.cpp
   src/util.cpp ${PLAT_PLATAFORMA} ${PLAT}/entorno.cpp ${PLAT}/service.cpp ${PLAT}/compositor_card.cpp
+  ${PLAT}/cpu_placement.cpp
   src/ajuste.cpp
   src/sha3.c
   ${PLAT_LENS}
@@ -380,6 +394,10 @@ add_executable(odysseyvk
   src/vkdev.cpp
   src/vkprobe.cpp
   src/vkweave.cpp
+  src/forge_sink_wire.cpp
+  src/forge_sink_socket.cpp
+  src/forge_sink_vk.cpp
+  src/forge_sink_source.cpp
   src/neural_stage.cpp
   src/scene_pass.cpp
   src/vkui.cpp
@@ -409,6 +427,7 @@ add_executable(odysseyvk
   src/anticheat.cpp
   src/efectos.cpp
   src/efectos_vk.cpp
+  src/see_split.cpp
   src/efectos_fuentes.cpp
   src/capasajenas.cpp
   src/panel_ajustes.cpp
@@ -424,7 +443,7 @@ target_compile_definitions(odysseyvk PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERS
 if(WAYLAND_CLIENT_FOUND)
   target_sources(odysseyvk PRIVATE ${PLAT}/wm.cpp ${PLAT}/depth_preview.cpp ${PLAT}/desk_session.cpp ${PLAT}/desk_panels.cpp ${PLAT}/full3d_kde.cpp ${PLAT}/saver_windows.cpp ${PLAT}/window_shots.cpp ${PLAT}/wallpaper.cpp ${PLAT}/screensavers.cpp ${PLAT}/idle.cpp ${PLAT}/saver.cpp ${PLAT}/overlay.cpp ${PLAT}/attract_gl.cpp ${PLAT}/kde_corners.cpp ${PROTO_GEN})
   if(PIPEWIRE_FOUND)
-    target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp)
+    target_sources(odysseyvk PRIVATE ${PLAT}/capture.cpp ${PLAT}/see_through.cpp)
     target_compile_definitions(odysseyvk PRIVATE HAVE_CAPTURE=1)
   endif()
   target_compile_definitions(odysseyvk PRIVATE HAVE_WAYLAND_WM=1)
@@ -476,10 +495,21 @@ if(FREETYPE_FOUND)
 endif()
 
 if(OPENCV_FOUND)
-  target_sources(odysseyvk PRIVATE src/track.cpp src/trackfeed.cpp src/face_watch.cpp)   # (2.7.9) face_watch: «Caras con detalle»
-  target_include_directories(odysseyvk SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})   # (v1.17) its warnings are not ours
-  target_link_directories(odysseyvk PRIVATE ${OPENCV_LIBRARY_DIRS})
-  target_link_libraries(odysseyvk PRIVATE opencv_objdetect opencv_dnn ${OPENCV_3D} opencv_imgcodecs opencv_imgproc opencv_photo opencv_core)
+  # (3.6.28) OpenCV is not linked into the program. The head tracker and the face watcher, the only code that calls it, are a
+  # module the program opens the first time it needs them (src/track_module.h): OpenCV's libraries are renamed with every minor
+  # release, and a program linked with them stops starting the day the distribution brings the next one. The module shows one
+  # symbol, its table; the program's side is src/track_facade.cpp.
+  add_library(spatialhub-track MODULE src/track.cpp src/face_watch.cpp src/track_module.cpp)   # (2.7.9) face_watch: «Caras con detalle»
+  set_target_properties(spatialhub-track PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+  target_include_directories(spatialhub-track PRIVATE src)
+  target_include_directories(spatialhub-track SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})   # (v1.17) its warnings are not ours
+  target_link_directories(spatialhub-track PRIVATE ${OPENCV_LIBRARY_DIRS})
+  target_link_libraries(spatialhub-track PRIVATE opencv_objdetect opencv_dnn ${OPENCV_3D} opencv_imgcodecs opencv_imgproc opencv_photo opencv_core pthread)
+  target_compile_definitions(spatialhub-track PRIVATE HAVE_OPENCV=1 ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}")
+  install(TARGETS spatialhub-track LIBRARY DESTINATION lib/odysseyvk)
+  target_sources(odysseyvk PRIVATE src/track_facade.cpp src/trackfeed.cpp)
+  target_link_libraries(odysseyvk PRIVATE ${CMAKE_DL_LIBS})
+  add_dependencies(odysseyvk spatialhub-track)   # run from the build tree, the program finds it beside itself
   target_compile_definitions(odysseyvk PRIVATE HAVE_OPENCV=1)
 endif()
 
@@ -489,6 +519,13 @@ if(JPEG_FOUND)
   target_include_directories(odysseyvk PRIVATE ${JPEG_INCLUDE_DIRS})
   target_link_libraries(odysseyvk PRIVATE ${JPEG_LIBRARIES})
   target_compile_definitions(odysseyvk PRIVATE HAVE_JPEG=1)
+elseif(OPENCV_FOUND)
+  # (3.6.28) without libjpeg the covers are read with OpenCV, and then the program itself is linked with it after all
+  message(STATUS "No libjpeg: the covers are read with OpenCV, and the program itself is linked with it")
+  target_include_directories(odysseyvk SYSTEM PRIVATE ${OPENCV_INCLUDE_DIRS})
+  target_link_directories(odysseyvk PRIVATE ${OPENCV_LIBRARY_DIRS})
+  target_link_libraries(odysseyvk PRIVATE opencv_imgcodecs opencv_imgproc opencv_core)
+  target_compile_definitions(odysseyvk PRIVATE HAVE_OPENCV_IMAGES=1)
 endif()
 if(PNG_FOUND)
   target_include_directories(odysseyvk PRIVATE ${PNG_INCLUDE_DIRS})
@@ -496,11 +533,16 @@ if(PNG_FOUND)
   target_compile_definitions(odysseyvk PRIVATE HAVE_PNG=1)
 endif()
 
-if(ODYSSEYVK_ORT AND ORT_INC AND ORT_LIB)
+if(ODYSSEYVK_ORT AND ORT_INC)
   target_include_directories(odysseyvk PRIVATE ${ORT_INC})
-  target_link_libraries(odysseyvk PRIVATE ${ORT_LIB} dl)
+  target_link_libraries(odysseyvk PRIVATE ${CMAKE_DL_LIBS})   # (3.6.28) not ${ORT_LIB}: opened at run time
   target_compile_definitions(odysseyvk PRIVATE HAVE_ORT=1)
-  message(STATUS "ONNX Runtime encontrado (${ORT_LIB}): el conversor 2D a 3D se compilara")
+  if(ORT_LIB)
+    get_filename_component(ORT_LIB_REAL "${ORT_LIB}" REALPATH)
+    get_filename_component(ORT_LIB_DIR "${ORT_LIB_REAL}" DIRECTORY)
+    target_compile_definitions(odysseyvk PRIVATE SPATIALHUB_ORT_LIBDIR="${ORT_LIB_DIR}")
+  endif()
+  message(STATUS "ONNX Runtime's headers found (${ORT_INC}): the 2D-to-3D converter is built; its library is opened at run time")
 else()
   message(STATUS "Sin ONNX Runtime: el conversor 2D a 3D no estara disponible (paquete onnxruntime-cuda, u onnxruntime-rocm con AMD)")
 endif()
@@ -528,20 +570,23 @@ endif()
 # --- the Vulkan layer that finds the depth the game gives DLSS (v1.13, trial) ----------
 # A separate library loaded INSIDE the game when it carries ODYSSEYVK_CAPA=1 (see capa/). It has the C++ library inside:
 # Proton games run in Steam's container, with its own.
-add_library(VkLayer_odysseyvk_capa SHARED capa/spatialhub_layer.cpp src/json_mini.cpp)
-set_target_properties(VkLayer_odysseyvk_capa PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX ""
-                      LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/capa)
-target_include_directories(VkLayer_odysseyvk_capa PRIVATE ${VULKAN_INCLUDE_DIRS})
-target_compile_options(VkLayer_odysseyvk_capa PRIVATE -Wno-missing-field-initializers)
-# -O2, not the -O3 of Release. MEASURED on 30 Nov with Raji in gamescope with MAKO and Neural Forge: with the layer at -O3 the
-# game rebuilt its swapchain after every frame and stayed at 0 fps in 24 of 79 starts; at -O2, in 0 of 78 (same source).
-# What in -O3 sets it off is not known: every present returns VK_SUCCESS through this layer, and it also happens with
-# ODYSSEYVK_COMPARTIR=0. Stack variables start at zero, so that none is ever read uninitialised
-target_compile_options(VkLayer_odysseyvk_capa PRIVATE -O2 -ftrivial-auto-var-init=zero)
-target_compile_definitions(VkLayer_odysseyvk_capa PRIVATE SPATIALHUB_LAYER_VERSION="${ODYSSEYVK_VERSION_STRING}")   # (3.0.24) Smoke's per-game memory (feature_guard.h)
-target_link_options(VkLayer_odysseyvk_capa PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
-# (2.6.31) the optional neural rendering plugin is a library the layer opens itself (capa/neural_hook.h): dlopen is in libdl before glibc 2.34
-target_link_libraries(VkLayer_odysseyvk_capa PRIVATE ${CMAKE_DL_LIBS})
+function(spatialhub_layer target)
+  add_library(${target} SHARED capa/spatialhub_layer.cpp src/json_mini.cpp)
+  set_target_properties(${target} PROPERTIES CXX_VISIBILITY_PRESET hidden PREFIX ""
+                        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/capa)
+  target_include_directories(${target} PRIVATE ${VULKAN_INCLUDE_DIRS})
+  target_compile_options(${target} PRIVATE -Wno-missing-field-initializers)
+  # -O2, not the -O3 of Release. MEASURED on 30 Nov with Raji in gamescope with MAKO and Neural Forge: with the layer at -O3 the
+  # game rebuilt its swapchain after every frame and stayed at 0 fps in 24 of 79 starts; at -O2, in 0 of 78 (same source).
+  # What in -O3 sets it off is not known: every present returns VK_SUCCESS through this layer, and it also happens with
+  # ODYSSEYVK_COMPARTIR=0. Stack variables start at zero, so that none is ever read uninitialised
+  target_compile_options(${target} PRIVATE -O2 -ftrivial-auto-var-init=zero)
+  target_compile_definitions(${target} PRIVATE SPATIALHUB_LAYER_VERSION="${ODYSSEYVK_VERSION_STRING}")   # (3.0.24) Smoke's per-game memory (feature_guard.h)
+  target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc -Wl,--no-undefined)
+  # (2.6.31) the optional neural rendering plugin is a library the layer opens itself (capa/neural_hook.h): dlopen is in libdl before glibc 2.34
+  target_link_libraries(${target} PRIVATE ${CMAKE_DL_LIBS})
+endfunction()
+spatialhub_layer(VkLayer_odysseyvk_capa)
 set(CAPA_RUTA ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.so)
 configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa.json @ONLY)
 # (v1.18) the counter of MAKO's frame generation (same library) and the meta-layer that puts it below MAKO
@@ -554,8 +599,36 @@ configure_file(capa/VkLayer_odysseyvk_capa.json.in ${CMAKE_BINARY_DIR}/capa/inst
 configure_file(capa/VkLayer_odysseyvk_contador.json.in ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_contador.json @ONLY)
 configure_file(capa/VkLayer_odysseyvk_mako_contado.json ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_mako_contado.json COPYONLY)
 install(TARGETS VkLayer_odysseyvk_capa LIBRARY DESTINATION lib/odysseyvk)
+# 32-bit DXVK games need a matching layer. Keep normal 64-bit builds usable
+# on distributions without a multilib toolchain. No 32-bit Vulkan SDK is linked.
+option(SPATIALHUB_LAYER32 "Build the x86 Vulkan layer when multilib is available" ON)
+if(SPATIALHUB_LAYER32 AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+  include(CMakePushCheckState)
+  include(CheckCXXSourceCompiles)
+  cmake_push_check_state(RESET)
+  set(CMAKE_REQUIRED_FLAGS "-m32 -static-libstdc++ -static-libgcc")
+  set(CMAKE_REQUIRED_LIBRARIES ${CMAKE_DL_LIBS})
+  set(CMAKE_REQUIRED_INCLUDES ${VULKAN_INCLUDE_DIRS})
+  check_cxx_source_compiles("#include <string>
+    #include <vulkan/vulkan.h>
+    static_assert(sizeof(void *) == 4);
+    int main() { std::string value; return value.size(); }" SPATIALHUB_HAS_MULTILIB)
+  cmake_pop_check_state()
+endif()
+if(SPATIALHUB_LAYER32 AND SPATIALHUB_HAS_MULTILIB)
+  spatialhub_layer(VkLayer_odysseyvk_capa32)
+  target_compile_options(VkLayer_odysseyvk_capa32 PRIVATE -m32)
+  target_link_options(VkLayer_odysseyvk_capa32 PRIVATE -m32)
+  install(TARGETS VkLayer_odysseyvk_capa32 LIBRARY DESTINATION lib/odysseyvk)
+  set(CAPA_RUTA ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa32.so)
+  configure_file(capa/VkLayer_odysseyvk_capa32.json.in ${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa32.json @ONLY)
+  set(CAPA_RUTA ${CMAKE_INSTALL_PREFIX}/lib/odysseyvk/VkLayer_odysseyvk_capa32.so)
+  configure_file(capa/VkLayer_odysseyvk_capa32.json.in ${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_capa32.json @ONLY)
+else()
+  file(REMOVE "${CMAKE_BINARY_DIR}/capa/VkLayer_odysseyvk_capa32.json" "${CMAKE_BINARY_DIR}/capa/instalada/VkLayer_odysseyvk_capa32.json")
+endif()
 # (v1.18) the earlier versions (tools/versiones.sh): `spatialhub rollback` calls it from here with pkexec
-install(PROGRAMS tools/versiones.sh tools/install-mako.sh tools/install-native.sh tools/distro-tag.sh DESTINATION lib/odysseyvk)
+install(PROGRAMS tools/settings_archive.py tools/versiones.sh tools/install-mako.sh tools/install-native.sh tools/distro-tag.sh tools/service-notice.sh DESTINATION lib/odysseyvk)
 # (v1.64) the one that passes the viewer the permission for the queue's priority (src/linux/priority.cpp; install.sh gives it to it)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(odysseyvk-priority src/linux/priority.cpp)
@@ -576,7 +649,7 @@ if(WAYLAND_CLIENT_FOUND)
                  ${PROTO_GEN})
   target_sources(odysseyvk-panel PRIVATE ${PLAT}/lockscreen.cpp)
   add_dependencies(odysseyvk-panel fuentes shaders)
-  if(ODYSSEYVK_ORT AND ORT_INC AND ORT_LIB)
+  if(ODYSSEYVK_ORT AND ORT_INC)
     target_compile_definitions(odysseyvk-panel PRIVATE SPATIALHUB_DEPTH_CONVERTER=1)
   endif()
   target_compile_definitions(odysseyvk-panel PRIVATE ODYSSEYVK_VERSION="${ODYSSEYVK_VERSION_STRING}" HAVE_WAYLAND_WM=1)
@@ -623,6 +696,24 @@ endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   # Keep the CMake target names so existing build commands still work.
   set_target_properties(odysseyvk PROPERTIES OUTPUT_NAME spatialhub)
+  # Windows Support runs outside the overlay. Qt for Python is needed only when opened.
+  find_program(NEO_PYTHON python3)
+  if(NEO_PYTHON)
+    set(windows_setup "${CMAKE_CURRENT_BINARY_DIR}/spatialhub-windows.pyz")
+    add_custom_command(OUTPUT "${windows_setup}"
+      COMMAND "${NEO_PYTHON}" -IB "${CMAKE_CURRENT_SOURCE_DIR}/tools/build_guesthouse_setup.py" "${windows_setup}"
+      DEPENDS tools/build_guesthouse_setup.py tools/guesthouse_setup.py tools/guesthouse_host.py
+              tools/guesthouse_vm.py tools/guesthouse_media.py tools/guesthouse_plugins.py
+      VERBATIM)
+    add_custom_target(windows_setup_files DEPENDS "${windows_setup}")
+    add_dependencies(odysseyvk windows_setup_files)
+    if(TARGET odysseyvk-panel)
+      add_dependencies(odysseyvk-panel windows_setup_files)
+    endif()
+    install(FILES "${windows_setup}" DESTINATION bin)
+    install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/windows-plugins/" DESTINATION bin/windows-plugins
+            OPTIONAL FILES_MATCHING PATTERN "app-fit-v1.zip" PATTERN "shared-cpu-v1.zip")
+  endif()
   set(launcher_dir "${CMAKE_CURRENT_BINARY_DIR}/launchers")
   file(MAKE_DIRECTORY "${launcher_dir}")
   # Commands are English only. The one legacy name left is a hidden link for launch options and user units written by
@@ -648,8 +739,27 @@ exit 1
 ]=])
     install(PROGRAMS "${launcher_dir}/spatialhub-workshop" DESTINATION bin)
   endif()
+  # Record the installed files, including any RPATH edits. A version alone cannot
+  # distinguish two builds of the same preview, or a stale panel on PATH.
+  install(PROGRAMS tools/desktop-migration.sh DESTINATION lib/odysseyvk)
+  install(FILES spatialhub.desktop odysseyvk.desktop odysseyvk-play.desktop DESTINATION share/odysseyvk/launchers)
+  install(CODE [=[
+    set(root "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+    file(SHA256 "${root}/bin/spatialhub" runtime_hash)
+    file(SHA256 "${root}/bin/spatialhub-panel" panel_hash)
+    file(WRITE "${root}/lib/odysseyvk/desktop.sha256"
+         "${runtime_hash}  spatialhub\n${panel_hash}  spatialhub-panel\n")
+  ]=])
 endif()
 
+# Include the same notices in source installs, prebuilt archives and native packages.
+set(spatialhub_notices share/odysseyvk/notices)
+install(FILES LICENSE CONTRIBUTORS.md DESTINATION ${spatialhub_notices})
+install(FILES LICENSES/README LICENSES/MIT-origins.txt LICENSES/PolyForm-Noncommercial-1.0.0.txt
+        DESTINATION ${spatialhub_notices}/LICENSES)
+install(FILES assets/fuentes/OFL-Barlow.txt third_party/reshadefx/LICENSE.md
+        DESTINATION ${spatialhub_notices}/LICENSES)
+install(FILES modelos/LEEME.txt DESTINATION ${spatialhub_notices}/LICENSES RENAME face-models.txt)
 install(FILES udev/70-odysseyvk.rules DESTINATION /etc/udev/rules.d)
 # (v1.96) the desktop's wallpaper; each user's copy is put when it is turned on (src/wallpaper.h)
 install(DIRECTORY plasma/org.spatialhub.wallpaper DESTINATION share/odysseyvk/plasma)
@@ -666,6 +776,7 @@ install(FILES calib/3DStackCorrection_A.png calib/3DStackCorrection_B.png calib/
         DESTINATION share/odysseyvk/calib)
 # (3.0.44) the packaged head calibration, by monitor model and camera (head_calibration.h)
 install(FILES assets/head-calibration-defaults DESTINATION share/odysseyvk)
+install(DIRECTORY assets/game-effects/ DESTINATION share/odysseyvk/game-effects)
 # the screen tests (v1.63): `spatialhub screentest`
 install(PROGRAMS tools/screentest.sh DESTINATION share/odysseyvk/screentest)
 install(FILES assets/screentest/bars.png assets/screentest/letters.png assets/screentest/phase-left.png assets/screentest/phase-right.png

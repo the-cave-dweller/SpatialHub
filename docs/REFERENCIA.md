@@ -49,7 +49,7 @@ Lo que tienes:
 - **Ultrawide**: Juegos siempre a la vista en una mitad del hub (desde la 1.89).
 - **Un runtime de 3D y profundidad**: así se presenta ahora SpatialHub, integrado en el escritorio, los lanzadores y las herramientas.
 - Además: salvapantallas y, de fondo, el del sistema o un vídeo, una píldora de ShaderHub más limpia, la generación de cuadros desde el
-  borde derecho, y la licencia es PolyForm Noncommercial 1.0.0.
+  borde derecho. Esta versión se publicó bajo PolyForm Noncommercial 1.0.0. [Historial de licencias](../LICENSES/README).
 
 ## Lo nuevo de la 1.89
 
@@ -351,7 +351,7 @@ Lo que tienes:
 
 ### Lo nuevo de la 1.23
 
-- **Las órdenes de la terminal, en inglés**: `odysseyvk update`, `rollback`, `uninstall`, `settings`… Las de antes
+- **Las órdenes de la terminal, en inglés**: `spatialhub update`, `rollback`, `uninstall`, `settings`… Las de antes
   (`actualizar`, `volver`, `desinstalar`) valieron hasta la 2.6.29, que quitó los nombres en español.
 - **El reescalado de los vídeos llega a más**: reconoce el 144p, reescala todo lo que llegue a menos resolución que la
   pantalla (también un 1440p en 4K) y admite 6K y 8K de resolución final. Su resolución final se elige también en el
@@ -361,8 +361,8 @@ Lo que tienes:
 
 ### Lo nuevo de la 1.22
 
-- **El botón de actualizar del panel vuelve a actualizar.** Desde la 1.16 no hacía nada; si vienes de una de esas
-  versiones, actualiza una vez con `odysseyvk actualizar` en una terminal.
+- **El botón de actualizar del panel vuelve a actualizar.** Había dejado de funcionar en la 1.16. La orden actual en la
+  terminal es `spatialhub update`.
 
 ### Lo nuevo de la 1.21
 
@@ -932,6 +932,11 @@ X11 (Xwayland) y Wayland; la ventana se queda con su primer cuadro. No se usa de
 de cuadros dentro del juego, ni con HDR: ahí sigue por la ventana como antes. `SPATIALHUB_DIRECT_FRAMES=0` en la línea
 del juego lo apaga.
 
+Esos cuadros los entrega la capa de SpatialHub desde dentro del juego. Desde la 4.0, si la capa está apagada en ese
+juego, entra solo para eso: lleva los cuadros al visor y no hace nada más (ni profundidad, ni renderizado neuronal, ni
+límite de FPS). En un juego con anticheat la capa no entra y el juego sigue por su ventana; el registro del lanzador
+lo dice en su línea `[launch]`.
+
 ![Las integraciones de un juego](img/es/integrations.png)
 
 SpatialHub escribe la línea entera en la configuración de Steam. Steam solo la lee al arrancar y la
@@ -1003,7 +1008,7 @@ y la cámara van por él.
 Hecho sobre el trabajo de [macdissey-3d](https://github.com/Fulviuus/macdissey-3d) (macOS) y
 [Linux_3D_SBS_Player](https://github.com/m-j-tilley/Linux_3D_SBS_Player) (modelo de la lente), con
 [Depth Anything V2](https://github.com/DepthAnything/Depth-Anything-V2) para la profundidad y
-[YuNet](https://github.com/opencv/opencv_zoo) para detectar caras. Licencia MIT.
+[YuNet](https://github.com/opencv/opencv_zoo) para detectar caras. Consulta las [licencias y avisos](../LICENSES/README).
 
 El modo de nitidez en movimiento es el [Blur Busters CRT Beam Simulator](https://github.com/blurbusters/crt-beam-simulator)
 de Mark Rejhon (@BlurBusters) y Timothy Lottes (MIT), tal como lo adapta [ShaderBeam](https://github.com/mausimus/ShaderBeam)

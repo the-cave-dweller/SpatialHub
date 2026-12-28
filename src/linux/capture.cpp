@@ -1,4 +1,5 @@
 #include "capture.h"
+#include "plugin_desktop.h"
 #include "capture_cadence.h"
 #include "util.h"
 
@@ -23,6 +24,7 @@
 #include <poll.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
 
 namespace {
@@ -91,8 +93,23 @@ struct DmaSnapshotLease {
 };
 
 struct WindowCapture::Impl {
+  // Keep the user's authorized session alive only while its stream is in use.
+  desktopplugin::Adapter adapter;
+  int remote = -1;
+  bool alternate(uint32_t op, const std::string &target) {
+    if (!adapter.open()) return false;
+    ShdStream source{};
+    if (!adapter.capture(op, target, source)) { adapter.reset(); return false; }
+    remote = source.remote_fd;
+    stCreated(this, nullptr, source.node_id);
+    if (startPipeWire()) return true;
+    closeAll();
+    return false;
+  }
   explicit Impl(bool hold) : retainDma(hold) {}
   const bool retainDma;
+  /* (3.5.14) written once per published frame (capture.h, wakeFd) */
+  const int wake = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   std::shared_ptr<DmaReturns> dmaReturns;
   /* ---- Wayland ---- */
   wl_display *dpy = nullptr;
@@ -108,6 +125,7 @@ struct WindowCapture::Impl {
 
   /* ---- PipeWire ---- */
   pw_thread_loop *loop = nullptr;
+  pw_context *context = nullptr;
   pw_core *core = nullptr;
   pw_stream *pwStream = nullptr;
   pw_registry *pwRegistry = nullptr;
@@ -123,6 +141,7 @@ struct WindowCapture::Impl {
   int fmtW = 0, fmtH = 0;
   WindowCapture::MemoryConsumer memoryConsumer;
   unsigned memoryMaxFps = 0;
+  uint32_t preferredW = 1920, preferredH = 1080;
   bool boundedMemoryFormat = false;
   std::atomic<bool> memoryStreamEnded{false};
   std::chrono::steady_clock::time_point memoryFrameAt;
@@ -162,7 +181,10 @@ struct WindowCapture::Impl {
   bool shmSeen = false, dmabufSeen = false;
   std::string note;
 
-  ~Impl() { closeAll(); }
+  ~Impl() {
+    closeAll();
+    if (wake >= 0) ::close(wake);
+  }
 
   void setNote(const std::string &s) {
     std::lock_guard<std::mutex> g(mtx);
@@ -192,9 +214,19 @@ struct WindowCapture::Impl {
     if (loop) {
       pw_thread_loop_unlock(loop);
       pw_thread_loop_stop(loop);
+      /* (4.0) The context has a data loop of its own, with an event queue and its wakeup descriptor. It was never
+         destroyed, so every closed capture kept both. Full 3D reopens its picture of the desktop about once a second:
+         MEASURED on 23 Dec, the viewer gained one of each per second, reached its limit of 1024 descriptors in six
+         minutes, the DMA-BUF imports then failed as «out of device memory» and the watchdog restarted the viewer. */
+      if (context) {
+        pw_context_destroy(context);
+        context = nullptr;
+      }
       pw_thread_loop_destroy(loop);
       loop = nullptr;
     }
+    if (remote >= 0) ::close(std::exchange(remote, -1));
+    adapter.reset();
     if (stream) {
       zkde_screencast_stream_unstable_v1_destroy(stream);
       stream = nullptr;
@@ -305,8 +337,9 @@ struct WindowCapture::Impl {
     }
     pw_thread_loop_start(loop);
     pw_thread_loop_lock(loop);
-    pw_context *ctx = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0);
-    if (ctx) core = pw_context_connect(ctx, nullptr, 0);
+    context = pw_context_new(pw_thread_loop_get_loop(loop), nullptr, 0);
+    if (context) core = remote >= 0 ? pw_context_connect_fd(context, std::exchange(remote, -1), nullptr, 0)
+                                    : pw_context_connect(context, nullptr, 0);
     if (core) {
       pwRegistry = pw_core_get_registry(core, PW_VERSION_REGISTRY, 0);
       static const pw_registry_events re = {PW_VERSION_REGISTRY_EVENTS, &Impl::pwGlobal, &Impl::pwGlobalRemove};
@@ -378,7 +411,7 @@ struct WindowCapture::Impl {
     struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(almacen, sizeof almacen);
     const struct spa_pod *params[1] = {nullptr};
     if (soloMemoria) {
-      struct spa_rectangle tam = SPA_RECTANGLE(1920, 1080), tamMin = SPA_RECTANGLE(1, 1), tamMax = SPA_RECTANGLE(16384, 16384);
+      struct spa_rectangle tam = SPA_RECTANGLE(preferredW, preferredH), tamMin = SPA_RECTANGLE(1, 1), tamMax = SPA_RECTANGLE(16384, 16384);
       struct spa_fraction fr = SPA_FRACTION(60, 1), frMin = SPA_FRACTION(0, 1), frMax = SPA_FRACTION(1000, 1);
       params[0] = (const struct spa_pod *)spa_pod_builder_add_object(
           &pb, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
@@ -676,6 +709,10 @@ struct WindowCapture::Impl {
     frame.sequence = ++frameCount;
     previous = std::move(latest);
     latest = std::move(frame);
+    if (wake >= 0) {   /* after the count: a reader that drains and then looks at it misses nothing */
+      const uint64_t one = 1;
+      [[maybe_unused]] const ssize_t written = ::write(wake, &one, sizeof one);
+    }
     if (arrivalCount < arrivals.size() || frameWatchesPending) {
       const auto published = std::chrono::steady_clock::now();
       if (arrivalCount < arrivals.size()) arrivals[arrivalCount++] = published;
@@ -868,8 +905,9 @@ bool WindowCapture::start(const std::string &uuid, std::string *err) {
   wl_registry_add_listener(d->registry, &rl, d.get());
   wl_display_roundtrip(d->dpy);
   if (!d->cast) {
+    if (d->alternate(SHD_CAPTURE_WINDOW, uuid)) return true;
     stop();
-    err_ = "el compositor no ofrece zkde_screencast_unstable_v1 (hace falta KDE/KWin)";
+    err_ = "No authorized window stream from KWin or a desktop adapter";
     if (err) *err = err_;
     return false;
   }
@@ -897,7 +935,10 @@ bool WindowCapture::startOutput(const std::string &connector, std::string *err) 
   wl_registry_add_listener(d->registry, &rl, d.get());
   wl_display_roundtrip(d->dpy);
   wl_display_roundtrip(d->dpy);   /* the screens' names */
-  if (!d->cast) return fail("the compositor does not offer zkde_screencast_unstable_v1 (KDE/KWin)");
+  if (!d->cast) {
+    if (d->alternate(SHD_CAPTURE_OUTPUT, connector)) return true;
+    return fail("No authorized output stream from KWin or a desktop adapter");
+  }
   wl_output *out = nullptr;
   for (const auto &o : d->outs)
     if (o->name == connector) out = o->obj;
@@ -909,6 +950,10 @@ bool WindowCapture::startOutput(const std::string &connector, std::string *err) 
 }
 
 void WindowCapture::setStreamClass(const std::string &pwClass) { d->streamClass = pwClass; }
+
+void WindowCapture::preferSize(int w, int h) {
+  if (w > 0 && h > 0) d->preferredW = (uint32_t)w, d->preferredH = (uint32_t)h;
+}
 
 void WindowCapture::setMemoryConsumer(unsigned maxFps, MemoryConsumer consumer) {
   d->memoryMaxFps = std::max(1u, maxFps);
@@ -923,10 +968,11 @@ void WindowCapture::stop() {
 
 bool WindowCapture::running() const { return d->dpy != nullptr; }
 
-int WindowCapture::fd() const { return d->dpy ? wl_display_get_fd(d->dpy) : -1; }
+int WindowCapture::fd() const { return d->adapter ? d->adapter.fd() : d->dpy ? wl_display_get_fd(d->dpy) : -1; }
 
 void WindowCapture::pump() {
   if (!d->dpy) return;
+  if (d->adapter && (d->adapter.dispatch(0) < 0 || d->memoryStreamEnded.load())) { stop(); return; }
   /* non-blocking pattern: reserve the read, flush what goes out, see whether there is incoming data and only then read it
      (the frame comes through PipeWire) */
   while (wl_display_prepare_read(d->dpy) != 0)
@@ -957,6 +1003,14 @@ uint64_t WindowCapture::frameCount() const {
 uint64_t WindowCapture::currentFrameCount() const {
   std::lock_guard<std::mutex> g(d->mtx);
   return d->latest.sequence;
+}
+
+int WindowCapture::wakeFd() const { return d->wake; }
+
+void WindowCapture::drainWake() {
+  if (d->wake < 0) return;
+  uint64_t n = 0;   /* one read empties an eventfd that is not a semaphore */
+  [[maybe_unused]] const ssize_t got = ::read(d->wake, &n, sizeof n);
 }
 
 frame_trace::Boundary WindowCapture::armFrameTrace(frame_trace::Event event, frame_trace::Time start,

@@ -20,6 +20,7 @@
    `spatialhub keyboard [--log FILE]` is what KWin starts (`teclado` is its alias); `keyboardRegister` puts it in kwinrc (or takes it
    out) */
 #pragma once
+#include "gamepad.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -70,6 +71,7 @@ public:
   bool field() const { return fd_ >= 0 && field_; }   /* a text field has the focus */
   /* the controller is the one in use on the desktop: A on a text field brings the keyboard */
   void lead(bool on);
+  void layout(pad::Family family);
   /* a controller button: "a", "b", "x", "y", "lb", "rb", "menu", "view", "up", "down", "left", "right"; kind 'p' pressed, 'r' repeated,
      'x' released */
   void pad(const char *button, char kind);
@@ -86,5 +88,5 @@ private:
   bool panel_ = false;
   double tried_ = -10.0;
   bool shown_ = false, field_ = false;
-  int lead_ = -1;
+  int lead_ = -1, layout_ = -1;
 };

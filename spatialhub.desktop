@@ -14,7 +14,7 @@ Icon=spatialhub
 Terminal=false
 Categories=AudioVideo;Video;
 StartupNotify=false
-Actions=juegos;play;taller;
+Actions=console;desktop;juegos;play;taller;
 
 [Desktop Action juegos]
 Name=Games
@@ -30,3 +30,13 @@ Exec=spatialhub play %f
 Name=Workshop settings
 Name[es_MX]=Ajustes de taller
 Exec=spatialhub-workshop
+
+[Desktop Action console]
+Name=Console
+Name[es_MX]=Consola
+Exec=spatialhub-panel --console
+
+[Desktop Action desktop]
+Name=Back to desktop
+Name[es_MX]=Volver al escritorio
+Exec=spatialhub-panel --desktop

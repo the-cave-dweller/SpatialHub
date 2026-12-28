@@ -28,3 +28,7 @@ samples/trama*
 .idea/
 .cache/
 compile_commands.json
+
+# Python cache from local checks
+__pycache__/
+*.py[cod]

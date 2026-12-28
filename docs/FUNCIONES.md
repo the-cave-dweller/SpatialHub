@@ -100,7 +100,7 @@ modelo es el que extrajiste de tu propio `nvngx_dlssnr.dll`; SpatialHub no lo tr
 **Ajustes › Complementos**, o instálalo para tu usuario, sin root:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/the-cave-dweller/spatialhub-neural/main/install.sh | SPATIALHUB_PLUGIN_HOST_QUERY=1 sh
 ```
 
 Corre la red antes de DLSS dentro del juego (*En el juego · SpatialHub* en *Dónde corre*) y sobre la imagen terminada en
@@ -146,8 +146,9 @@ con un botón para copiarla; o enciende el monitor 3D antes de entrar en la sesi
 <p align="center"><img src="img/readme/es/new.svg" width="960" alt="Desde la 2.0: Full 3D mode, todas tus tiendas en una lista, el modo mando y ultrawide"></p>
 
 Las ventanas pueden quedar delante del cristal, en su plano o detrás, y al mover la cabeza las capas se desplazan a
-distinta velocidad. Con **Mirada e inclinación**, la ventana activa se inclina con tu postura. **Centrar postura**
-vuelve a medir tu posición desde el hub. El panel de Plasma conserva su plano.
+distinta velocidad. Con **Mirada e inclinación**, la ventana activa se inclina con tu postura. La postura de reposo sigue
+cómo te sientas, así que la inclinación se nivela sola al acomodarte, y mirar otra pantalla no la mueve. **Centrar postura**
+vuelve a medir tu posición desde el hub al momento. El panel de Plasma conserva su plano.
 
 ### La vista de depuración de profundidad
 
@@ -239,6 +240,9 @@ ella llegas al hub, a Efectos, a la vista de depuración, al escritorio y, en un
   tamaño.
 - **Vídeo:** en YouTube los gatillos saltan atrás y adelante.
 - **Juego:** una pulsación de Vista se queda en el juego; dos abren la guía lateral y dan el mando al hub.
+- **Windows en una VM de Guesthouse:** con [vm-device-bridge](https://github.com/the-cave-dweller/vm-device-bridge), un
+  programa aparte, tus mandos juegan también en los juegos de la VM mientras su ventana está al frente, y siguen en Linux.
+  La rueda tiene entonces el botón Xbox de Windows, y la pestaña Gamepad la fila *Mandos en Windows*.
 
 La pestaña **Gamepad** prueba botones, ejes y vibración y guarda tus controles por modo. Con *Animaciones de la
 interfaz* apagado en Ajustes, todo cambia al instante.

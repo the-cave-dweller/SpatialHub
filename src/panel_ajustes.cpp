@@ -2,10 +2,18 @@
    carry it too, an executable without the viewer's libraries (onnxruntime, OpenCV, mpv...), which the panel does not use
    and which took ~45 ms to load each time it opened (Rodolfo: «optimize the opening and closing of the layer to your best»;
    «Yes, do it»). */
+#include <utility>
 #include "linux/kde_shortcuts.h"   /* (3.0.42) the wheel's KDE actions */
 #include "attract.h"   /* (v1.72) the panel at rest */
+#include "game_intro.h"
+#include "library_focus.h"
 #include "gamepad.h"   /* (1.98) the controller */
-#include "pad_text_keyboard.h"   /* (3.1) a field opened with the controller brings the on-screen keyboard */
+#include "pad_cover.h"
+#include "pad_resume.h"
+#include "pad_panel.h"
+#include "pad_order.h"
+#include "pad_text_keyboard.h"
+#include "panel_keyboard.h"
 #include "pinned_tabs.h"   /* (3.1) the old 3D tab is «Pantalla y 3D» pinned */
 #include "teclado.h"
 #include "headshare.h"   /* (2.0) the head, from a viewer that has the camera */
@@ -14,9 +22,10 @@
 #include "camera_hang.h"   /* (3.0.56) the monitor camera that hung */
 #include "games_order.h"   /* (1.98) the carousel goes in the grid's order and by its letters */
 #include "panel_ajustes.h"
+#include "guest_game_depth.h"
 #include "hub_visibility.h"
 #include "marca.h"
-#include "mako_offer.h"   /* (1.98) the offer of MAKO FG the first time */
+#include "mako_offer.h"   // Explicit MAKO FG details
 #include "full3d_hint.h"  /* (2.2) and the hint inviting to try Full 3D mode */
 
 #include "ircam.h"
@@ -31,17 +40,27 @@
 #include "ajuste.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "plugin_actions.h"
 #include "plugin_updates.h"   /* (3.0.2) the plugin updates' look on opening */
 #include "accounts.h"   /* (1.98) */
 #include "panel_layout.h"
 #include "pad_profiles.h"
+#include "wallpaper.h"
+#include "dashboard_art.h"
+#include "console_input.h"
+#include "pad_symbols.h"
+#include "console_login.h"
+#include "desktop_session.h"
+#include "console_route.h"
 #include "pad_guide.h"
 #include "pantallas.h"
 #include "hdr_eyes.h"
 #include "handover.h"
 #include "gamescope_mode.h"
+#include "store_sync.h"
 #include "stores.h"
 #include "steam_wheel.h"
+#include "linux/steam_client.h"
 #include "shaderhub.h"
 #include "efectos.h"   /* (v1.18) the effects view */
 #include "integraciones.h"
@@ -50,6 +69,7 @@
 #include "idioma.h"
 #include "neural_viewer_host.h"
 #include "wm.h"
+#include "image_viewer.h"
 #include "task_toggle.h"   /* (3.1.2) the task bar entry hides and shows the hub */
 #include "weft_migration.h"
 #include "wheel_capture.h"   /* (3.1.2) the wheel out of every capture the viewer may show */
@@ -57,6 +77,7 @@
 #include "kde_corners.h"
 #include "overlay.h"
 #include "panel_window.h"   /* (3.1) the hub in a window, and when */
+#include "vm_device_bridge.h"   /* (3.6.2) the wheel's «Botón Xbox en Windows» (vm-device-bridge) */
 #endif
 #include "capture.h"
 #include "glimport.h"
@@ -65,6 +86,7 @@
 #include <cctype>
 #include <climits>
 #include <future>
+#include "panel_library.h"
 #include <fcntl.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -181,6 +203,7 @@ static std::string activeDesktopApp(const WindowMonitor &windows) {
 }
 
 static std::string windowGameProfile(const WindowInfo &window) {
+  if (guestwin::isGuestWindow(window.appId, window.pid)) return guestwin::selection(window.appId, window.pid).gamePreset();
   const std::string app = strLower(window.appId);
   if (app.empty() || hubidentity::isAppId(app) || app == "steam" || app == "plasmashell" || app == "org.kde.plasmashell") return {};
   const std::string other = stores::gameIdOfProcess(window.pid);
@@ -210,19 +233,35 @@ static uint32_t steamWheelViewer(const std::map<std::string, std::string> &hub, 
 }
 
 void paintTrace(const char *fmt, ...);   /* (3.0.48) linux/overlay.cpp */
-static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
-                                         bool placement, const std::string &guideWindow, bool &wheelVisible) {
+#include "pad_dashboard_panel.inc"
+#include "console_windows.inc"
+static bool desktopOccupied() {
+  const auto hub = ajuste::leerEstadoHub();
+  return dashboardField(hub, "runtime_activity") == "video" || libraryfocus::gameRunning(hub);
+}
+
+static void rememberMode(consolestart::Mode mode) {
+  if (!consolestart::remember(rutaEstadoOdyssey("last-mode"), mode))
+    std::fprintf(stderr, "[console] Could not save the last interface mode\n");
+}
+
+#include "console_session.inc"
+
+static padlauncher::Action runPadLauncher(const desktopsession::Channel &control, DashboardVisit &visit, const std::string &profile, Overlay &overlay, bool media, bool game, bool video3D, bool frameGen, bool fpsOn,
+                                         bool placement, const std::string &guideWindow, bool &wheelVisible,
+                                         bool vmGuide = false) {
   using padlauncher::Action;
   Hud::State &st = overlay.hud().state();
   const auto settings = prefs::leer();
   st.padConfirmEast = settings.mandoDerecha;
+  st.padFamily = visit.family;
   overlay.hud().animaciones(settings.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
   WindowMonitor windows;
   WindowInfo steamWindow;
   std::string steamId;
   VirtualInput steamKeys;
   const bool watching = windows.open(nullptr);
-  if (watching && (game || !media)) windows.sincroniza();
+  if (watching && (game || !media || !guideWindow.empty())) windows.sincroniza();
   const auto hubState = ajuste::leerEstadoHub();
   const uint32_t steamViewer = watching && game ? steamWheelViewer(hubState, guideWindow) : 0;
   if (watching && game) {
@@ -243,12 +282,13 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   const double opened = clock();
   st.padLauncher = {true, media, steamKeys.isOpen(), Action::None};
   st.padLauncher.game = game;
-  st.padLauncher.exclusionAvailable = !st.desktop3DApp.empty();
+  st.padLauncher.exclusionAvailable = !st.desktop3DApp.empty() && !imageviewer::matches(st.desktop3DApp);
   st.padLauncher.excluded = prefs::excludedFrom3D(settings, st.desktop3DApp);
   st.padLauncher.videoFormatAvailable = video3D && !game;
   st.padLauncher.frameGenAvailable = frameGen;
   st.padLauncher.fpsOn = fpsOn;
   st.padLauncher.placementAvailable = placement && !game;
+  st.padLauncher.vmGuide = vmGuide && game;   /* (3.6.2) the service saw the VM's window in front with the bridge ready */
   /* (3.0.42) on KDE: its Overview, Spectacle and the media keys fill the empty slots */
   st.padLauncher.kdeShortcuts = std::getenv("KDE_FULL_SESSION") != nullptr || std::string(std::getenv("XDG_CURRENT_DESKTOP") ? std::getenv("XDG_CURRENT_DESKTOP") : "").find("KDE") != std::string::npos;
   // Where it was left on this monitor. The arrows that say it can be moved stay up for its first moments.
@@ -266,12 +306,143 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
     st.padLauncher.posX = position.x, st.padLauncher.posY = position.y;
   };
   loadPosition();
-  st.padLauncher.moveHint = true;
+  const bool radial = padlauncher::wheelFirst(game, media, visit.console);
+  const bool startOnWheel = radial && !visit.inDashboard;
+  st.padLauncher.moveHint = startOnWheel;
+  if (startOnWheel && !game) st.padLauncher.selected = Action::Hub;
   const auto pid = hubState.find("runtime_viewer_pid"), output3d = hubState.find("pantalla");
   const bool performance = settings.expSinRed == "si" || settings.expSinRed == "suelo" || settings.expSinRed == "imagen";
   st.controllerAccent = marca::accentForOutput(overlay.connector(), output3d == hubState.end() ? "" : output3d->second,
       performance, rutaEstadoOdyssey("acento-cursor"), pid == hubState.end() ? -1 : std::strtol(pid->second.c_str(), nullptr, 10));
+  auto &board = st.dashboard;
+  const auto &ctx = st.padLauncher;
+  // Hub and Back switch between the wheel and dashboard in
+  // the same captured layer, without re-grabbing the device or leaking A.
+  const auto prepareBoard = [&] {
+    if (!board.tiles.empty()) {
+      board.active = true;
+      st.dashboardMotion = {};
+      return;
+    }
+    board.reset(ctx);
+    board.console = visit.console && !board.playing;
+    st.dashboardMotion = {};
+    board.fonds = !board.playing && settings.fondos && ctx.kdeShortcuts && wallpaper::possible();
+    board.depth = marca::palette(*st.controllerAccent) != marca::Palette::ShaderHub;
+    board.neural = prefs::neuralHere();
+    board.offload = prefs::offloadAvailable(overlay.connector());
+    board.parent = visit.parent;
+    board.full = dashboardField(hubState, "runtime_activity") == "full3d";
+    board.page = std::clamp(visit.page, 0, board.pages() - 1);
+    board.focus = visit.focus;
+    board.last = visit.last;
+    board.output = overlay.connector();
+    dashboardPins(board, ctx);
+    dashboardReadings(board, hubState);
+    if (!game && media) {
+      const auto conf = ajuste::leerServeConf();
+      const auto generator = dashboardField(conf, "fg_video_modelo");
+      board.generator = !mako::generadorInstalado() || generator == "weft" ? "Weft" :
+                        generator == "mako" ? "MAKO FG" : idioma::tr("Automático");
+    }
+    std::string activeId = steamId.empty() ? profile : steamId;
+    const auto appId = dashboardField(hubState, "juego");
+    if (game && (activeId.empty() || activeId == "*") && appId.rfind("steam_app_", 0) == 0)
+      activeId = appId.substr(10);
+    if (game || !media)
+      board.games = dashboardLibrary(activeId, game, settings.juegosOcultos);
+    const bool unknownGame = game && board.games.front().id.empty();
+    if (unknownGame && appId.rfind("steam_app_", 0) != 0) board.mediaTitle = appId;
+    if (watching && !guideWindow.empty() && (unknownGame || board.games.empty())) {
+      WindowInfo target;
+      if (windows.find(guideWindow, target) && !target.title.empty())
+        board.mediaTitle = target.title;
+    }
+    if (unknownGame)
+      board.games.front().name = board.mediaTitle.empty() ? idioma::tr("Juego") : board.mediaTitle;
+    if (!visit.inDashboard && !board.games.empty()) board.page = dashboard::Games;
+    if (!board.games.empty())
+      board.games[0].recent = board.games[0].recent || game;
+    if (!board.playing) {
+      board.outputs = overlay.namedOutputs();
+      board.filter = visit.filter;
+      board.listView = visit.listView;
+      board.storeView = board.section() == dashboard::Games && visit.storeView;
+      board.fromHome = board.section() == dashboard::Games && visit.fromHome;
+      board.indexGames();
+      for (int store = stores::kEpic; store <= stores::kAmazon; ++store) {
+        const std::string name = stores::info(store).name;
+        if (std::none_of(board.sources.begin(), board.sources.end(), [&](const auto &item) { return item.name == name; }) &&
+            stores::installed(store)) board.accounts.emplace_back(store, name);
+      }
+      if (!board.games.empty()) {
+        board.restore(board.games.front().id);
+        board.restore(visit.selection.empty() ? libraryfocus::load(board.games.front().lastPlayed) : visit.selection);
+      }
+      if (!visit.restoreGame.empty()) {
+        if (board.section() == dashboard::Games || (!board.games.empty() && board.games.front().id != visit.restoreGame)) {
+          board.page = dashboard::Games;
+          board.storeView = false;
+          board.restore(visit.restoreGame);
+        }
+        visit.restoreGame.clear();
+      }
+    }
+    board.compose(ctx);
+  };
+  if (!startOnWheel) prepareBoard();
+  std::future<dashboard::Game> art;
+  int loading = -1;
+  std::vector<int> retained;
+  auto updateArt = [&] {
+    if (!board.active)
+      return;
+    if (art.valid()) {
+      if (art.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+      board.games[loading] = art.get();
+      if (loading != 0) retained.push_back(loading);
+      overlay.dirty();
+    }
+    // Keep the recent title and only the visible jackets. An old decode may
+    // finish after a jump, so check its index before requesting the next one.
+    for (auto it = retained.begin(); it != retained.end();) {
+      if (board.nowPlaying() || std::any_of(board.tiles.begin(), board.tiles.end(), [&](const auto &tile) { return tile.game == *it; })) {
+        ++it;
+        continue;
+      }
+      auto &g = board.games[*it];
+      g.pixels.reset();
+      g.backdrop.reset();
+      g.width = g.height = 0;
+      it = retained.erase(it);
+    }
+    auto request = [&](int index) {
+      if (index < 0 || board.games[index].width != 0) return false;
+      loading = index;
+      art = std::async(std::launch::async, dashboardArt, board.games[index], index == 0,
+                       index == 0 && board.gameActive ? std::string(idioma::tr("Jugando ahora")) : std::string{});
+      return true;
+    };
+    if (request(board.current().game)) return;
+    if (board.nowPlaying())
+      for (int i = 1; i < int(board.games.size()); ++i)
+        if (request(i)) return;
+    for (const auto &t : board.tiles)
+      if (request(t.game)) break;
+  };
+  updateArt();
+  overlay.cursorHidden(!board.acceptsPointer());
   overlay.showAsk({}, {});
+  if (board.console && overlay.askVisible()) {
+    if (!visit.scope.empty())
+      desktopsession::Channel::ask(visit.scope + "-return", desktopsession::Request::Supersede);
+    rememberMode(consolestart::Mode::Console);
+    // Keep other displays usable. On legacy layer-shell the keyboard can
+    // only be exclusive, so leave it free and support pointer and controller.
+    if (overlay.tecladoAPedido()) overlay.modoTeclado(2);
+    visit.output = overlay.connector();
+  }
   wheelVisible = overlay.askVisible();
   /* (3.0.42) out of the desktop's capture while it is up: the Full 3D viewer showed a captured copy of it, late and with relief, as a
      second rim that trailed it when it was carried (Rodolfo's video, 7 Dec). Let back in when it goes, for the panel after it */
@@ -298,34 +469,177 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   const auto tellArea = [&] {
     padlauncher::Area area{overlay.connector(), 0.0f, 0.0f, 0.0f, (long)::getpid()};
     overlay.hud().padLauncherArea(&area.x, &area.y, &area.radius);
-    if (area.radius <= 0.0f || (std::fabs(area.x - told.x) < 0.002f && std::fabs(area.y - told.y) < 0.002f && area.output == told.output)) return;
+    if (area.radius <= 0.0f || (std::fabs(area.x - told.x) < 0.002f && std::fabs(area.y - told.y) < 0.002f && std::fabs(area.radius-told.radius)<0.002f && area.output == told.output)) return;
     setLauncherArea(&area);
     told = area;
   };
   tellArea();
 
   Gamepads pads;
-  pads.leftStickArrows(false);
+  bool centered=false;
+  pads.leftStickArrows(!radial);
+  double ringSince=opened;
+  pads.setBindings(padprofiles::load()[game?padprofiles::Game:media?padprofiles::Video:padprofiles::Desktop]);
+  st.padGuideBindings=pads.bindings();
   pads.confirmEast(st.padConfirmEast);
-  pads.grab(true);
+  // The long press can open Console before Guide comes up. Let other
+  // readers finish that press before grabbing, including read-only devices.
+  bool waitingForGuide = false;
+  if (board.console) {
+    std::vector<pad::Event> initial;
+    pads.poll(clock(), initial);
+    waitingForGuide = pads.guideDown();
+  }
+  if (!waitingForGuide) pads.grab(true);
   pad::GuideTap guide;
+  consoleinput::PointerReturn pointerReturn;
+  if (visit.byController) pointerReturn.controller(opened);
   Action action = Action::None, pressed = Action::None;
-  bool centered = false, done = false;
+  bool done = false;
+  double readings=opened, noticeUntil=0.0, disconnected=-1;
+  padkb::PanelKeyboard finder;
+  const auto editFind = [&](const padkb::PanelKeyboard::Edit &edit) {
+    if (!finder.active() || edit.empty()) return;
+    auto value = board.query;
+    if (edit.combo == "Escape" || edit.combo == "Return") {
+      if (edit.combo == "Return" && !board.found) return;
+      board.endFind(edit.combo == "Return");
+      finder.close(st);
+      pressed = Action::None;
+    } else {
+      if (edit.combo == "Backspace" && !value.empty()) {
+        size_t at = value.size()-1;
+        while (at && (value[at]&0xc0)==0x80) --at;
+        value.resize(at);
+      } else if (!edit.text.empty() && value.size()+edit.text.size() <= 96 && static_cast<unsigned char>(edit.text[0]) >= 32) value += edit.text;
+      if (value != board.query) board.findTitle(value);
+    }
+    overlay.dirty();
+  };
+  auto revision=pads.deviceRevision();
   double tick = clock(), movedAt = -1.0;
+  // The app ID was captured before this overlay received focus. Never
+  // redirect a pending per-app change to a different foreground window.
+  const auto toggleApp = [&] {
+    if (!st.padLauncher.exclusionAvailable || st.desktop3DApp.empty()) return;
+    std::string notice;
+    if (prefs::toggleDesktop3D(st.desktop3DApp, &notice))
+      st.padLauncher.excluded = prefs::excludedFrom3D(prefs::leer(), st.desktop3DApp);
+    if (board.active) {
+      board.notice = notice;
+      noticeUntil = clock() + 2.4;
+    } else if (!notice.empty()) ajuste::pedirAviso(notice, {}, 3);
+    overlay.dirty();
+  };
   while (!g_cierraPanel && !g_wakePanel && !done && overlay.askVisible() && !overlay.conexionCaida()) {
     overlay.waitAndDispatch(12);
+    using desktopsession::Request;
+    using desktopsession::State;
+    const auto requested = control.poll([&](Request request) {
+      if (request == Request::Status) return board.console ? State::Console : State::Desktop;
+      if (request == Request::Desktop) return State::Desktop;
+      if (request == Request::Console && (board.console || (!media && !game && !desktopOccupied()))) return State::Console;
+      return State::Busy;
+    });
+    if (requested == Request::Desktop && board.console) {
+      done = true;
+      action = Action::ExitConsole;
+      break;
+    }
+    if (requested == Request::Console && !board.console) {
+      done = true;
+      action = Action::Console;
+      break;
+    }
     std::vector<pad::Event> events;
     pads.poll(clock(), events);
-    if (pads.count() == 0 && clock() - opened > 0.5) break;
-    // The left stick aims; the right one carries the launcher around the screen (Rodolfo, 2.6.29: «izquierdo para
-    // opciones, derecho para moverlo en la pantalla»).
-    float x = 0.0f, y = 0.0f, moveX = 0.0f, moveY = 0.0f;
-    pads.leftStick(&x, &y);
+    visit.family = pads.family(visit.family);
+    if (st.padFamily != visit.family) {
+      st.padFamily = visit.family;
+      overlay.dirty();
+    }
+    if (waitingForGuide) {
+      events.clear();
+      if (!pads.guideDown()) {
+        waitingForGuide = false;
+        pads.grab(true);
+        pads.settle();
+      }
+    }
+    // With the controller in use, moving the mouse returns to the desktop library.
+    if (std::any_of(events.begin(), events.end(), [](const pad::Event &e) { return e.kind != pad::Event::Release; }))
+      pointerReturn.controller(clock());
+    if (board.console && board.acceptsPointer() && !finder.active() &&
+        pointerReturn.moved(overlay.hud().pointerX(), overlay.hud().pointerY(), clock())) {
+      done = true;
+      action = Action::ExitConsole;
+      visit.toDesktop = true;
+      break;
+    }
+    if(revision!=pads.deviceRevision()){
+      guide={};pressed=Action::None;revision=pads.deviceRevision();
+      centered = false;
+      st.padLauncher.selected = !game && !board.active ? Action::Hub : Action::None;
+      if(radial)pads.leftStickArrows(false);
+      if (finder.active()) editFind({"Escape",""});
+      board.confirming=false;
+      board.screen = -1;
+      overlay.dirty();
+    }
+    if (board.acceptsPointer()) {
+      if (board.console && g_taskToggle) break;
+      std::string combo, text;
+      while (board.console && overlay.takeTecla(combo,text)) {
+        if (finder.active()) editFind({combo,text});
+        else consoleinput::tap(events, combo=="Ctrl+F" ? pad::L3 : consoleinput::key(combo));
+      }
+      Overlay::Golpe click;
+      if (overlay.takeGolpe(click)) {
+        // Consume at most one action from a rendered frame. A double-click
+        // on a cover must not confirm the new prompt before it appears.
+        Overlay::Golpe extra;
+        while (overlay.takeGolpe(extra)) {}
+        if (finder.active()) {
+          if (click.tipo == Hud::HitPanelKey && click.item>=0) editFind(finder.click(click.item,clock()));
+          else if ((click.tipo==Hud::HitPanelKey && click.item==-1) ||
+                   (click.tipo==Hud::HitConsoleKey && click.item==pad::B)) editFind({"Escape",""});
+        } else if (click.tipo == Hud::HitConsoleKey && click.item >= 0 && click.item < pad::kButtons)
+          consoleinput::tap(events, static_cast<pad::Button>(click.item));
+        if (!board.confirming && click.tipo == Hud::HitConsolePage && click.item >= 0 && click.item < board.pages()) {
+          const int step = click.item - board.page;
+          if (step) {
+            st.dashboardMotion.turn(step > 0 ? 1 : -1);
+            board.turn(step, ctx);
+            pressed = Action::None;
+            overlay.dirty();
+          }
+        }
+        if (!board.confirming && click.tipo == Hud::HitConsoleLetter && board.browsing() &&
+            click.item >= 0 && click.item < int(board.letters.size())) {
+          pressed = Action::None;
+          board.selectCover(board.letters[click.item].first);
+          overlay.dirty();
+        }
+        if (!board.confirming && click.tipo == Hud::HitConsoleTile && click.item >= 0 && click.item < (int)board.tiles.size()) {
+          pressed = Action::None;
+          if (board.clickTile(click.item)) consoleinput::tap(events, pad::A);
+          overlay.dirty();
+        }
+      }
+    }
+    if(!pads.count() && !board.console){
+      if(disconnected<0)disconnected=clock();
+      if(clock()-disconnected>2.0)break;
+    } else disconnected=-1;
+    updateArt();
+    float moveX = 0.0f, moveY = 0.0f;
     pads.rightStick(&moveX, &moveY);
     const double now = clock();
+    if (board.active && st.dashboardMotion.passDue(now))
+      overlay.dirty();
     const float elapsed = (float)(now - tick);
     tick = now;
-    if (padlauncher::moving(moveX, moveY)) {
+    if ((!board.active || game || board.playing) && padlauncher::moving(moveX, moveY)) {
       float travelW = 0.0f, travelH = 0.0f;
       overlay.hud().padLauncherTravel(&travelW, &travelH);
       const auto next = padlauncher::movePosition(position, moveX, moveY, elapsed, travelW, travelH);
@@ -348,41 +662,199 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
        keeps the place too. One place per screen (by its EDID), for every mode */
     if (movedAt >= 0.0 && now - movedAt > 0.6 && (position.x != savedPosition.x || position.y != savedPosition.y))
       setLauncherPosition(positionKey, position), savedPosition = position;
-    const bool hint = now - opened < 1.8 || (movedAt >= 0.0 && now - movedAt < 0.6);
-    if (hint != st.padLauncher.moveHint) {
-      st.padLauncher.moveHint = hint;
-      overlay.dirty();
-    }
-    if (std::hypot(x, y) < 0.22f) centered = true;
-    const Action next = centered ? st.padLauncher.aim(x, y) : Action::None;
-    if (next != st.padLauncher.selected) {
-      st.padLauncher.selected = next;
-      overlay.dirty();
-    }
-    // The dot and the buttons' glow follow the stick itself, not only what it chooses.
-    if (std::fabs(x - st.padLauncher.stickX) > 0.004f || std::fabs(y - st.padLauncher.stickY) > 0.004f) {
-      st.padLauncher.stickX = x, st.padLauncher.stickY = y;
-      overlay.dirty();
-    }
-    for (const auto &event : events) {
-      if (guide.step(event) || (event.button == pad::B && event.kind == pad::Event::Release)) {
-        done = true;
-        break;
+    if(radial) {
+      auto &wheel=st.padLauncher;
+      float x=0,y=0;
+      pads.leftStick(&x,&y);
+      // Re-arm only at rest. The stick that picked Hub must not move the grid.
+      if(!centered && std::hypot(x,y)<.22f){
+        centered=true;
+        if(board.active)pads.leftStickArrows(true);
       }
-      if (event.button != pad::A) continue;
-      if (event.kind == pad::Event::Press) pressed = next;
-      if (event.kind == pad::Event::Release && pressed != Action::None) {
+      if(!board.active){
+        const bool hint=now-ringSince<1.8 || (movedAt>=0 && now-movedAt<.6);
+        const auto aimed=centered?wheel.aim(x,y):wheel.selected;
+        if(hint!=wheel.moveHint || aimed!=wheel.selected ||
+           std::fabs(x-wheel.stickX)>.004f || std::fabs(y-wheel.stickY)>.004f){
+          wheel.moveHint=hint;
+          wheel.selected=aimed;
+          wheel.stickX=x;wheel.stickY=y;
+          overlay.dirty();
+        }
+      }
+    }
+    if(now-readings>=1.0){
+      readings=now;
+      const auto live=ajuste::leerEstadoHub();
+      if(!dashboardField(hubState,"runtime_activity").empty() &&
+          (dashboardField(hubState,"runtime_activity")!=dashboardField(live,"runtime_activity") ||
+           dashboardField(hubState,"runtime_viewer_pid")!=dashboardField(live,"runtime_viewer_pid")))break;
+      if (board.active && libraryfocus::gameRunning(hubState) != libraryfocus::gameRunning(live)) break;
+      if(board.active && dashboardReadings(board,live))overlay.dirty();
+    }
+    if (finder.active()) {
+      editFind(finder.tick(now));
+      float x,y,w,h;
+      const auto scale = overlay.hud().scale();
+      if (overlay.hud().askBounds(&x,&y,&w,&h) && finder.sync(st,x/scale,y/scale,w/scale,h/scale)) overlay.dirty();
+    }
+    if(!board.notice.empty()&&now>=noticeUntil){ board.notice.clear();overlay.dirty(); }
+    for (const auto &event:events) {
+      if(guide.step(event)){done=true;break;}
+      const auto key=event.button;
+      const bool press=event.kind==pad::Event::Press;
+      if (finder.active()) {
+        if (key != pad::Guide) editFind(finder.input(event,now));
+        continue;
+      }
+      if (key==pad::L3 && press && board.beginFind()) {
+        pressed=Action::None;
+        finder.open(idioma::actual()==idioma::RU);
+        overlay.dirty();
+        continue;
+      }
+      if(key==pad::B && event.kind==pad::Event::Release){
+        pressed=Action::None;
+        if(board.active && board.back(ctx)){overlay.dirty();continue;}
+        if(radial && board.active){
+          board.active=false;
+          overlay.cursorHidden(true);
+          centered=false;
+          pads.leftStickArrows(false);
+          st.padLauncher.selected=Action::Hub;
+          st.padLauncher.stickX=st.padLauncher.stickY=0;
+          ringSince=now;
+          overlay.dirty();
+          break;
+        }
+        done=true;break;
+      }
+      if(!board.active){
+        auto &wheel=st.padLauncher;
+        if(pad::isDirection(key) && press){
+          const auto aimed=wheel.aim(float((key==pad::Right)-(key==pad::Left)),float((key==pad::Down)-(key==pad::Up)));
+          if(aimed!=Action::None)wheel.selected=aimed;
+          pressed=Action::None;
+          overlay.dirty();
+        }
+        if(key!=pad::A)continue;
+        if(press)pressed=wheel.selected;
+        if(event.kind!=pad::Event::Release || pressed==Action::None)continue;
         if (pressed == Action::Exclude3D) {
-          std::string notice;
-          if (prefs::toggleDesktop3D(st.desktop3DApp, &notice)) {
-            st.padLauncher.excluded = prefs::excludedFrom3D(prefs::leer(), st.desktop3DApp);
-            overlay.dirty();
-          } else if (!notice.empty()) {
-            ajuste::pedirAviso(notice, {}, 5);
-          }
+          toggleApp();
           pressed = Action::None;
           continue;
         }
+        if(pressed==Action::Hub){
+          pressed=Action::None;
+          centered=false;
+          wheel.moveHint=false;
+          prepareBoard();
+          overlay.cursorHidden(!board.acceptsPointer());
+          updateArt();
+          overlay.dirty();
+        }else{
+          action=pressed;
+          done=true;
+        }
+        break;
+      }
+      if(key!=pad::A && event.kind!=pad::Event::Release)pressed=Action::None;
+      if(board.confirming&&key!=pad::A)continue;
+      if (!board.playing && key == pad::View && press) {
+        if (board.picking()) board.screen = -1;
+        else {
+          board.outputs = overlay.namedOutputs();
+          board.pickScreen(0);
+        }
+        overlay.dirty();
+        continue;
+      }
+      if (board.picking()) {
+        if (key == pad::A && press) pressed = Action::MoveHub;
+        if (key == pad::A && event.kind == pad::Event::Release && pressed == Action::MoveHub) {
+          pressed = Action::None;
+          const auto name = board.outputs[board.screen].first;
+          const auto live = overlay.namedOutputs();
+          board.screen = -1;
+          if (name != board.output && std::any_of(live.begin(), live.end(), [&](const auto &it) { return it.first == name; })) {
+            visit.output = name;
+            visit.back = true;
+            action = Action::MoveHub;
+            done = true;
+            break;
+          }
+        }
+        if (pad::isDirection(key) && event.kind != pad::Event::Release) board.move(key);
+        if (press && (key == pad::LT || key == pad::RT)) board.pickScreen(key == pad::LT ? -1 : 1);
+        overlay.dirty();
+        continue;
+      }
+      if (!board.playing && !board.browsing() && press && (key == pad::LT || key == pad::RT)) {
+        board.outputs = overlay.namedOutputs();
+        if (board.outputs.size() > 1) board.pickScreen(key == pad::LT ? -1 : 1);
+        overlay.dirty();
+        continue;
+      }
+      if((key==pad::LB || key==pad::RB) && press){
+        st.dashboardMotion.turn(key==pad::RB?1:-1);
+        board.turn(key==pad::RB?1:-1,ctx);overlay.dirty();continue;
+      }
+      if (!board.playing && board.section() == dashboard::Games && press) {
+        if (key == pad::X && board.browsing()) {
+          if (desktopOccupied()) continue;
+          action = Action::SteamStore;
+          done = true;
+          break;
+        }
+        if (key == pad::R3 || key == pad::X) {
+          board.showStores(ctx);
+          overlay.dirty();
+          continue;
+        }
+        if (board.browsing() && (key == pad::LT || key == pad::RT || key == pad::Y)) {
+          if (key == pad::Y) board.changeView();
+          else board.jump(key == pad::RT ? 1 : -1);
+          overlay.dirty();
+          continue;
+        }
+      }
+      if(pad::isDirection(key)&&event.kind!=pad::Event::Release){
+        board.move(key);overlay.dirty();continue;
+      }
+      if ((key == pad::Y || key == pad::Menu) && press) {
+        if (board.canOpenSettings()) {
+          board.settings(ctx);
+          overlay.dirty();
+        }
+        continue;
+      }
+      if (key == pad::Effects && press) {
+        action = Action::Effects;
+        done = true;
+        break;
+      }
+      if(key!=pad::A)continue;
+      if(press)pressed=board.current().action;
+      if(event.kind==pad::Event::Release&&pressed!=Action::None&&pressed==board.current().action){
+        if (board.enter(ctx)) {
+          pressed = Action::None;
+          overlay.dirty();
+          continue;
+        }
+        if(pressed==Action::Play){
+          const int index=board.current().game;
+          if(index<0||index>=(int)board.games.size()||board.playing||desktopOccupied()){pressed=Action::None;continue;}
+          if(!board.confirming){board.confirming=true;pressed=Action::None;overlay.dirty();continue;}
+          visit.play=board.games[index].id;
+        }
+        if (pressed == Action::Exclude3D) {
+          toggleApp();
+          pressed = Action::None;
+          continue;
+        }
+        if (pressed == Action::Account) prefs::accountView(board.accounts[board.current().source].first);
+        if (pressed == Action::Accounts) prefs::accountView(-1);
         action = pressed;
         done = true;
         break;
@@ -415,20 +887,45 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
       }
     }
   }
+  if (finder.active()) editFind({"Escape",""});
   // Let the launcher fade out before its surface goes: a fixed short wait, so what was chosen is never held back for long.
   if (action != Action::RecenterFace && overlay.hud().conAnimaciones() && overlay.askVisible() && !overlay.conexionCaida() && !g_cierraPanel) {
     st.padLauncher.closing = true;
     overlay.dirty();
     const double closingSince = clock();
-    do overlay.waitAndDispatch(12);
-    while ((overlay.hud().animando() || clock() - closingSince < 0.03) && clock() - closingSince < 0.16 && overlay.askVisible() &&
+    const double closeLimit = board.active && !board.playing ? .085 : .16;
+    do overlay.waitAndDispatch(8);
+    while ((overlay.hud().animando() || clock() - closingSince < 0.03) && clock() - closingSince < closeLimit && overlay.askVisible() &&
            !overlay.conexionCaida());
+  }
+  if (board.console) {
+    overlay.modoTeclado(0);
+    // Only an explicit return counts. Editor navigation, game and store
+    // handoffs, shutdown and compositor loss leave the last choice intact.
+    if (!g_cierraPanel && !g_wakePanel && !overlay.conexionCaida() &&
+        ((done && (action == Action::None || action == Action::ExitConsole)) || g_taskToggle))
+      rememberMode(consolestart::Mode::Desktop);
   }
   overlay.hideAsk();
   overlay.dispatchPending();
   if (uncaptured) WindowMonitor::excludeOwnFromCapture(false);
   setLauncherArea(nullptr);
   if (position.x != savedPosition.x || position.y != savedPosition.y) setLauncherPosition(positionKey, position);
+  visit.page = board.page;
+  visit.focus = board.focus;
+  visit.last = board.last;
+  visit.parent = board.parent;
+  visit.listView = board.listView;
+  visit.storeView = board.storeView;
+  visit.fromHome = board.fromHome;
+  visit.filter = board.filter;
+  visit.selection = board.order.empty() ? "" : board.games[board.order[board.position]].id;
+  // Back can close the dashboard before the circular launcher releases input.
+  if (!board.playing && !visit.selection.empty()) libraryfocus::save(visit.selection);
+  visit.opened = action;
+  visit.inDashboard = board.active;
+  overlay.cursorHidden(false);
+  board = {};
   st.padLauncher = {};
   st.controllerAccent.reset();
   if (!g_cierraPanel && action != Action::RecenterFace) {
@@ -441,6 +938,14 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   }
   pads.grab(false);
   if (g_cierraPanel || g_wakePanel) return Action::None;
+  if (action == Action::VmGuide) {
+    /* (3.6.2) Windows' Xbox button: the pad's own Guide never reaches Windows, so the hub asks vm-device-bridge to press
+       the replica's (vm_device_bridge.h). The VM's window keeps the focus: Game Bar opens there */
+    std::string error;
+    if (vmbridge::sendGuideTap(150, &error)) std::printf("[gamepad] wheel: Xbox button in Windows\n"), std::fflush(stdout);
+    else std::fprintf(stderr, "[gamepad] wheel: Xbox button in Windows: %s\n", error.c_str());
+    return action;
+  }
   if (action == Action::Overview || action == Action::Screenshot || action == Action::PlayPause) {
     /* (3.0.42) KDE's own shortcuts, run once the wheel is gone (so it is not in the screenshot) */
     const char *component = action == Action::Overview ? "kwin" : action == Action::Screenshot ? "org_kde_spectacle_desktop" : "mediacontrol";
@@ -575,7 +1080,7 @@ static padlauncher::Action runPadLauncher(Overlay &overlay, bool media, bool gam
   return action;
 }
 
-int cmdAjustes(int argc, char **argv) {
+static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
   const std::string rutaPid = ajuste::rutaPanel();
   /* (3.0.56) --crash ID [--crash-yes]: the service, after the user answered Smoke's question about a game that died. It opens the
      report's page on that crash even when a panel is open (that one closes; this one goes on) */
@@ -594,6 +1099,8 @@ int cmdAjustes(int argc, char **argv) {
       std::fclose(f);
     }
     const bool other = viejo > 1 && viejo != (long)::getpid() && hubidentity::ownsProcess(viejo);
+    // Never toggle or terminate a different panel on an automatic return.
+    if (other && visit.console) { visit.back = false; return 0; }
     const bool otherHidden = other && ajuste::panelHidden(viejo);
     bool showOnly = false;
     for (int i = 0; i < argc; i++) showOnly = showOnly || std::strcmp(argv[i], "--show") == 0;
@@ -617,7 +1124,7 @@ int cmdAjustes(int argc, char **argv) {
   bool enJuegos = false, forzarGrande = false, desdePastilla = false, fromPad = false;
   bool videoEffectsPage = false, gameEffectsPage = false;
   bool padWheel = false, wheelMedia = false, wheelGame = false, wheelVideo3D = false, debugDirect = false, desktopEffectsAsked = false;
-  bool wheelFrameGen = false, wheelFpsOn = false, wheelPlacement = false;
+  bool wheelFrameGen = false, wheelFpsOn = false, wheelPlacement = false, wheelVmGuide = false;
   std::string effectsProfile;
   int pestanaPedida = -1;   /* (v1.25) --tab N: the one that was open when the panel moved to another screen */
   int pageFromAsked = -1;   /* (2.2) --from N: with a page (Efectos, Fondos), where its way back leads */
@@ -644,6 +1151,7 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--circular-framegen") wheelFrameGen = true;
     else if (a == "--circular-fps-on") wheelFpsOn = true;
     else if (a == "--circular-window-placement") wheelPlacement = true;
+    else if (a == "--circular-vm-guide") wheelVmGuide = true;   /* (3.6.2) the game in front is the VM's window (vm-device-bridge) */
     else if (a == "--video-effects") videoEffectsPage = true;
     else if (a == "--desktop-effects") desktopEffectsAsked = true;
     else if (a == "--effects-profile" && i + 1 < argc) effectsProfile = argv[++i];
@@ -658,6 +1166,37 @@ int cmdAjustes(int argc, char **argv) {
     else if (a == "--from-chip") fromChipAsked = true;
     else if (a == "--show") {}   /* (3.1.2) read above: with none open, it just opens */
   }
+  if (visit.toDesktop) {
+    // The pointer took over in Console: the library again, as the desktop's own window, on the screen Console was on.
+    visit.toDesktop = visit.inDashboard = false;
+    padWheel = fromPad = false;
+    pestanaPedida = 1;
+    if (!visit.output.empty()) pista = visit.output;
+  }
+  if (visit.inDashboard && !visit.output.empty() && padWheel) pista = visit.output;
+  if (visit.console) {
+    if (desktopOccupied()) { visit.back = false; return 0; }
+    if (!visit.output.empty()) pista = visit.output;
+    padWheel = fromPad = true;
+  }
+  // The direct effects shortcuts and explicit page requests still open their controls immediately.
+  if (fromPad && !padWheel && !headProbe && !videoEffectsPage && !gameEffectsPage && !desktopEffectsAsked && (pestanaPedida <= 0 || visit.back) &&
+      !fromChipAsked && pageFromAsked < 0 && volcado.empty()) {
+    padWheel = true;
+    const auto session = ajuste::leerEstadoHub();
+    const auto activity = dashboardField(session, "runtime_activity");
+    wheelGame = enJuegos || libraryfocus::gameRunning(session);
+    wheelMedia = activity == "game" || activity == "video";
+    wheelVideo3D = activity == "video" && dashboardField(session, "sesion_modo") != "flat";
+    if (wheelMedia) {
+      const auto state = ajuste::leerEstado();
+      wheelFrameGen = dashboardField(state, "framegen_menu") == "si";
+      wheelFpsOn = dashboardField(state, "fps_visible") == "si";
+    }
+  }
+  visit.back = visit.handoff = visit.started = false;
+  visit.steam.reset();
+  visit.play.clear();
   if (effectsProfile.find('/') != std::string::npos) effectsProfile.clear();
   std::signal(SIGTERM, alCerrarPanel);
   std::signal(SIGINT, alCerrarPanel);
@@ -685,6 +1224,17 @@ int cmdAjustes(int argc, char **argv) {
   }
   std::vector<std::pair<const char *, double>> pasos;
   auto paso = [&](const char *que) { pasos.push_back({que, relojA()}); };
+  // Read local provider catalogues alongside Wayland negotiation on the desktop.
+  // Controller hand-offs, explicit page actions and exports need their full input upfront.
+  PanelLibrary library;
+  const bool discover = !visit.console && !visit.toDesktop &&
+      (argc == 0 || (argc == 1 && (enJuegos || !std::strcmp(argv[0], "--show"))));
+  auto scanGames = [](const std::atomic<bool> &cancelled) {
+    auto games = prefs::juegosSteam(false, &cancelled);
+    if (cancelled) return games;
+    return prefs::includeOtherStores(std::move(games), false);
+  };
+  if (discover) library.discover(scanGames);
   Overlay ov;
   if (!pista.empty()) {
     prefs::pantallaDeAhora(pista);   // An explicit viewer launch also selects its display's settings.
@@ -727,6 +1277,11 @@ int cmdAjustes(int argc, char **argv) {
     return 1;
   }
   paso("capa");
+  desktopsession::Channel control;
+  if (!visit.scope.empty() && !control.open(visit.scope + "-panel")) {
+    std::fprintf(stderr, "[session] Another panel owns this Wayland session or its control socket is unavailable.\n");
+    return 1;
+  }
   if (FILE *f = std::fopen(rutaPid.c_str(), "we")) {
     std::fprintf(f, "%ld\n", (long)::getpid());
     std::fclose(f);
@@ -734,9 +1289,34 @@ int cmdAjustes(int argc, char **argv) {
   if (padWheel) {
     using padlauncher::Action;
     bool wheelVisible = false;
-    const Action action = runPadLauncher(ov, wheelMedia, wheelGame, wheelVideo3D,
-                                         wheelFrameGen, wheelFpsOn, wheelPlacement, guideWindow, wheelVisible);
-    if (action != Action::Hub && action != Action::Effects && action != Action::Debug) {
+    const Action action = runPadLauncher(control, visit, effectsProfile, ov, wheelMedia, wheelGame, wheelVideo3D,
+                                         wheelFrameGen, wheelFpsOn, wheelPlacement, guideWindow, wheelVisible, wheelVmGuide);
+    if (action == Action::MoveHub) {
+      ::unlink(rutaPid.c_str());
+      return 0;
+    }
+    if (!g_cierraPanel && !g_wakePanel && action == Action::Console) {
+      visit.console = visit.back = visit.byController = true;
+      visit.output = ov.connector();
+      visit.focus = 0;
+    }
+    if (visit.toDesktop) {
+      // Console only closes for an explicit return. After the pointer took over, the library follows it.
+      visit.toDesktop = action == Action::ExitConsole && !g_cierraPanel && !g_wakePanel && !ov.conexionCaida();
+      if (visit.toDesktop) {
+        visit.console = visit.byController = false;
+        visit.back = true;
+        ::unlink(rutaPid.c_str());
+        return 0;
+      }
+    }
+    visit.steam = consoleSteamRequest(action);
+    if (visit.steam || (visit.console && action == Action::Play && !visit.play.empty())) {
+      visit.handoff = !g_cierraPanel && !g_wakePanel;
+      ::unlink(rutaPid.c_str());
+      return 0;
+    }
+    if (dashboardTab(action)<0 && action != Action::Effects && action != Action::Debug) {
       ::unlink(rutaPid.c_str());
       if (action == Action::WindowPlacement) return padlauncher::kWindowPlacementExit;
       return wheelVisible || g_cierraPanel ? 0 : 1;
@@ -753,9 +1333,10 @@ int cmdAjustes(int argc, char **argv) {
       return sent ? 0 : 1;
     }
     desdePastilla = false;
-    if (action == Action::Hub) {
-      enJuegos = wheelGame;
-      pestanaPedida = wheelGame ? 1 : 0;
+    prefs::settingsSection(dashboardSection(action));
+    if (dashboardTab(action)>=0) {
+      pestanaPedida=dashboardTab(action);
+      enJuegos=pestanaPedida==1;
     }
     if (action == Action::Effects || action == Action::Debug) {
       debugDirect = action == Action::Debug;
@@ -764,12 +1345,12 @@ int cmdAjustes(int argc, char **argv) {
       else desktopEffectsAsked = true;
     }
   }
+  if(padWheel && visit.opened==padlauncher::Action::Upscaling) effectsProfile=efectos::kVideos;
   if (desktopEffectsAsked) {
     pestanaPedida = 5;
     effectsProfile = efectos::kDesktop;
   } else if (videoEffectsPage) effectsProfile = efectos::kVideos;
   const bool effectsPage = videoEffectsPage || gameEffectsPage;
-  bool controllerEffects = fromPad && (effectsPage || desktopEffectsAsked || pestanaPedida == 5);
   /* with a 3D video underneath the panel is seen through the lens: at double size, like the pill */
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
@@ -778,6 +1359,7 @@ int cmdAjustes(int argc, char **argv) {
      not match the overlay, adjust»). MEASURED on the G90XF: on the desktop it drew at 1.50 (the monitor's scale) and over
      the game at 2.00, so it came out 25 % smaller. It is decided below, when it is known whether there is a frame */
   bool grande = haySesion || forzarGrande;
+  prefs::cleanAutomaticReports();
   PanelPreferenceCache panelPreferences;
   std::vector<std::string> ids;
   std::vector<std::string> menuClaves;   /* (v1.17) what each option of the box tile's menu does */
@@ -786,7 +1368,15 @@ int cmdAjustes(int argc, char **argv) {
   Hud::State &st = ov.hud().state();
   prefs::fuentesSolas(true);   /* (v1.18) the effects tab looks at the public sources by itself every 12 h */
   /* (v1.18) on the desktop, the pin's tab (by default, Juegos); with an open session, as always: the 3D one */
-  st.pestanaInicio = pestanaInicio();
+  const char *padOverride = entornoOdyssey("ODYSSEYVK_MANDO");
+  const bool allowController = !(padOverride && padOverride[0] == '0');
+  // Establish the controller layout before an ultrawide screen can move Games into a side pane.
+  st.pad = fromPad && allowController && panelPreferences.read().mando;
+  st.controllerMenu = !haySesion && !wheelMedia && !wheelGame && !desdePastilla &&
+                      !gameEffectsPage && !videoEffectsPage && !headProbe;
+  const bool desktopStart = st.controllerMenu && !fromPad && !enJuegos;
+  const int startup = pestanaInicio(1);
+  st.pestanaInicio = startup == 1 ? 1 : pinnedtabs::startupTab(startup, pinnedTabsSaved());
   st.padTabShown = fromPad || pestanaPedida == panellayout::kGamepadTab;   /* the Gamepad tab: only with a controller (or asked for by number) */
   /* (v1.79) the interface as wide as it was left; (v1.80) on this monitor */
   std::string widthOn, widthKey;
@@ -811,23 +1401,53 @@ int cmdAjustes(int argc, char **argv) {
   }
   /* (2.2) a pin left on Efectos or Fondos, from when they were tabs, is not followed: they are pages now */
   st.pestana = effectsPage ? 5 : pestanaPedida >= 0 ? pestanaPedida : enJuegos ? 1 : (haySesion || Hud::isPage(st.pestanaInicio) ? 0 : st.pestanaInicio);
+  // Older previews used a separate Home tab and left this migration marker.
+  const std::string homeVisit = rutaEstadoOdyssey("home-v1.pending");
+  const bool firstHome = desktopStart && !effectsPage && !desktopEffectsAsked &&
+                         pestanaPedida < 0 && crashId.empty() && st.pestana == 1 &&
+                         ::access(homeVisit.c_str(), F_OK) == 0;
+  if (st.pestana == panellayout::kDesktopHome) st.pestana = 1;
   paso("layout");
   // Include covers on the first scan if the initial rows will need them.
-  bool conCaratulas = enJuegos || st.pestana == 1 || st.ultrawide;
-  std::vector<prefs::Juego> juegos = prefs::allGames(conCaratulas);
-  paso("juegos");
+  bool conCaratulas = enJuegos || st.pestana == 1 || st.pestana == panellayout::kDesktopHome || st.ultrawide;
+  // Keep exports synchronous. Interactive panels only need identities and titles to lay out the first frame.
+  const bool interactive = volcado.empty();
+  std::vector<prefs::Juego> juegos;
+  st.catalogPending = discover && !library.takeCatalog(juegos);
+  if (!discover) juegos = prefs::allGames(!interactive && conCaratulas);
+  auto loadArt = [](prefs::Juego &game) { prefs::loadPanelCover(game); };
   auto ponCaratulas = [&] {
     if (conCaratulas) return;
-    juegos = prefs::allGames(true);
     conCaratulas = true;
+    if (interactive) library.requestArt(juegos, loadArt);
+    else for (auto &game : juegos) loadArt(game);
   };
+  std::future<std::shared_ptr<const std::vector<prefs::Juego>>> history;
+  bool discardHistory = false, refreshingGames = false, refreshAgain = false;
+  auto invalidateHistory = [&] {
+    st.library.history.reset();
+    discardHistory = history.valid();
+  };
+  // Keep the current grid interactive until the complete replacement is ready.
+  auto refreshLibrary = [&] {
+    if (st.catalogPending || refreshingGames) { refreshAgain = true; return; }
+    if (interactive) {
+      refreshingGames = true;
+      library.discover(scanGames);
+    } else {
+      invalidateHistory();
+      juegos = prefs::allGames(conCaratulas);
+    }
+  };
+  if (interactive && conCaratulas) library.requestArt(juegos, loadArt);
+  paso("juegos");
   st.effectsFromViewer = effectsPage;
   st.pageFrom = pestanaPedida >= 0 && Hud::isPage(pestanaPedida) ? pageFromAsked : -1;
   st.chipPage = fromChipAsked && Hud::isPage(st.pestana) ? st.pestana : -1;
   st.version = std::string("SpatialHub ") + ODYSSEYVK_VERSION;
   st.desdePastilla = desdePastilla || entornoOdyssey("ODYSSEYVK_DESDE_PASTILLA");   /* (v1.16) the back arrow */
   /* (v1.16) vkDaedalus style, full screen; ODYSSEYVK_PANEL_VIEJO=1 leaves the earlier floating panel */
-  st.marco = effectsPage || !(entornoOdyssey("ODYSSEYVK_PANEL_VIEJO") && entornoOdyssey("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
+  st.marco = padWheel || effectsPage || !(entornoOdyssey("ODYSSEYVK_PANEL_VIEJO") && entornoOdyssey("ODYSSEYVK_PANEL_VIEJO")[0] == '1');
   /* (v1.18) the appearance is made by the compositor if it can (Overlay::aparicion): the panel is painted once, already
      whole, and it is the compositor that brings it down and fades it. Otherwise, the earlier way: `aparicion` from 0 to 1
      and repainting on each frame */
@@ -874,6 +1494,7 @@ int cmdAjustes(int argc, char **argv) {
   bool sobreVideoPanel = false;   /* (v1.18) a session without a game underneath: a video (tab 2 is its upscaling) */
   bool wideFilled = false;   /* (v1.89) the rows were put for a wide screen */
   bool waitForTestRelease = false;
+  storesync::State storeSync;
   auto gamepadProfiles = padprofiles::load();
   auto rellenar = [&] {
     if (st.pestana == panellayout::kGamepadTab) st.gamepadBindings = gamepadProfiles[st.gamepadProfile];
@@ -894,9 +1515,30 @@ int cmdAjustes(int argc, char **argv) {
     st.modes = ov.modes();   /* (v1.92) */
     st.panelOutput = ov.connector();
     wideFilled = st.ultrawide;
-    if (st.pestana == 1 || st.ultrawide) ponCaratulas();
+    if (st.pestana == 1 || st.pestana == panellayout::kDesktopHome || st.ultrawide) ponCaratulas();
     const prefs::Valores settings = prefs::leer();
+    st.steamChecksRequested = false;
     prefs::llenar(st, settings, juegos, ids);
+    if (!st.catalogPending && st.steamLibraryPending && !library.checking()) {
+      if (st.steamChecksRequested) {
+        if (panelcache::tracing()) std::fprintf(stderr,"[cache] Steam notices: checking games\n");
+        if (!library.prepare(juegos, [](const std::string &id) { (void)integ::sinCapa(id); })) {
+          st.steamLibraryPending = st.useNoticeCache = false;
+          prefs::llenar(st, settings, juegos, ids);
+        }
+      } else if (panelcache::tracing()) std::fprintf(stderr,"[cache] Steam notices: reused\n");
+    }
+    if (st.unifiedGames && st.library.needsHistory() &&
+        !history.valid() && !st.library.history) {
+      std::set<std::string> installed;
+      for (const auto &game : juegos) installed.insert(game.id);
+      history = std::async(std::launch::async,prefs::steamHistory,std::move(installed));
+    }
+    st.padFamily = visit.family;
+    st.launcherBack = padpanel::launcherBack(st, padWheel, dashboardTab(visit.opened), dashboardSection(visit.opened),
+                                            visit.opened == padlauncher::Action::Effects, debugDirect);
+    storeSync.describe(st);
+    if (st.catalogPending || (!ids.empty() && ids.front() == "stores:back")) st.storeSyncLabel.clear();
     ov.hud().animaciones(settings.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
     st.desplegado = -1;
     if (!cabezaDesp.empty())
@@ -934,13 +1576,29 @@ int cmdAjustes(int argc, char **argv) {
   };
   /* (3.0.30) Ajustes' list: back to its tiles (the fixed button by the title, B, Esc, its tab) */
   auto settingsHome = [&] {
+    const auto previous = st.settingsSection;
     std::string notice;
     bool close = false;
-    prefs::aplicar("ajustes:inicio", 0, 0.0f, true, juegos, &notice, &close);
+    if (st.dashboardChild) {
+      const std::string original = dashboardSection(visit.opened);
+      if (original.empty() || original == previous) {
+        visit.back = true;
+        g_cierraPanel = 1;
+        return;
+      }
+      prefs::settingsSection(original);
+    } else prefs::aplicar("ajustes:inicio", 0, 0.0f, true, juegos, &notice, &close);
     st.corrida = 0.0f;
     st.desplegado = -1;
     st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
     rellenar();
+    if (st.controllerMenu && st.pad && !previous.empty()) {
+      const auto row = std::find(ids.begin(), ids.end(), "ajustes:abrir:" + previous);
+      if (row != ids.end()) {
+        st.padHit = (int)Hud::HitPanelItem;
+        st.padItem = int(row - ids.begin());
+      }
+    }
     std::printf("[ajustes] section: home\n");
     std::fflush(stdout);
   };
@@ -1001,6 +1659,9 @@ int cmdAjustes(int argc, char **argv) {
   }
   sobreVideoPanel = effectsProfile == efectos::kVideos;
   const bool gameProfile = !effectsProfile.empty() && !sobreVideoPanel && effectsProfile != efectos::kDesktop;
+  st.controllerMenu = st.controllerMenu && !gameProfile && !sobreVideoPanel;
+  st.controllerLayout = st.controllerMenu && (padWheel || st.pad);
+  st.dashboardChild = padWheel && visit.inDashboard;
   const auto padView = sobreVideoPanel ? padprofiles::Video : gameProfile ? padprofiles::Game : padprofiles::Desktop;
   st.gamepadProfile = padView;
   if (gameProfile) {
@@ -1015,11 +1676,45 @@ int cmdAjustes(int argc, char **argv) {
   const bool viewerUnderPanel = haySesion || (effectsPage && (!padWheel || wheelMedia));
   st.vistaEnVivo = viewerUnderPanel;
   sinIntegraciones = haySesion || gameProfile || effectsPage;
+  // A launch closes its panel. Only the next controller visit to the desktop library can take the bookmark.
+  // Keep explicit account destinations and live playback separate from previous launches.
+  padresume::Selection afterGame;
+  bool checkedReturn = false;
+  auto readReturn = [&] {
+    if (st.catalogPending || checkedReturn || sinIntegraciones || !crashId.empty() || st.depuracion || desdePastilla || !volcado.empty()) return;
+    checkedReturn = true;
+    afterGame = padresume::take((long long)relojA());
+    if (!afterGame) return;
+    const std::string app = afterGame.id.substr(6);
+    const auto &hidden = panelPreferences.read().juegosOcultos;
+    if (std::find(hidden.begin(), hidden.end(), app) != hidden.end() ||
+        std::none_of(juegos.begin(), juegos.end(), [&](const auto &j) { return j.installed && j.id == app; }))
+      afterGame = {};
+  };
+  if (st.pad && !desktopEffectsAsked && !wheelMedia && !wheelGame &&
+      !padWheel && (pestanaPedida < 0 || st.pestana == 1)) {
+    readReturn();
+    if (afterGame) st.pestana = 1;
+  }
+  // Only warm the thread-safe per-game cache. All profile decisions and actual launches
+  // still go through the normal checks, and only the UI thread touches the settings model.
+  auto prepareNotices = [&] {
+    st.useNoticeCache = interactive && !sobreVideoPanel && !st.catalogPending &&
+        !integ::rutaLocalconfig().empty() && std::any_of(juegos.begin(),juegos.end(),[](const auto &game) {
+          return game.store == stores::kSteam && game.installed;
+        });
+    st.steamLibraryPending = st.catalogPending || st.useNoticeCache;
+  };
+  prepareNotices();
   rellenar();
   paso("filas");
   /* (v1.18) if the pin's tab does not exist here (one this version does not have, or hidden), the first one */
   if (st.pestana < 0 || (size_t)st.pestana >= st.pestanas.size() || (st.pestana > 0 && st.pestanas[(size_t)st.pestana].empty())) {
-    st.pestana = 0;
+    if (desktopStart && pestanaPedida < 0 && !effectsPage) {
+      st.pestana = st.pestanaInicio = 1;
+    } else {
+      st.pestana = 0;
+    }
     rellenar();
   }
   /* (3.0.56) opened on a game Smoke saw die: the report's page with it, and its draft when the user already said yes */
@@ -1058,7 +1753,7 @@ int cmdAjustes(int argc, char **argv) {
     return key.empty() ? (on.empty() ? std::string("default") : on) : key;
   }();
   panelwindow::Mode winMode{st.marco && !effectsPage, entornoOdyssey("ODYSSEYVK_PANEL_VENTANA") != nullptr || panelInWindow(modeKey), false, fromPad};
-  st.windowCan = winMode.allowed;
+  st.windowCan = winMode.allowed && !padWheel;
   st.marcoVentana = panelwindow::inWindow(winMode);
   /* and the panel's accent, KDE's highlight colour */
   colorResaltadoKde(st.acentoPanel);
@@ -1075,15 +1770,10 @@ int cmdAjustes(int argc, char **argv) {
   const bool overFull3d = ses != hub.end() && ses->second == "full3d";
   const prefs::Valores &blurSettings = panelPreferences.read();
   ov.desenfoque(blurSettings.desenfoque && !overFull3d && ((juegoUuid.empty() && !haySesion) || blurSettings.desenfoqueSiempre));
-  /* (1.98) the first time the interface opens, the offer of MAKO FG (mako_offer.h): on the desktop, with nothing in front */
-  /* (2.8.2) the very first start: the plugin picker (prefs::pickerStart) goes first; the MAKO FG offer waits for another opening */
   const bool pickerShown = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && prefs::pickerDue();
   if (pickerShown) prefs::pickerStart(st);
   double pickerLooked = 0.0;
-  const bool makoOffered = !pickerShown && st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && makooffer::due();
-  if (makoOffered) makooffer::start(st.makoOffer);
-  /* (2.2) the hint inviting to try Full 3D mode (full3d_hint.h), on the desktop too: it waits for the MAKO FG offer, if that one is up */
-  bool full3dHintDue = st.marco && !haySesion && juegoUuid.empty() && !st.depuracion && full3dhint::due();
+  bool full3dHintDue = st.marco && !st.controllerLayout && !haySesion && juegoUuid.empty() && !st.depuracion && full3dhint::due();
   bool full3dHintMarked = false;
   long makoAsked = 0;        /* when its button started the installation */
   double sessionLooked = -10.0;   /* (2.0) when the session was last looked at, and whether one wants the camera (Full 3D mode too) */
@@ -1130,6 +1820,11 @@ int cmdAjustes(int argc, char **argv) {
     return 1;
   }
   hubPresence.moveTo(ov.connector());
+  if (firstHome && st.pestana == 1) {
+    const std::string seen = rutaEstadoOdyssey("home-v1.seen");
+    if (::rename(homeVisit.c_str(), seen.c_str()) != 0)
+      std::fprintf(stderr, "[migration] Could not record the first Home visit.\n");
+  }
   std::unique_ptr<Overlay> destinationNotice;
   std::string noticeOutput;
   double retryNoticeAt = 0.0;
@@ -1152,6 +1847,9 @@ int cmdAjustes(int argc, char **argv) {
     const double now = relojA();
     if (now < retryNoticeAt) return;
     retryNoticeAt = now + 1.0;
+    // Stale monitor preferences must not rebuild an overlay and its font atlas every second.
+    const auto outputs = ov.namedOutputs();
+    if (std::none_of(outputs.begin(), outputs.end(), [&](const auto &entry) { return entry.first == output; })) return;
     auto notice = std::make_unique<Overlay>();
     notice->setPantalla(noticeOutput);
     if (!notice->open()) return;
@@ -1164,11 +1862,7 @@ int cmdAjustes(int argc, char **argv) {
     std::printf("[plugins] first-run picker shown; noted in %s\n", prefs::pickerMarkPath().c_str());
     std::fflush(stdout);
   }
-  if (makoOffered) {   /* it is in sight: whatever is answered, it is not shown again */
-    makooffer::markShown();
-    std::printf("[ajustes] MAKO FG offer shown (MAKO's layer %s); noted in %s\n", st.makoOffer.layer ? "installed" : "missing", makooffer::markPath().c_str());
-    std::fflush(stdout);
-  }
+
   /* the whole keyboard for the panel while it is open (v1.09): the game or the video underneath gets no keys, Esc closes it
      and the shortcuts are captured here */
   /* (v1.18) Over a game, no: the keyboard stays in the game (Rodolfo: «no puedo usar las settings mientras el juego anda,
@@ -1196,6 +1890,7 @@ int cmdAjustes(int argc, char **argv) {
      28 Nov with Cyberpunk (09:49:58): with the keyboard already in the game, the game stopped being the active one in the
      very second the panel opened, it minimised and the 3D closed after 6 s */
   if (!keepWindowFocus && panelPreferences.read().enBarraTareas) ov.ponEntradaBarra(idioma::trf("{} — Ajustes", {marca::nombre(st.sin3D)}));
+  if (st.catalogPending) std::printf("[panel] Library loading in the background\n");
   std::printf("[ajustes] panel puesto en %s (%s) · %d juegos de Steam\n", ov.outputName().c_str(),
               haySesion ? "al doble: hay una sesion 3D" : grande ? "al doble: el marco, como sobre un juego" : "tamano de escritorio", (int)juegos.size());
   std::fflush(stdout);
@@ -1208,7 +1903,7 @@ int cmdAjustes(int argc, char **argv) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
   };
-  double cerrarEn = -1.0, miradaHub = 0.0, miradaRend = 0.0;
+  double cerrarEn = -1.0, miradaHub = 0.0, miradaRend = reloj();
   double displayModesCheckedAt = 0.0;
   double copiadoHasta = -1.0;   /* (v1.14) until when the footer's Copiar button says «Copiado» */
   /* (v1.15) ODYSSEYVK_PANEL_GUION, to test in a separate KWin (without mouse or keyboard): steps «SECONDS ACTION ARG»
@@ -1236,8 +1931,8 @@ int cmdAjustes(int argc, char **argv) {
     }
   }
   std::deque<Overlay::Golpe> golpesGuion;
-  /* (3.1) the controller's on-screen keyboard for the text fields: its own link (not the service's), what was asked of it, the field it was
-     asked for, and whether the click being handled came from the controller */
+  // The in-panel board writes directly to the editor. Pointer-opened fields can still use KWin.
+  padkb::PanelKeyboard panelKeys;
   KeyboardLink padKb(true);
   padtextkb::Route padKbRoute;
   std::string padKbField;
@@ -1247,8 +1942,6 @@ int cmdAjustes(int argc, char **argv) {
      it came from there; B goes back (a list, the game's page, the pill) and closes. Launching a game gives it to the game at once.
      With the mouse or the keyboard the ring hides; the next press of the controller brings it back */
   std::unique_ptr<Gamepads> pads;
-  const char *padOverride = entornoOdyssey("ODYSSEYVK_MANDO");
-  const bool allowController = !(padOverride && padOverride[0] == '0');
   auto configureReader = [&](const prefs::Valores &settings) {
     if (!pads) {
       pads = std::make_unique<Gamepads>();
@@ -1273,7 +1966,7 @@ int cmdAjustes(int argc, char **argv) {
   }
   const std::string guidePath = padguide::marker(guideMode, guideWindow);
   auto foldGuide = [&] {
-    if (st.padGuideCollapsed) return;
+    if (st.controllerMenu || st.padGuideCollapsed) return;
     st.padGuideCollapsed = true;
     padguide::remember(guidePath, true);
   };
@@ -1300,11 +1993,22 @@ int cmdAjustes(int argc, char **argv) {
   /* (1.98) Juegos as a carousel with the controller (Rodolfo: «que una vez en la lista de espera se pueda scrolear entre esas portadas con los
      gatillos y elegir un juego con a [...] que ese sea el comportamiento default de la seccion de juegos en la version de mando», «que el cambio
      de vista en esa seccion sea con y», «que el carrusel quepa en el area, no que se lleve toda la pantalla», «tambien con stick de lado a lado»):
-     the covers at rest inside the list's box, turned by the d-pad, the left stick (one by one), the triggers and the right stick (spinning);
+     the covers inside the list box, turned by the D-pad or the shoulders, with continuous spin on the right stick;
      up and down go to the next letter, A plays the one in front, Y goes to the grid and back. The ring has `carN` places (24 at most) over the
      whole library: the one going round at the back, out of sight, takes the next game's cover. Not over a running game: there Juegos shows
      only that one («el menu de juegos no abre otros») */
-  bool carWant = true;
+  bool carWant = true, carVisit = false;
+  std::string carReturn;
+  padresume::Reconnect reconnect;
+  bool reconnectGuide = false;
+  int reconnectTab = -1;
+  double reconnectTouch = 0.0;
+  std::string reconnectRow;
+  padresume::Selection reconnectCover;
+  int padGridRow = -1;
+  std::string padGridReturn;   // Back from a grid shortcut restores the grid rather than starting a new visit.
+  double carRetryAt = 0.0;
+  int carFailures = 0;
   std::vector<prefs::Juego> carLib;
   double carLine = 0.0, carShown = 0.0, carAt = -1.0;
   bool carStarted = false, carSpinning = false;
@@ -1316,7 +2020,7 @@ int cmdAjustes(int argc, char **argv) {
   auto carIndex = [&](long line) { const long n = (long)carLib.size(); return (int)(((line % n) + n) % n); };
   auto carLoad = [](const std::string &id, const std::string &name) {
     Overlay::RestCover c;
-    if (prefs::coverWhole(id, c.rgba, c.w, c.h) && c.w >= 16 && c.h >= 16) {
+    if (prefs::coverWhole(id, c.rgba, c.w, c.h, name) && c.w >= 16 && c.h >= 16) {
       /* at half size (four pixels into one): what turning uploads to the card while it turns is a quarter, and in a box it is enough. MEASURED
          with 600x900 ones: 120 late frames in 30 s while spinning, up to 45 ms */
       while (c.w >= 520) {
@@ -1358,23 +2062,83 @@ int cmdAjustes(int argc, char **argv) {
     return c;
   };
   auto carLetter = [](const std::string &n) { return games::letterOf(n); };   /* the grid's letter, so that both say the same */
-  auto padEngage = [&](bool on, const char *why) {
+  /* (3.1) A held on a tab or a tile (when, and what), and the one being carried with the D-pad (the pointer it moves, and where it began) */
+  struct {
+    double at = -1.0;
+    Hud::PadTarget t;
+  } padHold;
+  struct {
+    bool on = false;
+    float x = 0.0f, y = 0.0f;
+  } padCarry;
+  padorder::Move padOrder;
+  auto padBusy = [&] { return padHold.at >= 0.0 || padCarry.on || st.padOrder.active(); };
+  auto cancelPadCarry = [&] {
+    padHold.at = -1.0;
+    padOrder.cancel(st);
+    if (padCarry.on) {
+      ov.ratonPrueba(-2, padCarry.x, padCarry.y);
+      padCarry.on = false;
+    }
+  };
+  auto padEngage = [&](bool on, const char *why, bool keepFocus = false) {
     if (!pads || padHere == on) return;
     if (on) {
-      if (padguide::folded(guidePath)) st.padGuideCollapsed = true;
-    } else {
+      if (!st.controllerMenu && padguide::folded(guidePath)) st.padGuideCollapsed = true;
+    } else if (!keepFocus) {
       foldGuide();
     }
     padHere = on;
+    // Keep hit boxes stationary when the mouse moves across a controller menu.
+    if (on && st.controllerMenu) st.controllerLayout = true;
     st.pad = on, st.padHead = false;
     st.padConfirmEast = panelPreferences.read().mandoDerecha;
-    if (on) ov.hud().padHome(), ov.touch(), padTouched = ov.lastTouch();
+    if (on && !keepFocus) ov.hud().padHome();
+    if (on) ov.touch(), padTouched = ov.lastTouch();
     ov.cursorHidden(on);   /* (Rodolfo: «en el segundo monitor seguia mostrando el cursor normal aparte del de gamepad») */
     pads->grab(on);
     std::printf("[mando] %s: %s\n", why, on ? "the panel has the controller" : "the controller goes back to the game");
     std::fflush(stdout);
   };
   if (fromPad) padEngage(true, "opened from the controller");
+  auto gameStarted = [&](const std::string &id, int row, bool carousel) {
+    if (visit.console && id.rfind("juego:", 0) == 0) {
+      visit.started = visit.handoff = true;
+      visit.opened = padlauncher::Action::Play;
+      visit.play = id.substr(6);
+      visit.output = ov.connector();
+      padGiveIdle = true;
+      st.pad = st.padPointer = false;
+      return;
+    }
+    const auto selection = padresume::capture(ids, row, id, carousel);
+    if (!padresume::save(selection, (long long)reloj()))
+      std::printf("[mando] could not remember the selected cover\n");
+    padGiveIdle = true;
+    st.pad = st.padPointer = false;
+  };
+  // Use the same per-game action in both views, even when a store filter hides the front cover in the grid.
+  std::string previousPick;
+  double pickedAt = -1;
+  auto playWithPad = [&](const std::string &id, int row, bool carousel) {
+    if (!st.onDesktop || padGiveIdle || !golpesGuion.empty() || prefs::editandoTexto() ||
+        !padresume::capture(ids, row, id, carousel)) return;
+    bool close = false;
+    std::string notice;
+    const bool changed = prefs::aplicar(id, 0, 0.0f, true, juegos, &notice, &close);
+    if (!notice.empty()) st.pie = notice;
+    if (changed && close) {
+      gameStarted(id, row, carousel);
+      cerrarEn = reloj() + 1.2;
+    } else if (changed) rellenar();
+  };
+  // Confirmed on the dashboard, checked again against the current installed games.
+  if (padWheel && !visit.play.empty() && st.pad && st.onDesktop && !wheelMedia && !wheelGame) {
+    const auto &hidden = panelPreferences.read().juegosOcultos;
+    if (std::find(hidden.begin(), hidden.end(), visit.play) == hidden.end() &&
+        std::any_of(juegos.begin(), juegos.end(), [&](const auto &j) { return j.installed && j.id == visit.play; }))
+      playWithPad("juego:" + visit.play, -1, true);
+  }
   /* (3.0.44) «Calibrar la cabeza» over the whole screen (head_calibration.h): a least squares fit per axis of where the head points,
      saved for this monitor and camera. It reads the head the tracker shares (headshare.h), never a camera. (3.0.56) One flow that
      centres first (Rodolfo: «debe autocentrarse primero, no en 2 pasos»):
@@ -1603,6 +2367,12 @@ int cmdAjustes(int argc, char **argv) {
         st.headPosePreview.valid = false;
         return true;
       }
+      if (camera == "no-tracker") {   /* (3.6.28) the viewer could not open the tracking module (track_module.h) */
+        c.line = idioma::tr("El seguimiento de la cabeza no está disponible: reinstala o actualiza SpatialHub");
+        c.sub = idioma::tr("B para salir");
+        st.headPosePreview.valid = false;
+        return true;
+      }
       if (camera == "opening") {
         if (cal.openingSince < 0.0) cal.openingSince = now;
         c.line = idioma::tr("Abriendo la cámara…");
@@ -1762,6 +2532,11 @@ int cmdAjustes(int argc, char **argv) {
   std::vector<Overlay::RestCover> restCovers;
   Overlay::RestCover restCaption;   /* (v1.81) inside a game: what is being played */
   bool restRead = false;
+  int restStore = -1;
+  auto activeStore = [&] {
+    return st.storeView >= 0 && size_t(st.storeView)<st.stores.size() ? st.stores[st.storeView].id : -1;
+  };
+  unsigned catalogVersion = 0, restVersion = 0;
   double restWait = 0.0, restLooked = -10.0;
   float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
   /* (2.2) Efectos (5) and Fondos (6) open in the column on the left, with their preview in the rest of the screen: in the full-screen panel */
@@ -1771,7 +2546,7 @@ int cmdAjustes(int argc, char **argv) {
   int tabBeforeColumn = -1;
   auto hubTab = [&](int wanted) {
     auto usable = [&](int i) {
-      if (i < 0 || (size_t)i >= st.pestanas.size() || i == 5 || i == 6) return false;
+      if (i < 0 || (size_t)i >= st.pestanas.size() || Hud::isPage(i)) return false;
       if ((size_t)i < st.pestanaGris.size() && st.pestanaGris[(size_t)i]) return false;
       return i == 0 ? !st.sin3D : !st.pestanas[(size_t)i].empty();
     };
@@ -1870,15 +2645,7 @@ int cmdAjustes(int argc, char **argv) {
   double t0Aparicion = reloj();
   tasktoggle::Watch taskWatch;   /* (3.1.2) */
   bool taskHidden = false, taskAsked = false;
-  /* (3.1) A held on a tab or a tile (when, and what), and the one being carried with the D-pad (the pointer it moves, and where it began) */
-  struct {
-    double at = -1.0;
-    Hud::PadTarget t;
-  } padHold;
-  struct {
-    bool on = false;
-    float x = 0.0f, y = 0.0f;
-  } padCarry;
+  bool archiveHidden = false, archivePad = false;
   /* what it lasts (0.16 s); ODYSSEYVK_APARICION_SEG stretches it, to see it half way in a test */
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
@@ -1888,6 +2655,138 @@ int cmdAjustes(int argc, char **argv) {
     ov.waitAndDispatch(std::min(panelWait, ov.hud().videoPreviewWaitMillis()));
     Overlay::Golpe g;
     bool repintar = false;
+    if (storeSync.poll(reloj())) { rellenar(); repintar = true; }
+    // Apply results between gestures, and let the opening animation finish before
+    // deriving Steam notices. Use the current selection and search rather than a saved row.
+    const bool canUpdate = !g_cierraPanel && st.arrastrando < 0 && st.movingTab < 0 && st.movingCard < 0;
+    const double syncNow = reloj();
+    if (interactive && st.onDesktop && canUpdate) {
+      if (storeSync.schedule.checkAccounts(syncNow) && pluginupdates::online()) accounts::startDueRefresh();
+      if (!st.catalogPending && !refreshingGames && storeSync.startLocalIfDue(syncNow)) {
+        refreshLibrary();
+        rellenar();
+        repintar = true;
+      }
+    }
+    const bool catalogReady = canUpdate && (st.catalogPending || refreshingGames) && library.takeCatalog(juegos);
+    if (catalogReady) {
+      ++catalogVersion;
+      if (!refreshAgain) {
+        storeSync.schedule.scanned(syncNow);
+        storeSync.finishLocal();
+      }
+      st.catalogPending = refreshingGames = false;
+      invalidateHistory();
+      previousPick.clear();
+      st.library.match = -1;
+      if (refreshAgain) { refreshAgain = false; refreshLibrary(); }
+      prepareNotices();
+      if (conCaratulas) library.requestArt(juegos, loadArt);
+      std::printf("[panel] Library ready: %zu titles after %.0f ms\n", juegos.size(), (reloj() - tA0) * 1000.0);
+      std::fflush(stdout);
+    }
+    const bool artworkReady = canUpdate && library.takeArt(juegos, loadArt);
+    const bool noticesReady = canUpdate && aparA >= 1.0f && st.aparicion >= 1.0f && library.takeChecks();
+    if (noticesReady) st.steamLibraryPending = false;
+    if ((artworkReady || noticesReady) && std::getenv("SPATIALHUB_FILL_TRACE"))
+      std::fprintf(stderr, "[panel] Background work complete after %.0f ms (artwork=%d, Steam checks=%d)\n",
+                   (reloj() - tA0) * 1000.0, artworkReady, noticesReady);
+    if (catalogReady || noticesReady || (artworkReady && (st.pestana == 1 || st.halves))) {
+      rellenar();
+      repintar = true;
+    }
+    if (history.valid() && history.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      auto result = history.get();
+      if (!discardHistory) st.library.history = std::move(result);
+      discardHistory = false;
+      st.library.match = -1;
+      if (st.unifiedGames && st.library.needsHistory()) {
+        rellenar();
+        repintar = true;
+      }
+    }
+    auto selectMatch = [&](int row) {
+      if (!st.unifiedGames || !st.library.editing || row < desktophome::firstCover ||
+          size_t(row) >= ids.size() || ids[row].rfind("pick:",0) != 0) return;
+      st.selectedGame = ids[row].substr(5);
+      st.library.list = st.items[row].hidden ? desktophome::List::Hidden :
+                        st.items[row].notInstalled ? desktophome::List::Available : desktophome::List::Installed;
+      previousPick.clear();
+      prefs::clearLibrarySearch();
+      st.corrida = 0;
+      rellenar();
+      repintar = true;
+    };
+    auto editField = [&](const std::string &combo, const std::string &text) {
+      std::string notice;
+      const bool searching = prefs::idEditando() == "integ:library_search";
+      if (searching && st.unifiedGames) {
+        if (combo == "Up" || combo == "Down") {
+          st.library.moveMatch(combo == "Up" ? -1 : 1,int(ids.size())-desktophome::firstCover);
+          repintar = true;
+          return;
+        }
+        if ((combo == "Return" || combo == "KP_Enter") && st.library.match >= 0) {
+          selectMatch(desktophome::firstCover + st.library.match);
+          return;
+        }
+        st.library.match = -1;
+      }
+      if (!prefs::teclaTexto(combo, text, juegos, &notice)) return;
+      if (searching) st.corrida = 0;
+      if (!notice.empty()) st.pie = notice;
+      rellenar();
+      repintar = true;
+    };
+    auto typeOnPanel = [&](const padkb::PanelKeyboard::Edit &edit) {
+      if (!edit.empty() && panelKeys.active() && prefs::idEditando() == padKbField) editField(edit.combo, edit.text);
+    };
+    using desktopsession::Request;
+    using desktopsession::State;
+    const auto requested = control.poll([&](Request request) {
+      if (request == Request::Status) return visit.console ? State::Console : State::Desktop;
+      if (request == Request::Desktop && !visit.console) return State::Desktop;
+      if (request == Request::Console && visit.console && !taskHidden) return State::Console;
+      if (prefs::archiveRunning() || prefs::editandoTexto() || !prefs::capturando().empty() ||
+          padpanel::modal(st) || st.hdrTest || cal.mode || st.gamepadTesting || st.padOrder.active() ||
+          st.movingCard >= 0 || st.movingTab >= 0 || panelKeys.active()) return State::Busy;
+      if (request == Request::Desktop) return State::Desktop;
+      if (request == Request::Console && (visit.console || (st.onDesktop && !desktopOccupied()))) return State::Console;
+      return State::Busy;
+    });
+    if (requested == Request::Desktop && visit.console) {
+      rememberMode(consolestart::Mode::Desktop);
+      visit.back = false;
+      g_cierraPanel = 1;
+      break;
+    }
+    if (requested == Request::Console && (!visit.console || taskHidden)) {
+      visit.console = visit.back = true;
+      visit.byController = false;
+      visit.output = ov.connector();
+      g_cierraPanel = 1;
+      break;
+    }
+    if (prefs::archiveRunning()) {
+      // Release the panel's overlay and input grab so the native file chooser is reachable.
+      if (!archiveHidden) {
+        archivePad = padHere;
+        if (archivePad) padEngage(false, "file picker");
+        ov.tomarTeclado(false);
+        ov.hideAsk();
+        archiveHidden = true;
+      }
+      std::string notice;
+      const bool refreshWindows = prefs::windowsSetupRunning();
+      if (!prefs::takeArchiveResult(&notice)) continue;
+      if (refreshWindows) refreshLibrary();
+      archiveHidden = false;
+      rellenar();
+      st.pie = notice;
+      ov.showPanel(grande, quiereVelo && !st.fijado && !ov.hud().enColumna());
+      if (archivePad) padEngage(true, "file picker closed");
+      repintar = true;
+    }
     if (hdrPid > 0) {   /* (v1.82) the test ended by itself: its time, or it could not open */
       int how = 0;
       if (::waitpid(hdrPid, &how, WNOHANG) == hdrPid) {
@@ -1935,6 +2834,8 @@ int cmdAjustes(int argc, char **argv) {
       if (fromLauncher) g_taskToggle = 0, todo = tasktoggle::relaunch(taskHidden);
       if (wakeHidden) todo = tasktoggle::Do::Show;
       if (todo == tasktoggle::Do::Hide) {
+        ov.hud().resetPanelMotion();
+        panelKeys.releaseAll();
         /* our own fade, the compositor's alpha (KWin's minimise animation is not for a layer surface) */
         const double t0 = reloj(), fadeFor = 0.14;
         if (ov.puedeAparecerSola())
@@ -1957,6 +2858,7 @@ int cmdAjustes(int argc, char **argv) {
         if (FILE *hf = std::fopen(ajuste::panelHiddenPath().c_str(), "we")) std::fprintf(hf, "%ld\n", (long)::getpid()), std::fclose(hf);
         std::printf("[ajustes] hidden by the %s\n", fromLauncher ? "launcher" : "task bar entry"), std::fflush(stdout);
       } else if (todo == tasktoggle::Do::Show) {
+        ov.hud().resetPanelMotion();
         taskHidden = false;
         ::unlink(ajuste::panelHiddenPath().c_str());
 #ifdef HAVE_WAYLAND_WM
@@ -1997,7 +2899,9 @@ int cmdAjustes(int argc, char **argv) {
         if (const char *e = entornoOdyssey("ODYSSEYVK_REPOSO_SEG")) restWait = std::atof(e);   /* (tests) */
       }
       const bool gamesPage = st.pestana == 1 || ov.hud().overGames();   /* (3.1) the covers only come over Juegos */
-      const bool free = gamesPage && st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && st.chipMenu < 0 && !st.makoOffer.on && !st.picker.on &&
+      const bool free = gamesPage && !st.library.modal() && !st.library.editing &&
+                        (ids.empty() || ids.front() != "stores:back") &&
+                        (!st.unifiedGames || st.library.list == desktophome::List::Installed) && st.marco && st.aparicion >= 1.0f && aparA >= 1.0f && !ov.hud().enColumna() && !st.fijado && st.desplegado < 0 && st.teselaMenu < 0 && st.chipMenu < 0 && !st.makoOffer.on && !st.picker.on &&
                         !st.menuIdioma && st.arrastrando < 0 && st.moviendoFila < 0 && !prefs::editandoTexto() && prefs::capturando().empty() &&
                         !prefs::descargaEnMarcha() && cerrarEn < 0.0 && volcado.empty();
       const double quiet = now - ov.lastTouch();
@@ -2064,6 +2968,8 @@ int cmdAjustes(int argc, char **argv) {
       if (free && restWait > 0.0 && !ov.restShown() && !padHere) {   /* (1.98) with the controller, the carousel is Y's (Rodolfo: «que aqui entonces no haya espera de carrusel») */
         if (!restRead && !restJob.valid() && quiet >= std::max(0.0, restWait - 3.0)) {
           restIds.clear();
+          restStore = activeStore();
+          restVersion = catalogVersion;
           restHidden = panelPreferences.read().juegosOcultos;
           /* (v1.81) inside a game, its own alone and its name */
           const bool playing = !juegoUuid.empty() || !juegoActual.empty();
@@ -2076,7 +2982,7 @@ int cmdAjustes(int argc, char **argv) {
             if (name.empty() && !juegoUuid.empty() && wmPanel.find(juegoUuid, at)) name = at.title;
           }
           for (const prefs::Juego &j : juegos)
-            if (!playing && (int)restIds.size() < attract::kMost && std::find(restHidden.begin(), restHidden.end(), j.id) == restHidden.end()) restIds.push_back(j.id);
+            if (!playing && j.installed && prefs::inStore(j,restStore) && (int)restIds.size() < attract::kMost && std::find(restHidden.begin(), restHidden.end(), j.id) == restHidden.end()) restIds.push_back(j.id);
           const std::vector<std::string> idsNow = restIds;
           int cw = 0, ch = 0;
           ov.canvas(&cw, &ch);
@@ -2102,7 +3008,7 @@ int cmdAjustes(int argc, char **argv) {
           });
         }
         if (restJob.valid() && restJob.wait_for(std::chrono::seconds(0)) == std::future_status::ready) std::tie(restCovers, restCaption) = restJob.get(), restRead = true;
-        if (restRead && panelPreferences.read().juegosOcultos != restHidden) restRead = false;   /* (v1.74) one has been hidden, or is back */
+        if (restRead && (activeStore()!=restStore || catalogVersion!=restVersion || panelPreferences.read().juegosOcultos != restHidden)) restRead = false;   /* (v1.74) one has been hidden, or is back */
         if (restRead && quiet >= restWait) {
           std::vector<Overlay::RestCover> put;
           for (size_t k = 0; k < restCovers.size(); k++) {
@@ -2111,7 +3017,7 @@ int cmdAjustes(int argc, char **argv) {
             const std::vector<std::string> &shown = st.halves ? st.gamesIds : ids;
             if (st.pestana == 1 || st.halves)
               for (size_t i = 0; i < shown.size(); i++)
-                if (shown[i] == "juego:" + restIds[k] && !c.inGrid) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
+                if (!c.inGrid && shown[i] == (st.unifiedGames ? "pick:" : "juego:") + restIds[k]) c.inGrid = ov.hud().coverBox((int)i, &c.x, &c.y, &c.gw, &c.gh);
             put.push_back(std::move(c));
           }
           std::string e;
@@ -2185,6 +3091,9 @@ int cmdAjustes(int argc, char **argv) {
         Overlay::Golpe gg;
         gg.tipo = (int)Hud::HitPanelPestana, gg.sub = std::atoi(p.arg.c_str());
         golpesGuion.push_back(gg);
+      } else if (p.accion == "right-click") {
+        float x = 0, y = 0;
+        if (std::sscanf(p.arg.c_str(), "%f %f", &x, &y) == 2) ov.ratonPrueba(2,x,y);
       } else if (p.accion == "clic") {   /* (v1.16) a click at x y of the canvas, like the mouse's (it goes through the layer) */
         float cx = 0.0f, cy = 0.0f;
         if (std::sscanf(p.arg.c_str(), "%f %f", &cx, &cy) == 2) ov.clicPrueba(cx, cy);
@@ -2230,7 +3139,11 @@ int cmdAjustes(int argc, char **argv) {
         gamepadProfiles = padprofiles::load();
       } else if (pads) {
         padEngage(false, "the controller mode was turned off");
-        if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+        cancelPadCarry();
+        if (padPointerDown) ov.ratonPrueba(-2, st.padPointerX, st.padPointerY);
+        reconnect = {};
+        reconnectTab = -1;
+        reconnectGuide = false;
         padPointerDown = padPointer = padGiveIdle = st.padPointer = false;
         pads.reset();
         st.gamepadSnapshot = {};
@@ -2250,19 +3163,101 @@ int cmdAjustes(int argc, char **argv) {
         st.padGuideBindings = pads->bindings();
         repintar = true;
       }
+      pads->leftStickArrows(padpanel::stickNavigation(st) && !panelKeys.active() && !cal.mode);
       pads->poll(now, evs);
-      /* (3.0.42) the hub opened on the desktop (a click, a shortcut, the tray): the first press of a controller button gives it the
-         controller, with its ring. Before, only the Guide button over a game or a 3D session, or opening it from the controller, did,
-         and on the desktop the controller kept driving the desktop's mouse (Rodolfo: «launching the hub at desktop does not take
-         gamepad movements, I need to move it on desktop first»). Over a game the controller stays the game's until Guide */
-      if (!padHere && !padGiveIdle && juegoUuid.empty() && !(haySesion && !st.sin3D) && st.pestana != panellayout::kGamepadTab)
-        for (const pad::Event &e : evs)
-          if (e.kind == pad::Event::Press && e.button != pad::Guide) {
-            padEngage(true, "controller input on the desktop");
-            repintar = true;
+      visit.family = pads->family(visit.family);
+      if (st.padFamily != visit.family) {
+        st.padFamily = visit.family;
+        if (gamepadPage && !st.gamepadTesting) rellenar();
+        repintar = true;
+      }
+      if (reconnect.changed(pads->deviceRevision())) {
+        // A lost release must not click the tab, finish a drag or close a dialog after reconnection.
+        guideTap = {};
+        cancelPadCarry();
+        if (padPointerDown) ov.ratonPrueba(-2, st.padPointerX, st.padPointerY);
+        padPointerDown = false;
+        panelKeys.releaseAll();
+        padStickAt = padPullAt = testBackAt = -1.0;
+        if (padHere && !pads->count() && !padGiveIdle) {
+          reconnectTab = st.pad || st.padPointer ? st.pestana : -1;
+          reconnectTouch = ov.lastTouch();
+          reconnectRow.clear();
+          reconnectCover = {};
+          if (st.padCarousel && !carLib.empty())
+            reconnectCover = padresume::capture(ids, -1, "juego:" + carLib[(size_t)carIndex(std::lround(carLine))].id, true);
+          else if (st.padHit == (int)Hud::HitPanelItem && st.padItem >= 0 && (size_t)st.padItem < ids.size()) {
+            reconnectRow = ids[(size_t)st.padItem];
+            if (st.pestana == 1) reconnectCover = padresume::capture(ids, st.padItem, reconnectRow, false);
+          }
+          padPointer = st.padPointer = false;
+          padEngage(false, "controller disconnected", true);
+          repintar = true;
+        }
+      }
+      const bool waitForNeutral = reconnect.block(pads->idle());
+      if (waitForNeutral || padGiveIdle) evs.clear();
+      if (reconnectTab >= 0 && pads->count() && pads->idle() && !padGiveIdle) {
+        const bool sameView = reconnectTab == st.pestana && ov.lastTouch() <= reconnectTouch + 0.001;
+        reconnectTab = -1;
+        reconnectGuide = gameProfile || haySesion || !desktopSessionNow();
+        // A flat game can have become active without creating a viewer session.
+        if (!reconnectGuide && wmPanel.available()) {
+          wmPanel.waitAndDispatch(0);
+          for (const auto &w : wmPanel.windows())
+            if (w.active() && w.mapped && !w.minimized() && w.pid != (uint32_t)::getpid() && !windowGameProfile(w).empty()) {
+              reconnectGuide = true;
+              break;
+            }
+        }
+        if (sameView) {
+          if (!reconnectGuide) padEngage(true, "controller reconnected", true);
+          if (reconnectCover && !reconnectGuide) afterGame = reconnectCover, checkedReturn = true;
+          else if (!reconnectRow.empty()) {
+            const int row = padcover::returnRow(ids, st.padItem, reconnectRow);
+            if (row >= 0) st.padItem = row;
+            else st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
+          }
+          if (st.pestana == 1 && !reconnectGuide) carVisit = true;
+          repintar = true;
+        }
+      }
+      if (reconnectGuide) {
+        // Preserve chord detection while the game owns the controller. Only a lone Guide tap brings it back.
+        bool tap = false;
+        for (const auto &e : evs) tap = guideTap.step(e) || tap;
+        evs.clear();
+        if (tap) {
+          padEngage(true, "central button after reconnect", true);
+          reconnectGuide = false;
+          repintar = true;
+        }
+      }
+      // Use the same dashboard handoff as the desktop Console button.
+      // Never rebuild a mouse-opened library as the old controller carousel.
+      const bool desktopWindow = !fromPad && st.controllerMenu && st.onDesktop;
+      if (!padHere && !padGiveIdle && juegoUuid.empty() && !(haySesion && !st.sin3D)) {
+        if (desktopWindow) {
+          if (!gamepadPage && !cal.mode && !prefs::editandoTexto() && prefs::capturando().empty() &&
+              !st.library.modal() && !padpanel::modal(st) && !padpanel::menu(st) &&
+              std::any_of(evs.begin(), evs.end(), [&](const pad::Event &e) { return consoleinput::enterFromDesktop(e, st.unifiedGames); }) &&
+              !desktopOccupied()) {
+            visit.console = visit.back = visit.byController = true;
+            visit.output = ov.connector();
+            visit.selection = st.selectedGame;
+            g_cierraPanel = 1;
             break;
           }
-      const bool testing = st.gamepadTesting || waitForTestRelease;
+        } else if (!gamepadPage || (st.controllerMenu && !st.gamepadTesting && !waitForTestRelease)) {
+          for (const auto &e : evs)
+            if (e.kind == pad::Event::Press && e.button != pad::Guide) {
+              padEngage(true, "controller input in an editor");
+              repintar = true;
+              break;
+            }
+        }
+      }
+      const bool testing = st.gamepadTesting || waitForTestRelease || waitForNeutral;
       if (gamepadPage) {
         const pad::Snapshot sample = pads->snapshot();
         if (!(sample == st.gamepadSnapshot)) {
@@ -2292,7 +3287,7 @@ int cmdAjustes(int argc, char **argv) {
         }
       }
       /* the controller is in use: its tab appears from now on, and stays even if the mouse takes over again */
-      if (padHere && (st.pad || st.padPointer) && !st.padTabShown) {
+      if (padHere && (st.pad || st.padPointer) && (!st.padTabShown || st.halves)) {
         st.padTabShown = true;
         rellenar();
         repintar = true;
@@ -2302,10 +3297,21 @@ int cmdAjustes(int argc, char **argv) {
         foldGuide();
         st.pad = st.padPointer = false, st.padHead = false, padPointer = false, repintar = true, ov.cursorHidden(false);
       }
-      if (padGiveIdle && pads->idle()) padGiveIdle = false, padEngage(false, "a game starts");
+      // Stay disarmed for the whole closing notice, including a reconnect during the handoff.
+      if (padGiveIdle && padHere && pads->idle()) padEngage(false, "a game starts");
       /* (3.1) the controller takes over a panel in its window: the full card, coming in as on opening; with the mouse back it stays the
          full card for this opening (panel_window.h says why), the pill back in sight to choose the window again */
-      if (padHold.at >= 0.0 && reloj() - padHold.at >= 0.45) {   /* (3.1) A held long enough: picked up */
+      const bool modal = padpanel::modal(st);
+      if (padBusy() && (modal || cal.mode || !padHere || !st.pad || padGiveIdle || padpanel::menu(st) ||
+                        st.panelKeyboard || (padOrder.armed() && !padOrder.valid(st)))) {
+        cancelPadCarry();
+        repintar = true;
+      }
+      if (padHold.at >= 0.0 && reloj() - padHold.at >= 0.45 && padOrder.armed()) {
+        padHold.at = -1.0;
+        padOrder.start(st);
+        repintar = true;
+      } else if (padHold.at >= 0.0 && reloj() - padHold.at >= 0.45) {   /* (3.1) A held long enough: picked up */
         const Hud::PadTarget &t = padHold.t;
         padHold.at = -1.0;
         padCarry.on = true;
@@ -2317,9 +3323,10 @@ int cmdAjustes(int argc, char **argv) {
         std::fflush(stdout);
         repintar = true;
       }
-      winMode = panelwindow::withController(winMode, padHere && (st.pad || st.padPointer));
+      winMode = panelwindow::withController(winMode, padWheel || (padHere && (st.pad || st.padPointer)));
       if (panelwindow::inWindow(winMode) != st.marcoVentana) {
         st.marcoVentana = panelwindow::inWindow(winMode);
+        ov.hud().resetPanelMotion();
         ov.dirty();
         rellenar();
         t0Aparicion = reloj();
@@ -2332,19 +3339,47 @@ int cmdAjustes(int argc, char **argv) {
       /* the carousel: up while the controller drives Juegos and it is the chosen view */
       const bool playing = !juegoUuid.empty() || !juegoActual.empty();
       st.padCarouselOk = !playing && (int)juegos.size() >= attract::kLeast;
-      const bool carOn = padHere && !padGiveIdle && st.pad && carWant && st.padCarouselOk && st.pestana == 1 && !st.halves && st.desplegado < 0 &&
+      // Y's grid choice lasts only for this visit. A new controller visit always starts with covers.
+      if (st.pestana != 2 || st.backTo.empty()) padGridReturn.clear();
+      const bool visiting = padHere && !padGiveIdle && st.pad && st.pestana == 1 && !st.halves;
+      const bool managingAccounts = padWheel && (visit.opened == padlauncher::Action::Accounts || visit.opened == padlauncher::Action::Account);
+      if (visiting && !carVisit) carWant = !managingAccounts, carRetryAt = 0.0, carFailures = 0;
+      carVisit = visiting;
+      if (visiting && st.onDesktop && !modal && !cal.mode && !padpanel::menu(st) && !prefs::editandoTexto()) {
+        if (!checkedReturn && !managingAccounts) readReturn();
+        if (afterGame) {
+          const int row = afterGame.row(ids);
+          carWant = afterGame.carousel && st.padCarouselOk;
+          carReturn = carWant ? afterGame.id.substr(6) : std::string();
+          // A second pass at the current size resolves both the item and its scroll position.
+          if (row >= 0 && (size_t)row < st.items.size() && !st.items[(size_t)row].gris &&
+              !st.items[(size_t)row].notInstalled && !st.items[(size_t)row].hidden)
+            st.padReturnCover = row;
+          else
+            st.padHit = (int)Hud::HitPanelPestana, st.padItem = -1, st.padSub = 1;
+          afterGame = {};
+          evs.clear();
+          repintar = true;
+        }
+      }
+      const bool carOn = visiting && !modal && !cal.mode && !prefs::editandoTexto() && !padBusy() && carWant && st.padCarouselOk && st.desplegado < 0 &&
                          st.teselaMenu < 0 && st.chipMenu < 0 && !st.menuIdioma && st.aparicion >= 1.0f && aparA >= 1.0f;
-      if (!carOn && (ov.carouselShown() || st.padCarousel)) ov.carouselOff(), st.padCarousel = false, repintar = true;
-      if (carOn && !ov.carouselShown()) {
+      if (!carOn && st.padCarousel) ov.carouselOff(), st.padCarousel = false, repintar = true;
+      if (carOn && !ov.restShown() && now >= carRetryAt) {
         if (!carFirst.valid()) {
           /* the library in order of name, without the hidden ones; the first time, in front, the one played last */
           const std::vector<std::string> &hidden = panelPreferences.read().juegosOcultos;
           carLib.clear();
           /* (1.98) only what can be played: the games of an account not installed yet stay in the grid's «No instalados» */
           for (const prefs::Juego &j : juegos)
-            if (j.installed && std::find(hidden.begin(), hidden.end(), j.id) == hidden.end()) carLib.push_back(j);
+            if (j.installed && prefs::inStore(j,activeStore()) && std::find(hidden.begin(), hidden.end(), j.id) == hidden.end()) carLib.push_back(j);
           std::stable_sort(carLib.begin(), carLib.end(), [](const prefs::Juego &a, const prefs::Juego &b) { return games::before(a.nombre, b.nombre); });
-          if ((int)carLib.size() >= attract::kLeast) {
+          const auto resume = carReturn.empty() ? carLib.end() :
+              std::find_if(carLib.begin(), carLib.end(), [&](const auto &game) { return game.id == carReturn; });
+          if (!carReturn.empty() && (resume == carLib.end() || (int)carLib.size() < attract::kLeast)) {
+            carReturn.clear();
+            carWant = false;
+          } else if ((int)carLib.size() >= attract::kLeast) {
             if (!carStarted) {
               long last = 0;
               long long when = -1;
@@ -2352,6 +3387,7 @@ int cmdAjustes(int argc, char **argv) {
                 if (carLib[i].ultimaVez > when) when = carLib[i].ultimaVez, last = (long)i;
               carLine = carShown = (double)last, carStarted = true;
             }
+            if (resume != carLib.end()) carLine = carShown = (double)(resume - carLib.begin());
             carN = std::min((int)carLib.size(), attract::kMost);
             carSlot.assign((size_t)carN, 0), carLoading.assign((size_t)carN, LONG_MIN);
             carLoads.clear(), carLoads.resize((size_t)carN);
@@ -2368,30 +3404,39 @@ int cmdAjustes(int argc, char **argv) {
               return out;
             });
           } else {
-            st.padCarouselOk = false;
+            st.padCarouselOk = false, carRetryAt = now + 1.0;
           }
         } else if (carFirst.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-          const std::vector<Overlay::RestCover> covers = carFirst.get();
           float bx = 0.0f, by = 0.0f, bw = 0.0f, bh = 0.0f;
           std::string e = "no box for it";
-          if (ov.hud().padCarouselBox(&bx, &by, &bw, &bh) && ov.carouselShow(covers, bx, by, bw, bh, carShown, &e)) {
-            st.padCarousel = true, carLabelAt = -1000000, carAt = -1.0, repintar = true;
+          if (!ov.hud().padCarouselBox(&bx, &by, &bw, &bh)) {
+            // Keep the decoded covers until the first layout after a tab or window change.
+            carRetryAt = now + 0.1;
+            if (!carReturn.empty() && ++carFailures >= 10) carWant = false, carReturn.clear();
+          } else if (ov.carouselShow(carFirst.get(), bx, by, bw, bh, carShown, &e)) {
+            // Do not play or configure a cover before it is painted. Preserve releases and the Guide button.
+            evs.erase(std::remove_if(evs.begin(), evs.end(), [](const auto &e) {
+              return e.kind == pad::Event::Press && (e.button == pad::A || e.button == pad::X);
+            }), evs.end());
+            carReturn.clear();
+            carFailures = 0, st.padCarousel = true, carLabelAt = -1000000, carAt = -1.0, repintar = true;
             std::printf("[mando] Juegos: the carousel, %zu games in %d places\n", carLib.size(), carN);
           } else {
-            carWant = false;
+            if (++carFailures >= 3) carWant = false, carReturn.clear();
+            carRetryAt = now + 0.5;
             std::printf("[mando] Juegos: no carousel (%s): the grid\n", e.c_str());
           }
           std::fflush(stdout);
         }
       }
-      if (ov.carouselShown()) {
+      if (st.padCarousel && ov.carouselShown()) {
         const double tNow = reloj(), dt = carAt >= 0.0 ? std::min(0.05, tNow - carAt) : 0.0;
         carAt = tNow;
         /* the triggers and the right stick spin it, faster the more; let go, it stops on the nearest one */
-        float lt = 0.0f, rt = 0.0f, rx = 0.0f, ry = 0.0f;
-        pads->triggers(&lt, &rt);
+        float rx = 0.0f, ry = 0.0f;
         pads->rightStick(&rx, &ry);
-        float spin = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
+        reconnect.right.filter(rx, ry);
+        float spin = 0.0f;
         if (std::fabs(rx) > 0.25f) spin += (rx > 0.0f ? 1.0f : -1.0f) * (std::fabs(rx) - 0.25f) / 0.75f;
         spin = std::max(-1.0f, std::min(1.0f, spin));
         if (spin != 0.0f && dt > 0.0) carLine += (spin > 0.0f ? 1.0 : -1.0) * (1.5 + 14.0 * std::pow(std::fabs(spin), 1.6)) * dt, carSpinning = true;
@@ -2434,9 +3479,10 @@ int cmdAjustes(int argc, char **argv) {
           if (textImage({name, where}, 0.8f * bw * k, img.rgba, &img.w, &img.h)) ov.carouselLabel(img);
         }
       }
-      if (padHere && !testing && !padGiveIdle && (st.pad || st.padPointer) && !ov.carouselShown()) {
+      if (padHere && !testing && !padGiveIdle && !padBusy() && !st.panelKeyboard && !modal && !cal.mode && (st.pad || st.padPointer) && !ov.carouselShown()) {
         float lt = 0.0f, rt = 0.0f;
         pads->triggers(&lt, &rt);
+        reconnect.triggers.filter(lt, rt, 0.08f);
         const double tPull = reloj(), dtPull = padPullAt >= 0.0 ? std::min(0.05, tPull - padPullAt) : 0.0;
         padPullAt = tPull;
         const float pull = (rt > 0.08f ? rt : 0.0f) - (lt > 0.08f ? lt : 0.0f);
@@ -2452,6 +3498,7 @@ int cmdAjustes(int argc, char **argv) {
         }
         float rx = 0.0f, ry = 0.0f;
         pads->rightStick(&rx, &ry);
+        reconnect.right.filter(rx, ry);
         if (std::fabs(ry) > 0.18f && dtPull > 0.0) {
           const float travel = (std::fabs(ry) - 0.18f) / 0.82f;
           const float speed = std::copysign(120.0f + 2200.0f * std::pow(travel, 1.6f), ry);
@@ -2463,9 +3510,11 @@ int cmdAjustes(int argc, char **argv) {
       } else {
         padPullAt = -1.0;
       }
-      if (padHere && !testing && !padGiveIdle && !ov.carouselShown()) {
+      if (padHere && !testing && !padGiveIdle && !padBusy() && !st.panelKeyboard && !ov.carouselShown() &&
+          (!st.controllerMenu || st.padPointer)) {
         float rx = 0.0f, ry = 0.0f;
         pads->leftStick(&rx, &ry);
+        reconnect.left.filter(rx, ry);
         const double tStick = reloj(), dt = padStickAt >= 0.0 ? std::min(0.05, tStick - padStickAt) : 0.0;
         padStickAt = tStick;
         const float m = std::sqrt(rx * rx + ry * ry);
@@ -2494,15 +3543,38 @@ int cmdAjustes(int argc, char **argv) {
       }
       if (cal.mode) {   /* (3.0.44) over the posture's screen only A (repeat, at the end) and B (leave) */
         for (const pad::Event &e : evs) {
-          if (e.kind == pad::Event::Press && e.button == pad::B) calStop("left with B"), repintar = true;
-          else if (e.kind == pad::Event::Press && e.button == pad::A && st.headCal.result) calStart(2), repintar = true;
+          if (e.kind == pad::Event::Press && e.button == pad::B) {
+            calStop("left with B");
+            repintar = true;
+            break;
+          }
+          if (e.kind == pad::Event::Press && e.button == pad::A && st.headCal.result) calStart(2), repintar = true;
         }
+        evs.clear();   // calStop clears cal.mode. The same B must not also leave the panel.
       }
-      if (cal.mode) evs.clear();
-      /* (3.1) the keyboard is up for the field being typed in: the buttons are its own (Guide and Effects stay the panel's) */
+      // Never forward the same press to both keyboards. Consume the entire poll even
+      // when Enter closes the field halfway through it, leaving Guide to the panel.
       padKb.step(reloj());
-      if (padKbRoute.state(padKb.shown(), prefs::editandoTexto())) padKbClosed = true;
-      if (padKbRoute.forwards(reloj(), prefs::editandoTexto())) {
+      if (padHere) padKb.layout(st.padFamily);
+      if (panelKeys.active()) {
+        if (modal || cal.mode || testing || !padHere || padGiveIdle) panelKeys.releaseAll();
+        else {
+          if (!evs.empty()) {
+            ov.touch();
+            padTouched = ov.lastTouch();
+            st.pad = true;
+            ov.cursorHidden(true);
+          }
+          for (const auto &e : evs) {
+            if (!prefs::editandoTexto()) break;
+            if (e.button != pad::Guide) typeOnPanel(panelKeys.input(e, now));
+          }
+          typeOnPanel(panelKeys.tick(now));
+          evs.erase(std::remove_if(evs.begin(), evs.end(), [](const auto &e) { return e.button != pad::Guide; }), evs.end());
+        }
+      } else if (padKbRoute.state(padKb.shown(), prefs::editandoTexto())) {
+        padKbClosed = true;
+      } else if (padKbRoute.forwards(reloj(), prefs::editandoTexto())) {
         std::vector<pad::Event> mine;
         for (const pad::Event &e : evs) {
           if (const char *name = padtextkb::buttonName(e.button)) padKb.pad(name, padtextkb::kindLetter(e.kind));
@@ -2511,6 +3583,7 @@ int cmdAjustes(int argc, char **argv) {
         evs = std::move(mine);
       }
       for (const pad::Event &e : evs) {
+        if (padGiveIdle) break;
         const bool tap = guideTap.step(e);
         if (e.button == pad::Guide) {
           if (!tap) continue;
@@ -2528,12 +3601,21 @@ int cmdAjustes(int argc, char **argv) {
           g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
           break;
         }
+        // A short press still opens the item. Do not let a shoulder button or a
+        // repeated direction operate on a different page while carrying it.
+        if (padHold.at >= 0.0 && e.button != pad::A) {
+          if (e.button == pad::B && e.kind == pad::Event::Press) cancelPadCarry();
+          continue;
+        }
+        if (padBusy() && e.button == pad::Effects) continue;
+        // Only the visible dialog or menu takes the D-pad and face buttons. Guide and pointer releases retain their normal behavior.
+        if ((modal || padpanel::menu(st)) && !pad::isDirection(e.button) && e.button != pad::A && e.button != pad::B && e.button != pad::View)
+          continue;
         if (e.button == pad::Effects && e.kind == pad::Event::Release && !padGiveIdle) {
           const bool desktop = !gameProfile && !sobreVideoPanel;
           if (st.pestana != 5 && (desktop || (size_t)5 >= st.pestanaGris.size() || !st.pestanaGris[5])) {
             if (!padHere) padEngage(true, "Effects button");
             if (desktop) desktopEffectsAsked = true, effectsProfile = efectos::kDesktop;
-            controllerEffects = true;
             prefs::efectosDe(effectsProfile);
             st.pageFrom = st.pestana;
             openTab(5);
@@ -2550,16 +3632,6 @@ int cmdAjustes(int argc, char **argv) {
         }
         if (!padHere && effectsPage && e.kind == pad::Event::Press)
           padEngage(true, "effects editor input");
-        if (!padGiveIdle && st.pestana == 5 && e.button == pad::B && e.kind == pad::Event::Press &&
-            (controllerEffects || padHere || effectsPage)) {
-          if (prefs::closeNeuralPassPage()) {   /* (3.1) a pass's page first: back to the neural tab */
-            rellenar();
-            repintar = true;
-            break;
-          }
-          backToPlayback();
-          break;
-        }
         /* (3.1) the tab row with the controller, which cannot drag: A held on a tab or a category's tile picks it up (as the mouse would
            press it), the D-pad carries it (along the row, out of it, onto it), A lets it go there and B puts it back. A let go soon is the
            usual click */
@@ -2567,12 +3639,32 @@ int cmdAjustes(int argc, char **argv) {
           padHold.at = -1.0;
           Overlay::Golpe gg;
           gg.tipo = (int)padHold.t.hit, gg.item = padHold.t.item, gg.sub = padHold.t.sub;
+          padOrder.cancel(st);
           golpesGuion.push_back(gg);
           repintar = true;
           continue;
         }
         if (!padHere || padGiveIdle || e.kind == pad::Event::Release) continue;
-        if (padCarry.on && e.kind == pad::Event::Press) {
+        if (st.padOrder.active() && e.button != pad::View) {
+          ov.touch(), padTouched = ov.lastTouch();
+          repintar = true;
+          if (e.kind == pad::Event::Press && (e.button == pad::A || e.button == pad::B)) {
+            const auto change = padOrder.change(st);
+            const bool save = e.button == pad::A && change.hit != Hud::HitNone && golpesGuion.empty();
+            cancelPadCarry();
+            if (save) golpesGuion.push_back({(int)change.hit, change.item, change.sub, 0.0f, true});
+            break;  // process the move before accepting input on the rebuilt list
+          }
+          if (pad::isDirection(e.button)) {
+            const int dx = (e.button == pad::Right) - (e.button == pad::Left);
+            const int dy = (e.button == pad::Down) - (e.button == pad::Up);
+            if (padOrder.step(st, dx, dy) && st.padOrder.effect >= 0)
+              ov.hud().padOrderFocus(padOrder.destination(st), 1);
+          }
+          continue;
+        }
+        if (padCarry.on && e.button != pad::View) {
+          if (e.kind != pad::Event::Press && !pad::isDirection(e.button)) continue;
           ov.touch(), padTouched = ov.lastTouch();
           if (e.button == pad::A || e.button == pad::B) {
             ov.ratonPrueba(e.button == pad::B ? -2 : -1, padCarry.x, padCarry.y);
@@ -2593,10 +3685,29 @@ int cmdAjustes(int argc, char **argv) {
           continue;
         }
         repintar = true;
+        if (st.controllerMenu && e.button == pad::L3 && !ov.carouselShown()) {
+          if (e.kind != pad::Event::Press || padPointerDown) continue;
+          Hud::PadTarget target;
+          const bool found = ov.hud().padCurrent(&target);
+          if (!st.padPointer && found) {
+            st.padPointerX = target.x + target.w * .5f;
+            st.padPointerY = target.y + target.h * .5f;
+            padPointer = st.padPointer = true;
+            st.pad = st.padHead = false;
+            ov.ratonPrueba(0, st.padPointerX, st.padPointerY);
+            padTouched = ov.lastTouch();
+          } else {
+            padPointer = st.padPointer = false;
+            st.pad = true;
+            if (!found) ov.hud().padHome();
+          }
+          ov.cursorHidden(true);
+          continue;
+        }
         if (e.button == pad::View) {
           if (e.kind == pad::Event::Press) {
             st.padGuideCollapsed = !st.padGuideCollapsed;
-            padguide::remember(guidePath, st.padGuideCollapsed);
+            if (!st.controllerMenu) padguide::remember(guidePath, st.padGuideCollapsed);
           }
           continue;
         }
@@ -2615,17 +3726,54 @@ int cmdAjustes(int argc, char **argv) {
             ov.cursorHidden(true);
             /* (3.1) but LB and RB act at once: the first press woke the ring and did nothing, so a tab took two (Rodolfo: «de
                Integraciones, RB necesita dos pulsaciones») */
-            if (!pad::isDirection(e.button) && e.button != pad::LB && e.button != pad::RB) continue;
+            if (!pad::isDirection(e.button) && e.button != pad::LB && e.button != pad::RB && e.button != pad::LT && e.button != pad::RT) continue;
           }
         }
         const bool again = e.kind == pad::Event::Repeat;
         Hud &h = ov.hud();
+        // A and X must not act on an unrelated row while the requested carousel is still loading.
+        if (visiting && carWant && !carReturn.empty() && !st.padCarousel && !modal && !padpanel::menu(st) &&
+            (e.button == pad::A || e.button == pad::X)) continue;
         /* the carousel's buttons: left and right one by one, up and down to the other letter, A plays, Y goes to the grid */
+        // Use the remapped digital edge (including analog hysteresis), never repeats or raw trigger pressure.
+        if (st.pestana == 1 && (e.button == pad::LT || e.button == pad::RT) && st.desplegado < 0 &&
+            st.teselaMenu < 0 && st.chipMenu < 0 && !st.menuIdioma) {
+          const int next = again ? -1 : h.padTab(e.button == pad::RT ? 1 : -1);
+          if (next >= 0 && next != st.pestana) {
+            Overlay::Golpe go;
+            go.tipo = (int)Hud::HitPanelPestana, go.sub = next;
+            golpesGuion.push_back(go);
+          }
+          continue;
+        }
+        // X opens the selected game's integrations. Dispatch the gear action by ID even if a
+        // store filter hides the carousel's front cover in the grid. Never fall back to Play.
+        if (e.button == pad::X && st.pestana == 1) {
+          if (again || !padcover::canOpen(st) || !golpesGuion.empty() || padHold.at >= 0 || prefs::editandoTexto()) continue;
+          Hud::PadTarget focus;
+          const int row = !st.padCarousel && h.padCurrent(&focus) && focus.hit == Hud::HitPanelItem ? focus.item : -1;
+          const std::string front = st.padCarousel && ov.carouselShown() && !carLib.empty()
+                                        ? carLib[(size_t)carIndex(std::lround(carLine))].id : std::string();
+          const std::string id = padcover::target(st, ids, row, front);
+          if (id.empty()) continue;
+          std::string notice;
+          bool close = false;
+          if (!prefs::aplicar(id, 2, 0.0f, true, juegos, &notice, &close) || prefs::tomarPestana() != 2) continue;
+          if (!st.padCarousel) padGridReturn = id, padGridRow = row;
+          else ov.carouselOff(), st.padCarousel = false;
+          gamesAt = st.corrida;
+          openTab(2);
+          st.padHit = (int)Hud::HitNone, st.padItem = -1, st.padSub = 0;
+          st.pie.clear();
+          rellenar();
+          repintar = true;
+          break;   // A second event from the same sample still belongs to the previous view.
+        }
         if (ov.carouselShown() && st.padCarousel && !carLib.empty()) {
           const int cur = carIndex(std::lround(carLine)), n = (int)carLib.size();
           bool used = true;
-          if (e.button == pad::Left || e.button == pad::Right) {
-            carLine = std::round(carLine) + (e.button == pad::Right ? 1.0 : -1.0);
+          if (e.button == pad::Left || e.button == pad::Right || e.button == pad::LB || e.button == pad::RB) {
+            carLine = std::round(carLine) + (e.button == pad::Right || e.button == pad::RB ? 1.0 : -1.0);
           } else if (e.button == pad::Down || e.button == pad::Up) {
             const std::string at = carLetter(carLib[(size_t)cur].nombre);
             int to = cur;
@@ -2643,20 +3791,8 @@ int cmdAjustes(int argc, char **argv) {
             carLine = std::round(carLine) + (double)(to - cur);
           } else if (e.button == pad::A && !again) {
             const prefs::Juego &g = carLib[(size_t)cur];
-            int row = -1;
-            for (size_t i = 0; i < ids.size() && row < 0; i++)
-              if (ids[i] == "juego:" + g.id) row = (int)i;
-            std::printf("[mando] carousel: A plays %s (%s)\n", g.nombre.c_str(), g.id.c_str());
-            std::fflush(stdout);
-            if (row >= 0) {
-              Overlay::Golpe gg;
-              gg.tipo = (int)Hud::HitPanelItem, gg.item = row, gg.sub = 0;
-              golpesGuion.push_back(gg);
-            } else {
-              std::string err;
-              prefs::lanzarJuego(g.id, &err);
-            }
-            padGiveIdle = true, st.pad = false;   /* the controller is the game's once A is let go */
+            playWithPad("juego:" + g.id, -1, true);
+            break;
           } else if (e.button == pad::Y && !again) {
             carWant = false;
             ov.carouselOff(), st.padCarousel = false;
@@ -2674,7 +3810,7 @@ int cmdAjustes(int argc, char **argv) {
           }
         }
         if (e.button == pad::Y && !again && st.pestana == 1 && st.padCarouselOk) {   /* back to the carousel */
-          carWant = true;
+          carWant = true, carRetryAt = 0.0, carFailures = 0;
           continue;
         }
         Hud::PadTarget t;
@@ -2709,41 +3845,59 @@ int cmdAjustes(int argc, char **argv) {
             }
             break;
           case pad::A:
-            if (again || !has || t.slider) break;
-            if (ov.hud().carriable(t)) {   /* (3.1) held, it is picked up; let go soon, the click (above) */
+            if (again || !has || t.slider || !padpanel::canActivate(st, t.hit, t.sub)) break;
+            if (golpesGuion.empty() && !prefs::editandoTexto() && (padOrder.arm(st, t) || ov.hud().carriable(t))) {
               padHold.at = reloj(), padHold.t = t;
               break;
             }
-            /* a cover starts its game: the controller is the game's from now on (not one still to install: that one installs) */
+            // On failure keep the controller, selection and notice in the panel. Installation still uses its two clicks.
             if (t.hit == Hud::HitPanelItem && t.sub == 0 && t.item >= 0 && (size_t)t.item < st.items.size() && st.items[(size_t)t.item].tipo == Hud::ItemPanel::Juego &&
-                !st.items[(size_t)t.item].notInstalled)
-              padGiveIdle = true, st.pad = false;
+                !st.items[(size_t)t.item].notInstalled) {
+              if ((size_t)t.item < ids.size() && !st.items[(size_t)t.item].gris) playWithPad(ids[(size_t)t.item], t.item, false);
+              break;
+            }
             gg.tipo = (int)t.hit, gg.item = t.item, gg.sub = t.sub;
             golpesGuion.push_back(gg);
             break;
           case pad::B: {
             if (again) break;
-            if (st.picker.on) {   /* (2.8.2) the plugin picker: B is «Ahora no» (or «Cerrar») */
-              gg.tipo = (int)Hud::HitPickerSkip, golpesGuion.push_back(gg);
+            padHold.at = -1.0;   // Releasing A after a cancellation must not activate its former target.
+            const auto back = padpanel::back(st);
+            if (back == padpanel::Back::Mako || back == padpanel::Back::Picker) {
+              gg.tipo = back == padpanel::Back::Mako ? (int)Hud::HitMakoSkip : (int)Hud::HitPickerSkip;
+              golpesGuion.push_back(gg);
               break;
             }
-            if (st.desplegado >= 0 || st.menuIdioma || st.teselaMenu >= 0 || st.chipMenu >= 0) {   /* an open list closes */
+            if (back == padpanel::Back::Menu) {
               st.desplegado = -1, st.menuIdioma = false, st.teselaMenu = -1, st.chipMenu = -1;
               break;
             }
-            if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.1) a pass's page: back to the neural tab */
+            // While the on-screen keyboard is visible it consumes B itself. Otherwise B cancels editing like Escape.
+            if (prefs::editandoTexto() || !prefs::capturando().empty()) {
+              if (prefs::editandoTexto()) prefs::cancelarTexto();
+              else prefs::cancelarCaptura();
+              st.pie = idioma::tr("sin cambios");
               rellenar();
               break;
             }
-            if (debugDirect) {
+            if (st.pestana == 5 && prefs::closeNeuralPassPage()) {
+              rellenar();
+              break;
+            }
+            if (st.launcherBack) {
+              visit.back = true;
+              g_cierraPanel = 1;
+              break;
+            }
+            if (debugDirect || back == padpanel::Back::Playback) {
               backToPlayback();
               break;
             }
-            bool back = false;
-            for (const Hud::PadTarget &x : h.padTargets()) back = back || x.hit == Hud::HitPanelBack;
-            if (back) gg.tipo = (int)Hud::HitPanelBack, golpesGuion.push_back(gg);   /* a game's page: back to Juegos */
+            bool hasBack = back == padpanel::Back::Page;
+            for (const Hud::PadTarget &x : h.padTargets()) hasBack = hasBack || x.hit == Hud::HitPanelBack;
+            if (hasBack) gg.tipo = (int)Hud::HitPanelBack, golpesGuion.push_back(gg);   /* a game's page: back to Juegos */
             else if (desdePastilla) gg.tipo = (int)Hud::HitPanelVolver, golpesGuion.push_back(gg);   /* back to the pill, which has it again */
-            else g_cierraPanel = 1;   /* the controller goes back to the game on leaving, once nothing is held */
+            else { visit.back=padWheel; g_cierraPanel=1; }
             break;
           }
           case pad::LB:
@@ -2770,6 +3924,7 @@ int cmdAjustes(int argc, char **argv) {
             }
             /* (3.0.30) in Ajustes, the bumpers walk its sections; the hub's tabs are one B away. (3.0.56) In its one list, to the top of the
                one before or after, as its index does */
+            if (st.dashboardChild) break;
             if (st.pestana == 3 && h.settingsStep(e.button == pad::RB ? 1 : -1)) {
               std::printf("[mando] ajustes: section %s\n", st.settingsHere.c_str());
               std::fflush(stdout);
@@ -2788,7 +3943,7 @@ int cmdAjustes(int argc, char **argv) {
     auto tomaGolpe = [&](Overlay::Golpe &gg) {
       if (golpesGuion.empty()) {
         const bool taken = ov.takeGolpe(gg);
-        if (taken) golpeDelMando = false;
+        if (taken) golpeDelMando = padPointerDown || st.padPointer;
         return taken;
       }
       gg = golpesGuion.front();
@@ -2809,13 +3964,48 @@ int cmdAjustes(int argc, char **argv) {
         std::printf("[ajustes] prueba: se pica el pin\n");
       }
     }
+    auto openPanelKeys = [&] {
+      if (!golpeDelMando || !padHere || !prefs::editandoTexto() || panelKeys.active()) return;
+      if (padPointerDown) ov.ratonPrueba(-1, st.padPointerX, st.padPointerY);
+      padPointerDown = padPointer = st.padPointer = false;
+      st.pad = true;
+      if (padKbRoute.ended() == padtextkb::Ask::Hide || padKb.shown()) padKb.hide();
+      padKbRoute = {};
+      padKbClosed = false;
+      panelKeys.open(idioma::actual() == idioma::RU);
+      padKbField = prefs::idEditando();
+      repintar = true;
+    };
     for (bool primero = true; (primero && g.tipo == (int)Hud::HitPanelFijar) || tomaGolpe(g); primero = false) {
+      if (padGiveIdle) continue;
+      if (!padpanel::allows(st, g.tipo, g.sub)) continue;
+      if (g.tipo == (int)Hud::HitPanelKey) {
+        if (g.item == -1) typeOnPanel({"Escape", ""});
+        else typeOnPanel(panelKeys.click(g.item, reloj()));
+        continue;
+      }
+      if (panelKeys.active() && !padpanel::modal(st) && !cal.mode) continue;
       /* (3.1) «Vista de depuración», the first row of «Pantalla y 3D» (the old 3D page's): the debug view, on the desktop its depth view */
       if (g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() && ids[(size_t)g.item] == "debug_view") {
         if (!g.soltado) continue;
         g.tipo = (int)Hud::HitPanelDebugView;
       }
       /* a click on the veil, outside the panel: the panel closes and the game gets control back */
+      if (g.tipo == Hud::HitShelfMenu) {
+        previousPick.clear();
+        if (st.unifiedGames && !padpanel::menu(st) && st.library.openShelf(g.item,ids,g.shelf))
+          repintar = true;
+        continue;
+      }
+      if (st.library.modal() && !st.picker.on && !st.makoOffer.on) {
+        if (g.tipo == Overlay::kClicFuera || g.tipo == Hud::HitPanelBack || g.tipo == Hud::HitPanelCerrar ||
+            (g.tipo == Hud::HitPanelItem && g.sub == desktophome::Dismiss)) {
+          st.library.close();
+          repintar = true;
+          continue;
+        }
+        if (g.tipo != Hud::HitPanelItem || g.item != st.library.row || !st.library.offers(g.sub)) continue;
+      }
       if (g.tipo == Overlay::kClicFuera) {
         std::printf("[ajustes] clic fuera del panel: se cierra y el juego recupera el control\n");
         std::fflush(stdout);
@@ -2847,11 +4037,27 @@ int cmdAjustes(int argc, char **argv) {
         repintar = true;
         continue;
       }
+      if (st.unifiedGames && g.tipo == int(Hud::HitPanelItem) &&
+          (g.sub == desktophome::SearchPick || g.sub == desktophome::ClearSearch)) {
+        if (g.soltado) {
+          if (g.sub == desktophome::SearchPick) selectMatch(g.item);
+          else if (g.item == 1) {
+            prefs::clearLibrarySearch();
+            st.corrida = 0;
+            rellenar();
+            repintar = true;
+          }
+        }
+        continue;
+      }
       /* (v1.15) typing in an Integraciones field: a click on something else saves what was typed */
       if (prefs::editandoTexto() && g.tipo != (int)Hud::HitPanelTitulo) {
         const bool mismo = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() &&
                            ids[(size_t)g.item] == prefs::idEditando();
-        if (mismo) continue;
+        if (mismo) {
+          openPanelKeys();
+          continue;
+        }
         /* saving may remove or add rows (the field of other gamescope options, emptied): the click is looked for again by
            its id in the new list */
         const std::string idClic = g.tipo == (int)Hud::HitPanelItem && g.item >= 0 && (size_t)g.item < ids.size() ? ids[(size_t)g.item] : "";
@@ -2942,7 +4148,14 @@ int cmdAjustes(int argc, char **argv) {
         st.desplegado = -1;
         repintar = true;
       }
-      if (g.tipo == (int)Hud::HitPanelCerrar) {
+      if (g.tipo == (int)Hud::HitPanelConsole && st.onDesktop && !prefs::editandoTexto() && prefs::capturando().empty()) {
+        visit.selection = st.selectedGame;
+        visit.console = visit.back = true;
+        visit.byController = false;
+        visit.output = ov.connector();
+        g_cierraPanel = 1;
+      } else if (g.tipo == (int)Hud::HitPanelCerrar) {
+        visit.back = visit.console || (padWheel && visit.inDashboard);
         g_cierraPanel = 1;
       } else if (g.tipo == (int)Hud::HitPanelVolver) {
         /* (v1.16) back to the pill: the panel closes and the viewer puts it up again (what `ctl pill show` does) */
@@ -3077,6 +4290,9 @@ int cmdAjustes(int argc, char **argv) {
             std::fprintf(stderr, "[ajustes] no se pudo volver a arrancar el panel en %s: %s\n", conector.c_str(), std::strerror(errno));
           }
         }
+      } else if (g.tipo == (int)Hud::HitShelfTurn) {
+        ov.hud().shelfTurn(g.sub);
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelPage && g.sub >= 0 && (size_t)g.sub < st.pageButtons.size()) {
         /* (2.2) a page's button beside a tab's title: Efectos or Fondos opens, and its way back leads to that tab */
         const Hud::State::PageButton b = st.pageButtons[(size_t)g.sub];
@@ -3093,12 +4309,19 @@ int cmdAjustes(int argc, char **argv) {
           std::fflush(stdout);
         }
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.launcherBack) {
+        visit.back = true;
+        g_cierraPanel = 1;
       } else if (g.tipo == (int)Hud::HitPanelBack && effectsPage && st.pestana == 5 && st.pageFrom < 0) {
         backToPlayback();
       } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && st.reportPage) {   /* (3.0.56) the report's page: back to Ajustes */
         reportBack();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) back to the tiles */
+        settingsHome();
+        repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelBack && st.pestana == panellayout::kGamepadTab) {   // Gamepad off the row: back to Ajustes' tiles
+        openTab(3);
         settingsHome();
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelBack && st.backTo.empty()) {
@@ -3121,6 +4344,12 @@ int cmdAjustes(int argc, char **argv) {
         st.desplegado = -1;
         st.pie.clear();
         rellenar();
+        if (!padGridReturn.empty() && st.pad) {
+          carVisit = true, carWant = false;
+          const int row = padcover::returnRow(ids, padGridRow, padGridReturn);
+          if (padcover::available(st, row)) st.padHit = (int)Hud::HitPanelItem, st.padItem = row, st.padSub = 0;
+          padGridReturn.clear();
+        }
         std::printf("[ajustes] back to the games\n");
         std::fflush(stdout);
         repintar = true;
@@ -3154,6 +4383,7 @@ int cmdAjustes(int argc, char **argv) {
         if (st.windowCan && window != panelInWindow(modeKey)) setPanelInWindow(modeKey, window);   /* the mouse's choice; the controller never writes it */
         if (panelwindow::inWindow(winMode) != st.marcoVentana) {
           st.marcoVentana = panelwindow::inWindow(winMode);
+          ov.hud().resetPanelMotion();
           ov.dirty();
           rellenar();
           std::printf("[ajustes] panel %s\n", st.marcoVentana ? "in a window" : "as the full card");
@@ -3182,6 +4412,10 @@ int cmdAjustes(int argc, char **argv) {
       } else if (g.tipo == (int)Hud::HitPanelUnpin) {   /* (3.1) a pinned tab dragged out of the row: out of it, still in Ajustes */
         std::string notice;
         prefs::unpinTab(g.sub, &notice);
+        if (st.pestanaInicio == g.sub && pinnedtabs::startupTab(g.sub, pinnedTabsSaved()) == 1 && g.sub != 1) {
+          st.pestanaInicio = 1;
+          fijarPestanaInicio(1);
+        }
         if (st.pestana == g.sub) st.pestana = 3, prefs::settingsSection("");
         rellenar();
         st.pie = notice;
@@ -3195,15 +4429,30 @@ int cmdAjustes(int argc, char **argv) {
         if (g.item >= 0 && g.item < (int)seen.size() && g.sub >= 0 && g.sub < (int)seen.size() && g.item != g.sub) {
           setOptionsOrder(panellayout::moved(panellayout::ordered(prefs::allOptions(), optionsOrder()), seen, g.item, g.sub));
           rellenar();
+          if (golpeDelMando && st.pad) {
+            for (size_t k = 0; k < st.teselas.size(); ++k)
+              if (st.teselas[k].id == seen[g.item]) st.padHit = (int)Hud::HitPanelTesela, st.padItem = -1, st.padSub = (int)k;
+          }
           st.pie = idioma::tr("el orden de las opciones queda así");
           std::printf("[ajustes] option %s: from %d to %d\n", seen[(size_t)g.item].c_str(), g.item, g.sub);
           std::fflush(stdout);
         }
         repintar = true;
+      } else if (g.tipo == (int)Hud::HitPanelStoreSync) {
+        if (!g.soltado || !st.onDesktop || st.storeSyncLabel.empty() || st.storeSyncBusy) continue;
+        if (storeSync.start(reloj()) == storesync::State::Request::Local) {
+          refreshLibrary();
+          if (!interactive) storeSync.finishLocal();
+        }
+        rellenar();
+        repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelStore) {   /* (1.98) a store's icon next to Juegos' title */
         std::string aviso;
         bool cerrarP = false;
-        prefs::aplicar("stores:view", g.sub, 0.0f, true, juegos, &aviso, &cerrarP);
+        if (!prefs::aplicar("stores:view", g.sub, 0.0f, true, juegos, &aviso, &cerrarP)) continue;
+        previousPick.clear();
+        st.library.close();
+        st.library.match = -1;
         st.pie = aviso, st.corrida = 0.0f;
         rellenar();
         std::printf("[ajustes] Juegos: %s\n", aviso.c_str());
@@ -3233,11 +4482,15 @@ int cmdAjustes(int argc, char **argv) {
       } else if (g.tipo == (int)Hud::HitPanelPinPestana) {
         /* (v1.18) a tab's pin: that is the one that opens at first */
         if (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) {
-          st.pestanaInicio = g.sub;
           fijarPestanaInicio(g.sub);
-          st.pie = idioma::tr("El panel se abrirá en esta pestaña");
-          std::printf("[ajustes] la pestana %d se abre de entrada\n", g.sub);
-          std::fflush(stdout);
+          if (pestanaInicio(-1) == g.sub) {
+            st.pestanaInicio = g.sub;
+            st.pie = idioma::tr("El panel se abrirá en esta pestaña");
+            std::printf("[panel] Startup tab saved: %d\n", g.sub);
+            std::fflush(stdout);
+          } else {
+            st.pie = idioma::trf("No se pudo guardar: {}", {st.pestanas[(size_t)g.sub]});
+          }
         }
         repintar = true;
       } else if (g.tipo == (int)Hud::HitPanelFijar) {
@@ -3313,9 +4566,18 @@ int cmdAjustes(int argc, char **argv) {
         st.pestana = (g.sub >= 0 && (size_t)g.sub < st.pestanas.size()) ? g.sub : 0;   /* (v1.18) before <= 3: FG (number 4) opened the 3D one */
         /* (3.1.2) Fondos and Efectos out of the row: this is their chip at the end of it, and the page docks to the row's edge. (3.2.10) Pinned
            as tabs, they open as any tab */
-        const bool pinnedPage = std::find(st.ordenPestanas.begin(), st.ordenPestanas.end(), st.pestana) != st.ordenPestanas.end();
-        st.chipPage = Hud::isPage(st.pestana) && !pinnedPage ? st.pestana : -1;
-        if (st.pestana == 5) prefs::efectosSubTab(0);   /* (3.2.10) Efectos itself; neural rendering has its own tab */
+        if (Hud::isPage(st.pestana)) {
+          st.pageFrom = tabBeforeColumn;
+          const bool neural = st.pestana == pinnedtabs::kNeuralPage;
+          if (neural) st.pestana = 5;
+          if (st.pestana == 5) {
+            prefs::efectosDe(effectsProfile.empty() ? std::string(efectos::kDesktop) : effectsProfile);
+            prefs::efectosSubTab(neural ? 1 : 0);
+          }
+          st.chipPage = st.pestana;
+        } else {
+          st.chipPage = st.pageFrom = -1;
+        }
         if (st.chipPage >= 0) std::printf("[ajustes] page %d opened from its chip, docked to side %d\n", st.pestana, st.tabsSide);
         if (st.pestana == 1) ponCaratulas();   /* (v1.16) the first time it is entered */
         if (st.pestana == 2) prefs::integracionesDe("");   /* (v1.15) the lozenge: that of all the games */
@@ -3451,6 +4713,123 @@ int cmdAjustes(int argc, char **argv) {
         bool cerrar = false;
         std::string id = g.item >= Hud::kGamesRow ? st.gamesIds[(size_t)(g.item - Hud::kGamesRow)] : ids[(size_t)g.item];   /* (v1.89) */
         int subA = g.sub;
+        auto provider = [&](int t) {
+          previousPick.clear();
+          st.library.close();
+          if (t >= stores::kHeroic && t <= stores::kFaugus) {
+            st.pie = stores::openClient(t) ? std::string(stores::info(t).name) : std::string(idioma::tr("no se pudo arrancar"));
+          } else {
+            prefs::accountView(t);
+            st.corrida = 0;
+            rellenar();
+          }
+          repintar = true;
+        };
+        if (id == "library:stores" || id == "library:provider" || id == "library:heroic" || id.rfind("stores:client:",0)==0) {
+          if (!g.soltado || !st.onDesktop || desktopOccupied()) continue;
+          if (id == "library:stores") provider(-1);
+          else if (id == "library:heroic") provider(stores::kHeroic);
+          else if (id == "library:provider") {
+            if (st.storeView >= 0 && size_t(st.storeView)<st.stores.size()) provider(st.stores[st.storeView].id);
+          } else {
+            for (int t=stores::kHeroic; t<=stores::kFaugus; ++t)
+              if (id=="stores:client:"+std::to_string(t)) provider(t);
+          }
+          continue;
+        }
+        if (id == "stores:back") st.corrida = 0;
+        if (st.unifiedGames || id=="library:steam" || id=="library:steam-library") {
+          using namespace desktophome;
+          auto &lib = st.library;
+          const bool pick = id.rfind("pick:",0) == 0;
+          const bool game = pick || id.rfind("juego:",0) == 0;
+          const bool bare = pick && subA == 0;
+          if (game && subA == RemoveFavourite && !lib.shelfMenu) continue;
+          if (!bare) previousPick.clear();
+          if (id == "library:lists") {
+            if (lib.lists) {
+              if (!lib.changeList(subA)) continue;
+              st.corrida = 0;
+            } else {
+              lib.lists = true;
+              lib.focus = int(lib.scope);
+            }
+            rellenar();
+            repintar = true;
+            continue;
+          }
+          if (id == "library:steam" || id == "library:steam-library" || (game && subA == Product)) {
+            if (!g.soltado || !st.onDesktop || desktopOccupied()) continue;
+            if (subA == Product) {
+              if (lib.game.empty() || !lib.offers(Product)) continue;
+              visit.steam = steamstore::Request::product(steamstore::Surface::Desktop, lib.game);
+            } else if (id == "library:steam-library") visit.steam = steamstore::Request::library();
+            else visit.steam = steamstore::Request::home(steamstore::Surface::Desktop);
+            if (!visit.steam) continue;
+            visit.handoff = true;
+            break;
+          }
+          if (game) {
+            const std::string app = id.substr(id.find(':')+1);
+            const auto &row = st.items[g.item];
+            const auto match = std::find_if(juegos.begin(), juegos.end(), [&](const auto &j) { return j.id == app; });
+            if (!g.soltado || app.empty() || row.gris) continue;
+            if (match == juegos.end() && row.notInstalled && !row.hidden && (lib.scope == List::Available || lib.global()) &&
+                !lib.modal() && lib.history) {
+              const auto record = std::find_if(lib.history->begin(),lib.history->end(),
+                  [&](const auto &j) { return j.id==app && !j.installed; });
+              if (record == lib.history->end()) continue;
+              if (bare) {
+                st.selectedGame = app;
+                st.corrida = 0;
+                rellenar();
+                repintar = true;
+              } else if (!pick && !subA && g.item==0 && !desktopOccupied() && st.onDesktop) {
+                if (record->store != stores::kSteam) {
+                  if (!row.valorTexto.empty() && record->store >= stores::kHeroic && record->store <= stores::kFaugus)
+                    provider(record->store);
+                  continue;
+                }
+                visit.steam = steamstore::Request::install(app);
+                if (visit.steam) { visit.handoff = true; break; }
+              }
+              continue;
+            }
+            if (match == juegos.end() || match->installed == row.notInstalled) continue;
+            if (lib.modal()) {
+              if (app != lib.game || !lib.offers(subA)) continue;
+              if (subA == OpenProvider) {
+                if (st.onDesktop && !desktopOccupied() && match->installed) provider(match->store);
+                continue;
+              }
+              if (subA != Mode && subA != Shield) lib.close();
+            } else if (subA == Profile && !row.hidden && !row.notInstalled) {
+              lib.game = app;
+              rellenar();
+              repintar = true;
+              continue;
+            } else if (bare) {
+              const auto now = reloj();
+              const bool playable = !row.hidden && !row.notInstalled;
+              const bool twice = playable && id == previousPick && now - pickedAt <= .38;
+              previousPick = playable && !twice ? id : std::string();
+              pickedAt = now;
+              st.selectedGame = app;
+              if (!twice) {
+                if (playable) libraryfocus::save(app);
+                rellenar();
+                if (!playable || !ov.hud().librarySplit()) st.corrida = 0;
+                repintar = true;
+                continue;
+              }
+            }
+            // Only the explicit hero action may start or cancel an account download.
+            if (row.hidden && subA != Visibility) continue;
+            if (row.notInstalled && !row.hidden && (pick || subA != 0 || row.valorTexto.empty())) continue;
+            if (subA == 0 && desktopOccupied()) continue;
+            id = "juego:" + app;
+          }
+        } else previousPick.clear();
         /* (v1.16) a networks' drop-down: its box opens or closes it; an option (sub 100 + k) does what its checkbox does,
            whose order goes behind the id's head (the k-th one, separated by \x1f). The one already set, nothing */
         bool seguir = true;
@@ -3549,6 +4928,10 @@ int cmdAjustes(int argc, char **argv) {
           golpesGuion.push_back(gg);
         } else if (seguir) {
         const bool cambio = prefs::aplicar(id, subA, g.frac, g.soltado, juegos, &aviso, &cerrar);
+        if (cambio && id == "mando_confirmar") aviso = pad::prompt(aviso, st.padFamily);
+        if (cambio && cerrar && st.onDesktop && (visit.console || (padHere && st.padPointer)) && subA == 0 && id.rfind("juego:", 0) == 0)
+          gameStarted(id, g.item, false);
+        openPanelKeys();
         /* (v1.15) the gear of a cover or a game in Integraciones' list: to that tab, at the top */
         if (st.pestana == 1) gamesAt = st.corrida;
         if (const int k = prefs::takeHeadCalibration(); k > 0) calStart(k);   /* (3.0.44) */
@@ -3564,6 +4947,10 @@ int cmdAjustes(int argc, char **argv) {
           std::printf("[ajustes] %s%s%s\n", id.c_str(), aviso.empty() ? "" : " · ", aviso.c_str());
           std::fflush(stdout);
           rellenar();
+          if (golpeDelMando && st.pad && subA >= 200 && id.rfind("efx:on:", 0) == 0) {
+            const auto it = std::find(ids.begin(), ids.end(), id);
+            if (it != ids.end()) ov.hud().padOrderFocus((int)(it - ids.begin()), st.padSub);
+          }
         }
         if (cambio || !aviso.empty()) repintar = true;
         if (cerrar) cerrarEn = reloj() + 1.2;   /* to give time to read «arrancando ...» */
@@ -3583,14 +4970,23 @@ int cmdAjustes(int argc, char **argv) {
         return true;
       };
       while (tomaTecla()) {
+        if (st.library.modal() && !st.picker.on && !st.makoOffer.on) {
+          auto &lib = st.library;
+          if (combo == "Escape" || combo == "Backspace") lib.close();
+          else if (combo == "Up" || combo == "Left" || combo == "Shift+Tab") lib.move(-1);
+          else if (combo == "Down" || combo == "Right" || combo == "Tab") lib.move(1);
+          else if (combo == "Return" || combo == "KP_Enter")
+            golpesGuion.push_back({int(Hud::HitPanelItem), lib.row, lib.current(), 0, true});
+          repintar = true;
+          continue;
+        }
         /* (v1.15) typing in an Integraciones field, the keys go to it (Esc stops typing, it does not close) */
         if (prefs::editandoTexto()) {
-          std::string aviso;
-          if (prefs::teclaTexto(combo, texto, juegos, &aviso)) {
-            if (!aviso.empty()) st.pie = aviso;
-            rellenar();
-            repintar = true;
-          }
+          editField(combo, texto);
+          continue;
+        }
+        if ((combo == "Escape" || combo == "Backspace") && !ids.empty() && ids.front() == "stores:back") {
+          golpesGuion.push_back({int(Hud::HitPanelItem), 0, 0, 0, true});
           continue;
         }
         /* those only good for typing (a letter with an accent, Backspace, Return, Tab) are not shortcuts */
@@ -3637,15 +5033,24 @@ int cmdAjustes(int argc, char **argv) {
           } else if (st.pestana == 5 && prefs::closeNeuralPassPage()) {   /* (3.1) a pass's page: back to the neural tab */
             rellenar();
             repintar = true;
-          } else if (st.pestana == 3 && !st.settingsSection.empty()) {   /* (3.0.30) Ajustes' list: back to its tiles */
+          } else if (st.launcherBack) {
+            visit.back = true;
+            g_cierraPanel = 1;
+          } else if (st.pestana == 3 && !st.settingsSection.empty() && !st.categoryTab) {   /* (3.0.30) Ajustes' list: back to its tiles */
+            settingsHome();
+            repintar = true;
+          } else if (st.pestana == panellayout::kGamepadTab && !ov.hud().backLabel().empty()) {   // Gamepad off the row: back to Ajustes' tiles
+            openTab(3);
             settingsHome();
             repintar = true;
           } else {
+            visit.back = visit.console || (padWheel && visit.inDashboard);
             g_cierraPanel = 1;
           }
         }
       }
     }
+    if (visit.handoff && visit.steam) break;
     /* the language changed (through the globe or through Programa's row): the letter atlas is remade with the new
        language's (Chinese and Japanese bring their own) and the rows are written again */
     if (idioma::actual() != idiomaDelAtlas) {
@@ -3690,6 +5095,22 @@ int cmdAjustes(int argc, char **argv) {
               std::sscanf(it->second.c_str(), "%d %f %f %d %f %f %d %d %d %d %f %d %f", &mode, &game, &layer, &measured, &real,
                           &generated, &inGame, &on, &mult, &adaptive, &screen, &pill2D, &scale) == 13) {
             live.scale = scale;
+            if (mode == 3) {
+              // Preserve the viewer's precision until the HUD rounds the
+              // sum. The legacy cuadro_fps record only keeps one decimal.
+              auto readRate = [&](const char *key, float &dst) {
+                const auto found = viewer.find(key);
+                if (found != viewer.end()) std::sscanf(found->second.c_str(), "%f", &dst);
+              };
+              readRate("video_input_fps", live.fg.videoInput);
+              live.fg.weftProduced = -1.0f;
+              readRate("video_produced_fps", live.fg.weftProduced);
+              readRate("video_original_fps", game);
+              readRate("video_generated_fps", layer);
+              live.fg.videoWeft = viewer.count("video_input_engine") && viewer.at("video_input_engine") == "weft";
+              screen = game + layer;
+              readRate("fps_screen_total", screen);
+            }
             const auto confirmed = viewer.find("fps_screen_confirmed");
             if (confirmed != viewer.end() && confirmed->second == "1") {
               live.fg.screenTotal = screen;
@@ -3745,6 +5166,12 @@ int cmdAjustes(int argc, char **argv) {
     if (reloj() - pickerLooked >= 0.25) {
       pickerLooked = reloj();
       if (prefs::pickerTick(st)) repintar = true;
+      if (const auto it = pluginactions::apartJobs().find(".zip-import");
+          it != pluginactions::apartJobs().end() && it->second.state == pluginactions::Apart::Running &&
+          pluginactions::apartState(it->first) != pluginactions::Apart::Running) {
+        rellenar();
+        repintar = true;
+      }
     }
     /* (1.98) the MAKO FG offer while its installation runs: its bar and how it ended, four times per second */
     if (st.makoOffer.on && st.makoOffer.phase == Hud::State::MakoOffer::Downloading && reloj() - makoLooked >= 0.25) {
@@ -3762,13 +5189,22 @@ int cmdAjustes(int argc, char **argv) {
     /* the performance tab refreshes itself, once per second */
     /* (3.0.44) Ajustes: every second only where figures change (the cards in Pantalla y 3D and Offload); its tiles every 5 s */
     /* (3.0.56) in its list, while those sections are in sight */
+    if (!st.requestedCategory.empty()) {
+      const auto key = std::exchange(st.requestedCategory, std::string{});
+      if (st.pestana == 3 && st.settingsSection != key && !prefs::editandoTexto() &&
+          std::any_of(st.categoryIndex.begin(), st.categoryIndex.end(), [&](const auto &entry) { return entry.text == key; })) {
+        prefs::settingsSection(key);
+        st.corrida = 0;
+        rellenar();
+        repintar = true;
+      }
+    }
     const bool liveSettings = st.pestana != 3 || (!st.settingsSection.empty() && (st.settingsHere == "display" || st.settingsHere == "offload"));
     /* (3.0.56) answers asked apart came (Complementos' package manager, the cards' figures): in with them */
-    if (prefs::answersCame() && st.pestana == 3 && !st.settingsSection.empty()) {
-      rellenar();
-      repintar = true;
-    }
-    if ((st.pestana == 3 || st.pestana == 6 || st.depuracion) && reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0)) {   /* Programa carries the performance; (v1.16) the debug view, the network's part */
+    const bool answers = prefs::answersCame() && st.pestana == 3 && !st.settingsSection.empty();
+    const bool due = (st.pestana == 3 || st.pestana == 6 || st.depuracion) &&
+                     reloj() - miradaRend >= (liveSettings ? 1.0 : 5.0);
+    if (answers || due) {
       miradaRend = reloj();
       rellenar();
       repintar = true;
@@ -3984,7 +5420,8 @@ int cmdAjustes(int argc, char **argv) {
        own and leaves its files); the games are read again with their covers */
     {
       static double lookedStores = 0.0;
-      static std::string storesSeen = accounts::signature();
+      static std::string activitySeen;
+      static std::string storesSeen = accounts::signature(&activitySeen) + stores::libraryRevision();
       /* (1.98) an install's progress: only the rows (its bar), without reading the covers again, every second */
       static double lookedProgress = 0.0;
       static std::string progressSeen;
@@ -3997,49 +5434,54 @@ int cmdAjustes(int argc, char **argv) {
           repintar = true;
         }
       }
-      if ((st.pestana == 1 || st.halves) && reloj() - lookedStores >= 2.0) {
+      if ((st.pestana == 1 || st.pestana == panellayout::kDesktopHome || st.halves) && reloj() - lookedStores >= 2.0) {
         lookedStores = reloj();
-        std::string f = accounts::signature();
-        if (f != storesSeen) {
+        std::string activity;
+        std::string f = accounts::signature(&activity) + stores::libraryRevision();
+        const bool changed = f != storesSeen;
+        if (changed || activity != activitySeen) {
           storesSeen = std::move(f);
-          juegos = prefs::allGames(conCaratulas);
+          activitySeen = std::move(activity);
+          storeSync.invalidate();
+          // Updating an indicator alone does not require another library scan.
+          if (changed) refreshLibrary();
           rellenar();
           repintar = true;
         }
       }
     }
-    /* (3.1) a field started or ended being typed in: the keyboard of the controller is asked for or let go, and if it was closed with its own
-       buttons the typing ends there (the field keeps the focus ring) */
-    {
-      const std::string editing = prefs::editandoTexto() ? prefs::idEditando() : std::string();
-      if (!pads && editing.empty() && padKbField.empty()) {
-        /* nothing to do: the controller mode is off and no field was open */
-      } else {
-        const bool closed = padKbRoute.state(padKb.shown(), !editing.empty()) || padKbClosed;
-        padKbClosed = false;
-        if (closed && !editing.empty()) {
-          std::string notice;
-          prefs::terminarTexto(juegos, &notice);
-          if (!notice.empty()) st.pie = notice;
-          std::printf("[teclado] the keyboard was closed: what was typed in the field is kept\n");
-          std::fflush(stdout);
+    // A controller field closes only on explicit Enter or cancellation. Losing focus
+    // or the compositor keyboard must never submit the unfinished text.
+    if (panelKeys.active()) {
+      if (!pads || prefs::idEditando() != padKbField) {
+        if (!pads && prefs::idEditando() == padKbField) {
+          prefs::cancelarTexto();
           rellenar();
-          repintar = true;
-        } else if (editing != padKbField) {
-          if (!padKbField.empty()) {
-            if (padKbRoute.ended() == padtextkb::Ask::Hide) padKb.hide();
-          }
-          if (!editing.empty()) {
-            const padtextkb::Ask ask = padKbRoute.begun(golpeDelMando ? padtextkb::Origin::Pad : padtextkb::Origin::Pointer, padKb.linked(), reloj());
-            if (ask == padtextkb::Ask::Show) padKb.show();
-            else if (ask == padtextkb::Ask::ShowIfLead) padKb.showIfLead();
-            std::printf("[teclado] field %s opened with %s: %s\n", editing.c_str(), golpeDelMando ? "the controller" : "the mouse",
-                        ask == padtextkb::Ask::Show ? "the keyboard is asked for" : ask == padtextkb::Ask::ShowIfLead ? "it comes if the controller leads"
-                                                                                                                          : "no keyboard linked");
-            std::fflush(stdout);
-          }
-          padKbField = editing;
         }
+        if (st.pestana == 1) carWant = false;   // Return to the search results, even after a reconnect.
+        const auto row = std::find(ids.begin(), ids.end(), padKbField);
+        if (row != ids.end() && st.pad) ov.hud().padFocusRow((int)(row - ids.begin()));
+        panelKeys.close(st);
+        padKbField.clear();
+        repintar = true;
+      } else {
+        float x, y, w, h;
+        const float scale = std::max(0.25f, ov.hud().scale());
+        if (ov.hud().panelBounds(&x, &y, &w, &h) && panelKeys.sync(st, x / scale, y / scale, w / scale, h / scale))
+          repintar = true;
+      }
+    } else if (pads || !padKbField.empty()) {
+      const std::string editing = prefs::idEditando();
+      const bool closed = padKbRoute.state(padKb.shown(), !editing.empty()) || padKbClosed;
+      padKbClosed = false;
+      if (closed && !editing.empty() && editing == padKbField) {
+        editField("Return", "");
+        padKbField.clear();
+      } else if (editing != padKbField) {
+        if (!padKbField.empty() && padKbRoute.ended() == padtextkb::Ask::Hide) padKb.hide();
+        if (!editing.empty() && padKbRoute.begun(padtextkb::Origin::Pointer, padKb.linked(), reloj()) == padtextkb::Ask::ShowIfLead)
+          padKb.showIfLead();
+        padKbField = editing;
       }
     }
     /* (v1.15) Integraciones, every two seconds: whether Steam was opened or closed, what is left to write, the «Copiado».
@@ -4149,6 +5591,7 @@ int cmdAjustes(int argc, char **argv) {
   /* (v1.16) on closing, at once (Rodolfo: «closing is still slow from a video»). There was an animation of 0.10 s, the
      reverse of the opening one: MEASURED on 4K, each frame of the whole screen costs ~50 ms on the CPU, so it was 150-165
      ms with 3 stumbling frames. Now the layer is removed as soon as asked */
+  library.cancel();
   const double t0Cierre = reloj();
   if (padHere) foldGuide();
   if (previewMoved) savePreviewSplit();
@@ -4173,8 +5616,9 @@ int cmdAjustes(int argc, char **argv) {
   const int cuadrosCierre = 0;
   const double tFinAnim = reloj();
   if (padKbRoute.ended() == padtextkb::Ask::Hide) padKb.hide();   /* (3.1) the keyboard we brought goes with the panel */
-  /* (v1.15) it closes half way through typing in an Integraciones field: what was typed is saved */
-  if (prefs::editandoTexto()) {
+  // Closing the hub is not confirmation of an unfinished controller edit.
+  if (panelKeys.active()) prefs::cancelarTexto();
+  else if (prefs::editandoTexto()) {
     std::string aviso;
     prefs::terminarTexto(juegos, &aviso);
     std::printf("[ajustes] integraciones: %s\n", aviso.c_str());
@@ -4212,4 +5656,60 @@ int cmdAjustes(int argc, char **argv) {
               (tFinAnim - t0Cierre) * 1000.0, cuadrosCierre, (reloj() - tFinAnim) * 1000.0);
   std::fflush(stdout);
   return 0;
+}
+
+int cmdAjustes(int argc, char **argv) {
+  using desktopsession::Channel;
+  using desktopsession::State;
+  using desktopsession::Request;
+  DashboardVisit visit;
+  visit.scope = desktopsession::scope();
+  bool idleOnly = false, desktop = false, status = false;
+  for (int i = 0; i < argc; ++i) {
+    if (std::strcmp(argv[i], "--console") == 0) visit.console = true;
+    else if (std::strcmp(argv[i], "--if-idle") == 0) idleOnly = true;
+    else if (std::strcmp(argv[i], "--desktop") == 0) desktop = true;
+    else if (std::strcmp(argv[i], "--session-status") == 0) status = true;
+    else if (std::strcmp(argv[i], "--pad-layout") == 0 && i + 1 < argc) visit.family = pad::parseFamily(argv[++i]);
+  }
+  if ((desktop || status) && argc != 1) return 2;
+  if (desktop || status || (visit.console && !idleOnly)) {
+    if (visit.scope.empty()) {
+      std::fprintf(stderr, "[session] No local Wayland session.\n");
+      return 1;
+    }
+    const auto request = status ? Request::Status : desktop ? Request::Desktop : Request::Console;
+    const auto watch = visit.console ? State::Absent : Channel::ask(visit.scope + "-return", request);
+    const auto panel = Channel::ask(visit.scope + "-panel", request);
+    if (panel == State::Busy || panel == State::Error || watch == State::Error) {
+      std::fprintf(stderr, "[session] Panel busy or unavailable. Finish the current action first.\n");
+      return 1;
+    }
+    if (status) {
+      std::puts(panel == State::Console ? "console" : watch == State::Waiting ? "return-pending" : "desktop");
+      return 0;
+    }
+    if (desktop) {
+      rememberMode(consolestart::Mode::Desktop);
+      return 0;
+    }
+    if (panel == State::Console) return 0;
+    if (desktopOccupied()) {
+      std::fprintf(stderr, "[session] Game or video controls are active.\n");
+      return 1;
+    }
+  }
+  for (;;) {
+    const int result = dashboardRound(argc, argv, visit);
+    if (visit.handoff && !result && !g_wakePanel && !g_taskToggle) {
+      if (visit.started) g_cierraPanel = 0;
+      if (g_cierraPanel) return result;
+      visit.back = consoleHandoff(visit);
+    }
+    if (visit.console || visit.toDesktop) argc = 0; // Do not replay a one-shot desktop request.
+    if (!visit.back || result || g_wakePanel)
+      return result;
+    g_cierraPanel = 0;
+    prefs::settingsSection("");
+  }
 }

@@ -68,6 +68,24 @@ int main() {
           "desktop anticipation converges to the measured pose at zero lead");
   }
   {
+    // With a 16 ms lead the lens must reject a raw spike even if the tracker
+    // accepted the median. A real continuous turn must retain its full lead.
+    HeadPredictor old, guarded;
+    for (int i = 0; i < 7; ++i) {
+      const double raw = i == 6 ? 3.0 : 0.0;
+      old.addSample(i * dt, raw);
+      guarded.addSample(i * dt, raw, 0.0);
+    }
+    const double before = old.at(6 * dt, 0.0, 0.016);
+    const double after = guarded.at(6 * dt, 0.0, 0.016);
+    std::printf("Isolated 3 cm outlier at 60 Hz, 16 ms lead: %.3f -> %.3f cm\n", before, after);
+    check(before > 1.0 && after == 0.0, "reject a single bad sample with game anticipation");
+    guarded.reset();
+    for (int i = 0; i < 8; ++i) guarded.addSample(i * dt, 40 * i * dt, 40 * std::max(i - 1, 0) * dt);
+    check(std::fabs(guarded.at(7 * dt, 40 * 6 * dt, 0.016) - 40 * (7 * dt + 0.016)) < 1e-9,
+          "preserve game lens anticipation in a steady turn");
+  }
+  {
     // An Odyssey trace froze for about a quarter second, then jumped 7.8 cm sideways on re-lock.
     const double jump = -7.8;
     double previous = 0.0, largestStep = 0.0;

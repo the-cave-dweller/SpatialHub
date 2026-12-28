@@ -126,7 +126,7 @@ void FgVideo::shareWithCopies(VkImageCreateInfo &ci) const {
   ci.sharingMode = VK_SHARING_MODE_CONCURRENT, ci.queueFamilyIndexCount = 2, ci.pQueueFamilyIndices = families;
 }
 
-bool FgVideo::crearAnillo(Img &im, std::string *err) {
+bool FgVideo::crearAnillo(Img &im, std::string *err, bool storage) {
   /* where each generated one is copied to draw it: B8G8R8A8 like the capture (the bytes travel as they are through the
      host's RGBA8 images, so the colour order is the capture's) and in GENERAL, like the weave's source */
   const VkDevice d = dev_->device();
@@ -134,6 +134,10 @@ bool FgVideo::crearAnillo(Img &im, std::string *err) {
   ci.imageType = VK_IMAGE_TYPE_2D, ci.format = formato_;
   ci.extent = {(uint32_t)w_, (uint32_t)h_, 1}, ci.mipLevels = 1, ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT;
   ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  if (storage) {
+    ci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+    if (formato_ != VK_FORMAT_R8G8B8A8_UNORM) ci.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+  }
   shareWithCopies(ci);
   if (vkCreateImage(d, &ci, nullptr, &im.img) != VK_SUCCESS) return (err && (*err = "vkCreateImage (anillo)", true)), false;
   VkMemoryRequirements mr;
@@ -150,6 +154,36 @@ bool FgVideo::crearAnillo(Img &im, std::string *err) {
   vi.image = im.img, vi.viewType = VK_IMAGE_VIEW_TYPE_2D, vi.format = ci.format;
   vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   if (vkCreateImageView(d, &vi, nullptr, &im.view) != VK_SUCCESS) return (err && (*err = "vkCreateImageView (anillo)", true)), false;
+  if (storage && formato_ != VK_FORMAT_R8G8B8A8_UNORM) {
+    // The compute shader always writes RGBA8 bytes. A second, unswizzled
+    // BGRA8 view samples exactly the same bytes as the old image copy.
+    vi.format = VK_FORMAT_R8G8B8A8_UNORM;
+    if (vkCreateImageView(d, &vi, nullptr, &im.storage) != VK_SUCCESS) return false;
+  }
+  return true;
+}
+
+bool FgVideo::openDirectRing(std::vector<Weft::Target> &targets) {
+  const char *opt = std::getenv("ODYSSEYVK_WEFT_DIRECT");
+  if ((opt && *opt == '0') || !n_ || shareCopies_ ||
+      (formato_ != VK_FORMAT_B8G8R8A8_UNORM && formato_ != VK_FORMAT_R8G8B8A8_UNORM)) return false;
+  const VkImageUsageFlags usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT |
+                                  VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+  const VkImageCreateFlags flags = formato_ == VK_FORMAT_R8G8B8A8_UNORM ? 0 : VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+  for (VkFormat fmt : {formato_, VK_FORMAT_R8G8B8A8_UNORM}) {
+    VkImageFormatProperties caps{};
+    if (vkGetPhysicalDeviceImageFormatProperties(dev_->phys(), fmt, VK_IMAGE_TYPE_2D, VK_IMAGE_TILING_OPTIMAL,
+                                                  usage, flags, &caps) != VK_SUCCESS ||
+        caps.maxExtent.width < (uint32_t)w_ || caps.maxExtent.height < (uint32_t)h_) return false;
+  }
+  for (Img &i : anillo_) {
+    if (!crearAnillo(i, nullptr, true)) {
+      for (Img &im : anillo_) destruir(im);
+      targets.clear();
+      return false;
+    }
+    targets.push_back({i.img, i.storage ? i.storage : i.view});
+  }
   return true;
 }
 
@@ -194,14 +228,24 @@ bool FgVideo::openWeft(std::string *err) {
       return false;
   /* (2.7.5) the waiting frame of filling, and the ring for both ways, whichever this opens in: batches and filling are switched
      in place (switchFill) */
-  if (!createOwn(waiting_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                 "Weft waiting frame", err))
+  // Locally the waiting frame and the probe can trade places. Keep both
+  // views in the capture format, including when switching back to batches.
+  // A helper binds waiting_ to its lookahead descriptor and needs raw RGBA.
+  if (remoteWantPci_.empty() && remoteWantIndex_ < 0) {
+    if (!crearAnillo(waiting_, err)) return false;
+  } else if (!createOwn(waiting_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                        "Weft waiting frame", err)) {
     return false;
+  }
   if (!openProbe(err) || !crearAnillo(lastReal_, err) || !crearAnillo(beforeReal_, err)) return false;
   /* filling to the refresh, every refresh takes a ring image: what may be in flight, and room */
   anillo_.resize(std::max<size_t>((size_t)n_ * 3 + 1, 6));
-  for (Img &i : anillo_)
-    if (!crearAnillo(i, err)) return false;
+  std::vector<Weft::Target> targets;
+  directRing_ = openDirectRing(targets);
+  if (!directRing_) {
+    for (Img &i : anillo_)
+      if (!crearAnillo(i, err)) return false;
+  }
   Weft::Options options;
   options.bgr = formato_ == VK_FORMAT_B8G8R8A8_UNORM;
   const VkImageView views[2] = {fuente_[0].view, fuente_[1].view};
@@ -209,18 +253,29 @@ bool FgVideo::openWeft(std::string *err) {
      without a map it goes by the picture alone, as before. No depth map is made for the generated frames: nothing reads it */
   Weft::Depth depth;
   std::string depthError;
+  auto engine = [&](std::string *why, const Weft::Depth *guide) {
+    if (directRing_) {
+      std::string directError;
+      if (weft_.init(dev_->phys(), d, w_, h_, views, (uint32_t)targets.size(), options, &directError, guide, targets.data()))
+        return true;
+      directRing_ = false;
+    }
+    return weft_.init(dev_->phys(), d, w_, h_, views, n_, options, why, guide);
+  };
   bool guided = openDepth(&depthError);
   if (guided) {
     depth.views[0] = depthIn_[0].view, depth.views[1] = depthIn_[1].view;
     depth.w = gamedepth::kMapW, depth.h = gamedepth::kMapH, depth.outputs = false;
-    guided = weft_.init(dev_->phys(), d, w_, h_, views, n_, options, &depthError, &depth);
+    guided = engine(&depthError, &depth);
   }
   if (!guided) {
     for (Img &im : depthIn_) destruir(im);
     depthIn_.clear();
     std::printf("[weft] game depth unavailable (%s), using picture analysis\n", depthError.c_str());
-    if (!weft_.init(dev_->phys(), d, w_, h_, views, n_, options, err)) return false;
+    if (!engine(err, nullptr)) return false;
   }
+  std::printf("[weft] local output: %s (%s)\n", directRing_ ? "direct ring" : "copy",
+              formato_ == VK_FORMAT_B8G8R8A8_UNORM ? "BGRA8" : formato_ == VK_FORMAT_R8G8B8A8_UNORM ? "RGBA8" : "other");
   weft_.useDepth(false);
   /* (2.6.20) its analysis on another card, if one was asked for (offloadTo). Nothing here waits for it: the other card is
      opened by a thread, and until it answers the flow is measured on this one */
@@ -242,6 +297,7 @@ bool FgVideo::openWeft(std::string *err) {
     /* how long a flow is waited for before it is measured here: in batches the first generated frame is due at once, and is
        waited for as MAKO FG's is; filling to the refresh the flow has had a while to come, and the refresh does not wait */
     const char *byHand = std::getenv("ODYSSEYVK_OFFLOAD_WAIT_MS");
+    manualFlowWait_ = byHand && *byHand;
     remoteWaitMs_ = byHand && *byHand ? std::max(0.0, std::atof(byHand)) : 10.0;
     remoteFillWaitMs_ = byHand && *byHand ? remoteWaitMs_ : 3.0;
     std::string why;
@@ -300,7 +356,7 @@ bool FgVideo::openWeft(std::string *err) {
       VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
       b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
       b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, b.image = i.img;
-      b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT;
+      b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
       b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
       bs.push_back(b);
     }
@@ -359,12 +415,11 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   const bool whole = !times && composeLive() && compose_.reserve(&readySignal);
   if (!whole && compose_.opened()) compose_.skip();
   /* (2.6.20) with the other card measuring the flow, only the luminance is made here; the flow comes later (bringWeft) */
-  const bool away = !whole && remoteLive();
+  const bool away = !whole && (!budgetVideoFlow() || flowBudget_.probe(ahora)) && remoteLive();
   depthBefore(cb, k, newest, !away && !whole, depth);
   motionBefore(cb, k, !away && !whole);   /* (3.1.4) the game's vectors as the analysis's prior, and the last pair's verdict */
   if (away || whole) weft_.recordLuma(cb, newest);
-  else weft_.recordAnalysis(cb, newest);
-  motionAfter(cb, k, !away && !whole);
+  else weft_.recordAnalysis(cb, newest, overGame_);
   /* the first one only starts the history; the others generate the N between the previous real one and this */
   uint32_t count = std::min(n_, times ? (uint32_t)times->size() : (uint32_t)std::max(0, mult_ - 1));
   /* (3.0.12) adaptive: as many as this moment needs, up to the multiplier (0: the real frame alone, its analysis still made) */
@@ -374,19 +429,34 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
   /* (3.1.4) fewer while the picture moves fast (game_motion.h, Guard): by the game's vectors of this pair when their units
      are known, by the flow of the pair before otherwise. Not with ShaderBeam's moments, which are its own */
   if (overGame_ && !times && lote_ > 0) {
-    float speed = flowSpeed_;
+    /* (3.6.30) with the flow measured on the other card, its speed comes from there: from the flow no turn brought (none of
+       its batch was shown), or from the card that composes Weft whole. A speed that was last measured more than two real
+       frames ago says nothing about this one: the guard is told it is not known (and ends its cap after four of those) */
+    if (flowTicket_ && !flowHere_)
+      if (const float there = remote_.speed(flowTicket_); there >= 0.0f) noteSpeed(there);
+    if (compose_.opened()) {
+      uint64_t measured = 0;
+      const float there = compose_.speed(&measured);
+      if (measured != composeSpeeds_ && there >= 0.0f) noteSpeed(there);
+      composeSpeeds_ = measured;
+    }
+    float speed = speedAge_ <= 2 ? flowSpeed_ : -1.0f;
+    if (speedAge_ < 1000) speedAge_++;
     if (fieldHere_ && fieldSteps_ > 0.0f && units_.known()) speed = gamemotion::speedOf(field_, units_.reading(), fieldSteps_);
     lastSpeed_ = speed;
     std::string said;
     count = (uint32_t)guard_.count((int)count, speed, &said);
     if (!said.empty()) std::printf("[weft] %s\n", said.c_str()), std::fflush(stdout);
   }
+  // The guard above is the last reader of this field. Hand it to the
+  // next pair's comparison without copying its vector array.
+  motionAfter(cb, k, !away && !whole);
   fieldHere_ = false;
   /* (3.0.22) Mailbox locked to the refresh (fg_pacing.h, locked): the batch's points on the refresh's grid, each generated for its
      own moment, as many as the multiplier asks for (the batch's count plus its real frame) */
   std::vector<fgpacing::Slot> lockedPlan;
   const double lockStartAt = times ? ahora : std::max(ahora, batchStart_);
-  lockClasses_ = lockOn_ && !times && !whole && count > 0 && intervalo_ > 0.0
+  lockClasses_ = lockOn_ && !manualMultiplier_ && !times && !whole && count > 0 && intervalo_ > 0.0
                      ? fgpacing::lockedClasses(1.0 / intervalo_, (int)count + 1, lockHz_, lockClasses_, lockDrawMs_)
                      : 0;
   if (lockClasses_ > 0 && lote_ > 0) {
@@ -402,7 +472,11 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     if (lockedPlan.empty()) count = 0;
   }
   const bool generates = lote_ > 0 && count > 0;
+  const bool paceSix = manualMultiplier_ == 6 && generates && !whole && !away && !times && count == 5 &&
+                       !fill_ && refreshHz_ > 1.0 && intervalo_ > 0.0;
+  if (!paceSix) six_ = {};
   const auto previous = traceInput_;
+  tracePrevious_ = previous;
   traceInput_ = capture;
   /* (2.7.21) the batch before, which goes on until this one's beat (fgpacing::carry) */
   std::vector<fgpacing::Slot> planBefore;
@@ -431,7 +505,8 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     const double start = composeStart;
     std::vector<double> dues;
     for (const fgpacing::Slot &slot : fgpacing::plan(start, intervalo_, (int)count)) dues.push_back(slot.due);
-    kept = offload::keptSlots(dues, refreshHz_ > 0.0 ? 1.0 / refreshHz_ : 0.0);
+    // Only adaptive generation may trim remote work to the display rate.
+    kept = offload::keptSlots(dues, adaptiveNow && refreshHz_ > 0.0 ? 1.0 / refreshHz_ : 0.0);
   }
   std::vector<VkImage> composeRings;
   std::vector<float> composeMoments;
@@ -478,34 +553,42 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
         if (at != kept.end()) only.push_back({slot.due, (int)(at - kept.begin()), false});
       }
       plan_ = fgpacing::carry(planBefore, ahora, start, only);
+    } else if (paceSix) {
+      plan_ = six_.begin(planBefore, long(lote_), ahora, start, intervalo_, refreshHz_);
     } else if (!lockedPlan.empty()) {
       plan_ = fgpacing::carry(planBefore, ahora, fgpacing::lockedStart(lockedPlan, start), lockedPlan);
     } else {
-      plan_ = fgpacing::carry(planBefore, ahora, start, fgpacing::plan(start, intervalo_, (int)count, times));
+      // Remote composition and locked Mailbox have their own queue. Never
+      // change the caller's sample times or the source cadence estimate.
+      const double delivery = overGame_ && !times && !away && !fill_
+                                  ? fgpacing::latencyInterval(intervalo_, (int)count, latencyHz_)
+                                  : intervalo_;
+      plan_ = fgpacing::carry(planBefore, ahora, start, fgpacing::plan(start, delivery, (int)count, times));
     }
     beforeFrom_ = planFrom_, beforeTo_ = planTo_, beforeCount_ = planCount_;
     planFrom_ = realBeforeAt_, planTo_ = ultimoReal_, planCount_ = (int)count;
-    /* the batch before's real frame is still the other input: copied aside (in the ring's format) if it is to be shown */
-    batchBefore_.clear();
-    if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
-      batchBefore_ = batchBefore;
-      if (beforeReal_.img) {
-        recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
-        beforeReal_.identity = {0, 0, previous, previous};
-      }
-    }
   } else if (adaptiveNow && lote_ > 0) {
     /* (3.0.12) a real-only frame of the adaptive target: a plan of the real frame alone, so the view goes to it (an empty
        plan keeps the last view, which would be the batch before's last generated frame), on the beat as a batch would */
     const double start = std::max(ahora, batchStart_);
     plan_ = fgpacing::carry(planBefore, ahora, start, {fgpacing::Slot{start, -1, false}});
-    batchBefore_.clear();
-    if (std::any_of(plan_.begin(), plan_.end(), [](const fgpacing::Slot &slot) { return slot.before; })) {
-      batchBefore_ = batchBefore;
-      if (beforeReal_.img) {
-        recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
-        beforeReal_.identity = {0, 0, previous, previous};
-      }
+  }
+  batchBefore_.clear();
+  bool carryReal = false;
+  for (const auto &slot : plan_) {
+    if (!slot.before) continue;
+    if (slot.frame < 0) carryReal = true;
+    else if (batchBefore_.empty()) batchBefore_.swap(batchBefore);
+  }
+  if (carryReal && beforeReal_.img) {
+    // The pending tail uses the very same original as the previous trial.
+    // Move ownership of its image, view and identity together.
+    if (lastRealBatch_ == lote_) {
+      std::swap(beforeReal_, lastReal_);
+      lastRealBatch_ = -1;
+    } else {
+      recordCopy(cb, fuente_[(size_t)(1 - newest)].img, beforeReal_.img);
+      beforeReal_.identity = {0, 0, previous, previous};
     }
   }
   heldFrom_ = -1.0;
@@ -518,11 +601,15 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     if (err) *err = "Weft: vkQueueSubmit";
     return false;
   }
+  if (manualMultiplier_ && !times) {
+    if (whole) production_ = {};  // no local completion fence for a remote composition
+    else production_.submitted(k, 1, generates && !away ? int(count) : 0);
+  }
   /* after the buffer that made it: the luminance's read-back, and the other card's turn */
-  if (away) flowTicket_ = remote_.send(weft_.lumaImage(newest), newest);
+  if (away) flowTicket_ = remote_.send(weft_.lumaImage(newest), newest, overGame_);
   else if (remote_.opened()) remote_.skip();
   if (whole) {
-    composeTicket_ = compose_.send(fuente_[(size_t)newest].img, newest, composeMoments, composeRings);
+    composeTicket_ = compose_.send(fuente_[(size_t)newest].img, newest, composeMoments, composeRings, overGame_);
     if (!composeTicket_ && generates) {
       /* nothing will come of this batch (the frame before did not go there): the real frame alone, on its beat */
       batch_.clear();
@@ -530,6 +617,14 @@ bool FgVideo::newRealWeft(const VkImg &src, double ahora, std::string *err, cons
     }
   }
   lote_++;
+  // Commands already refer to the underlying images. Recycle the old
+  // holder as the next trial only when the viewer isn't still showing it.
+  // The queue orders its previous reads before the next transfer write.
+  if (src.img == trial_.img && lastReal_.view != ultimaVista_) {
+    std::swap(trial_, lastReal_);
+    lastReal_.identity = {0, 0, capture, capture};
+    lastRealBatch_ = lote_;
+  }
   return true;
 }
 
@@ -597,7 +692,7 @@ void FgVideo::depthBefore(VkCommandBuffer cb, size_t k, int slot, bool local, ga
   vkCmdCopyBufferToImage(cb, depthUp_[k].buf, to, VK_IMAGE_LAYOUT_GENERAL, 1, &c);
   const VkImageMemoryBarrier post = barrera(to, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &post);
-  weft_.useDepth(true, map.pid);
+  weft_.useDepth(true, map.pid, map.late == 0);
   if (map.late) depthLate_++;
   if (depthUsed_++ == 0) {
     std::printf("[weft] first real frame analysed with the game's own depth (pid %d, %ux%u, %s, %s)\n", map.pid, map.sourceW, map.sourceH,
@@ -651,15 +746,19 @@ void FgVideo::motionBefore(VkCommandBuffer cb, size_t k, bool local) {
   if (readbackPending_ && readback_.map && (readbackCb_ == k || vkGetFenceStatus(dev_->device(), vallas_[readbackCb_]) == VK_SUCCESS)) {
     readbackPending_ = false;
     const int lw = weft_.levelWidth(readbackLevel_), lh = weft_.levelHeight(readbackLevel_);
-    std::vector<float> flow((size_t)lw * lh * 4);
     const uint16_t *half = (const uint16_t *)readback_.map;
-    for (size_t i = 0; i < flow.size(); i++) flow[i] = gamemotion::halfToFloat(half[i]);
-    flowSpeed_ = gamemotion::speedOfFlow(flow.data(), lw, lh);
-    if (judgedField_.valid() && judgedSteps_ > 0.0f) {
-      const gamemotion::Verdict v = gamemotion::judge(judgedField_, judgedSteps_, flow.data(), lw, lh);
-      if (v.usable) pairsJudged_++;
+    if (judgedSteps_ <= 0.0f || !judgedField_.valid()) {
+      noteSpeed(gamemotion::speedOfFlowHalf(half, lw, lh, true));
+    } else {
+      // Both the speed and the game's field use only the backward flow.
+      std::vector<float> flow((size_t)lw * lh * 4);
+      for (size_t i = 2; i < flow.size(); i += 4) {
+        flow[i] = gamemotion::halfToFloat(half[i]);
+        flow[i + 1] = gamemotion::halfToFloat(half[i + 1]);
+      }
+      noteSpeed(gamemotion::speedOfFlow(flow.data(), lw, lh));
       const char *said = nullptr;
-      units_.see(v, &said);
+      if (units_.compare(judgedField_, judgedSteps_, flow.data(), lw, lh, &said)) pairsJudged_++;
       if (said) {
         const gamemotion::Reading r = units_.reading();
         if (units_.known())
@@ -697,6 +796,17 @@ void FgVideo::motionBefore(VkCommandBuffer cb, size_t k, bool local) {
 /* after the analysis (made here): its coarse flow, read back for the next real frame's motionBefore */
 void FgVideo::motionAfter(VkCommandBuffer cb, size_t k, bool local) {
   if (!local || !overGame_) return;
+  recordFlowReadBack(cb, k);
+  /* the field this pair's flow is to be compared with: while the units are not known, the flow was measured without it */
+  if (readbackPending_ && readbackCb_ == k && fieldHere_) {
+    std::swap(judgedField_, field_);
+    judgedSteps_ = fieldSteps_;
+  }
+}
+
+/* the coarse flow of the analysis just recorded in `cb` (buffer `k`), into ordinary memory: its speed is read by the next
+   real frame's motionBefore. No field to compare it with unless motionAfter names one */
+void FgVideo::recordFlowReadBack(VkCommandBuffer cb, size_t k) {
   readbackLevel_ = weft_.coarseLevel();
   const int lw = weft_.levelWidth(readbackLevel_), lh = weft_.levelHeight(readbackLevel_);
   if (readbackLevel_ < 0 || lw <= 0 || lh <= 0) return;
@@ -709,17 +819,31 @@ void FgVideo::motionAfter(VkCommandBuffer cb, size_t k, bool local) {
   host.srcQueueFamilyIndex = host.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, host.buffer = readback_.buf, host.size = VK_WHOLE_SIZE;
   vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 0, nullptr, 1, &host, 0, nullptr);
   readbackPending_ = true, readbackCb_ = k;
-  /* the field this pair's flow is to be compared with: while the units are not known, the flow was measured without it */
-  if (fieldHere_) judgedField_ = field_, judgedSteps_ = fieldSteps_;
-  else judgedField_ = gamemotion::Field{}, judgedSteps_ = 0.0f;
+  judgedSteps_ = 0.0f;  // Keep the storage for the next field even across a gap.
 }
 
-/* the generated frames of a batch, each at its moment, and their copies to the ring images kept for them */
+// Wait for prior use of the ring slots. The final Weft::run barrier then
+// publishes the compute writes to the compositor, effects and transfers.
+static void reuseRing(VkCommandBuffer cb) {
+  VkMemoryBarrier b{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+  b.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+  b.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+  vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                       0, 1, &b, 0, nullptr, 0, nullptr);
+}
+
+/* the generated frames of a batch, each at its moment */
 void FgVideo::recordBatch(VkCommandBuffer cb, int newest, const std::vector<float> &moments, const std::vector<size_t> &ring) {
   const uint32_t same = VK_QUEUE_FAMILY_IGNORED;
+  if (directRing_) {
+    if (ring.empty()) return;
+    reuseRing(cb);
+    for (size_t i = 0; i < ring.size(); ++i) weft_.recordGenerate(cb, newest, moments[i], (uint32_t)ring[i], overGame_);
+    return;
+  }
   std::vector<VkImageMemoryBarrier> take, give;
   for (size_t i = 0; i < ring.size(); i++) {
-    weft_.recordGenerate(cb, newest, moments[i], (uint32_t)i);
+    weft_.recordGenerate(cb, newest, moments[i], (uint32_t)i, overGame_);
     take.push_back(barrera(anillo_[ring[i]].img, same, same, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT));
     give.push_back(barrera(anillo_[ring[i]].img, same, same, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT));
   }
@@ -738,7 +862,7 @@ void FgVideo::recordBatch(VkCommandBuffer cb, int newest, const std::vector<floa
 /* ---- (2.6.20) Weft's analysis on another card (weft_remote.h) ---- */
 /* whether the other card measures the flow now. It also says, once each, that it came up or why it will not */
 bool FgVideo::remoteLive() {
-  if (!remote_.opened()) return false;
+  if (pauseVideoHelper_ || !remote_.opened()) return false;
   if (std::string why; remote_.failed(&why)) {
     std::printf("[offload] Weft's analysis stays on the display card: %s\n", why.c_str());
     std::fflush(stdout);
@@ -797,13 +921,26 @@ void FgVideo::dropFlow(uint64_t &ticket) {
 /* The flow of the engine's pair, where recordGenerate reads it. The other card's is waited for up to `waitMs` and uploaded
    (a submission of its own, ahead of `cb` on the queue); if it does not come, or none was promised, it is measured here in
    `cb`, from the luminance this card made of both frames */
-void FgVideo::flowIn(VkCommandBuffer cb, int newest, double waitMs) {
+void FgVideo::flowIn(VkCommandBuffer cb, size_t k, int newest, double waitMs, double now) {
   if (flowHere_) return;
   flowHere_ = true;
+  /* (3.6.30) the guard against fast motion goes by this pair's speed whoever measured its flow (batches over a game) */
+  const bool guarded = overGame_ && !fill_;
   if (flowTicket_) {
-    const bool came = remote_.wait(flowTicket_, waitMs) == WeftRemote::State::Ready && remote_.receive(flowTicket_, weft_.flowImage());
+    // In automatic video mode spend no extra refresh on a late
+    // helper. The local fallback uses this pair's luminance.
+    const bool automatic = now >= 0.0 && budgetVideoFlow();
+    const bool ready = remote_.wait(flowTicket_, automatic ? 0.0 : waitMs) == WeftRemote::State::Ready;
+    if (ready && guarded)
+      if (const float there = remote_.speed(flowTicket_); there >= 0.0f) noteSpeed(there);
+    const bool came = ready && remote_.receive(flowTicket_, weft_.flowImage());
     if (!came) remote_.forget(flowTicket_);
     flowTicket_ = 0;
+    if (automatic && flowBudget_.record(now, came)) {
+      lateRow_ = 0;
+      std::printf("[offload] Weft video: at least half of 96 flows missed their deadline, measuring locally for %d s\n", flowBudget_.cooldownSeconds());
+      std::fflush(stdout);
+    }
     if (came) {
       remoteUsed_++, lateRow_ = 0;
       return;
@@ -821,7 +958,8 @@ void FgVideo::flowIn(VkCommandBuffer cb, int newest, double waitMs) {
       remote_.close(true);
     }
   }
-  weft_.recordFlow(cb, newest);
+  weft_.recordFlow(cb, newest, overGame_);
+  if (guarded) recordFlowReadBack(cb, k);
 }
 
 /* in batches, with the other card: the generated frames of the last real one, now that one of them is to be shown */
@@ -831,16 +969,18 @@ bool FgVideo::bringWeft(std::string *err) {
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, err);
   if (!cb) return false;
-  flowIn(cb, owed_.newest, bringWaitMs_ >= 0.0 ? bringWaitMs_ : remoteWaitMs_);
+  flowIn(cb, k, owed_.newest, bringWaitMs_ >= 0.0 ? bringWaitMs_ : remoteWaitMs_, ultimoReal_);
   bringWaitMs_ = -1.0;
   recordBatch(cb, owed_.newest, owed_.moments, owed_.ring);
-  return submitOwn(k, err, (int)owed_.ring.size());
+  if (!submitOwn(k, err, (int)owed_.ring.size())) return false;
+  if (manualMultiplier_) production_.submitted(k, 0, (int)owed_.ring.size());
+  return true;
 }
 
 /* (2.6.31) the batch owed is still waiting for its flow from the other card, and the wait it is given is not over: the turn
    goes on with the frame before (vista). Looking does not wait */
 bool FgVideo::flowPending(double ahora) {
-  if (!owed_.any || flowHere_ || !flowTicket_ || !heldReady_ || !held_.view) return false;
+  if (budgetVideoFlow() || !owed_.any || flowHere_ || !flowTicket_ || !heldReady_ || !held_.view) return false;
   if (remote_.wait(flowTicket_, 0.0) != WeftRemote::State::Late) return false;
   return (ahora - heldFrom_) * 1000.0 < remoteWaitMs_;
 }
@@ -869,6 +1009,7 @@ VkCommandBuffer FgVideo::beginOwn(size_t *k, std::string *err) {
    there. Both are taken once everything before them has finished, so the first one does not count the viewer's own drawing
    queued ahead of it */
 void FgVideo::stampRead(size_t k) {
+  production_.completed(k);
   if (!stamps_ || k >= stamped_.size() || stamped_[k] <= 0) return;
   uint64_t t[2] = {0, 0};
   const int made = stamped_[k];
@@ -877,6 +1018,14 @@ void FgVideo::stampRead(size_t k) {
   const double ms = (double)((t[1] - t[0]) & stampMask_) * stampNs_ / 1e6 / (double)made;
   if (ms <= 0.0 || ms > 1000.0) return;   /* a clock that wrapped or was reset: not a measure */
   costMs_ = costMs_ > 0.0 ? costMs_ * 0.85 + ms * 0.15 : ms;
+}
+const fgpacing::Production &FgVideo::production(double now) {
+  if (!manualMultiplier_ || !dev_ || !production_.due(now)) return production_;
+  for (size_t k = 0; k < vallas_.size(); ++k)
+    if (production_.waiting(k) && vkGetFenceStatus(dev_->device(), vallas_[k]) == VK_SUCCESS)
+      production_.completed(k);
+  production_.sample(now);
+  return production_;
 }
 void FgVideo::stampOpen(VkCommandBuffer cb, size_t k) {
   if (!stamps_) return;
@@ -915,6 +1064,8 @@ void FgVideo::recordCopy(VkCommandBuffer cb, VkImage from, VkImage to) {
 }
 
 void FgVideo::recordPromote(VkCommandBuffer cb, size_t k) {
+  tracePrevious_ = traceInput_;
+  traceInput_ = waiting_.identity.current;
   const int slot = (int)(lote_ % 2);
   depthBefore(cb, k, slot, !aheadSent_, waitingDepth_);
   recordCopy(cb, waiting_.img, fuente_[(size_t)slot].img);
@@ -925,7 +1076,7 @@ void FgVideo::recordPromote(VkCommandBuffer cb, size_t k) {
     flowTicket_ = aheadTicket_, flowHere_ = false;
     aheadTicket_ = 0, aheadSent_ = false;
   } else {
-    weft_.recordAnalysis(cb, slot);
+    weft_.recordAnalysis(cb, slot, overGame_);
     flowHere_ = true;
   }
   lote_++;
@@ -933,25 +1084,39 @@ void FgVideo::recordPromote(VkCommandBuffer cb, size_t k) {
 
 /* a real frame, filling: the first two go straight to the engine; the others wait until the picture reaches the end of the
    pair the engine holds (the Filler says when), because the frames between the two before it are still being made */
-bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
+bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err, frame_trace::Capture capture) {
   const fgpacing::Filler::Arrival a = filler_.arrived(ahora);
   if (filler_.newest >= 0) fillTimes_[filler_.newest % 64] = ahora;
-  const bool away = remoteLive();   /* (2.6.20) the other card measures the flow */
+  // Keep remote_.skip() below while local so no flow spans a gap.
+  const bool away = (!budgetVideoFlow() || flowBudget_.probe(ahora)) && remoteLive();
+  // A settled video probe already owns the full original. Once the previous
+  // waiting image is promoted, the queue orders its reads before reuse as
+  // the next probe. Never rotate a view bound for the remote helper, even
+  // when the helper is temporarily inactive.
+  const bool recycle = !a.direct && src.img == trial_.img && directRing_ &&
+                       remotePci_.empty() && remoteIndex_ < 0 && !away;
   size_t k = 0;
-  VkCommandBuffer cb = beginOwn(&k, err);
-  if (!cb) return false;
+  VkCommandBuffer cb = VK_NULL_HANDLE;
+  if (!recycle || a.promote) {
+    cb = beginOwn(&k, err);
+    if (!cb) return false;
+  }
   if (a.promote) recordPromote(cb, k);
   const int slot = (int)(lote_ % 2);   /* the one this frame takes: now, or when its turn comes */
   if (a.direct) {
+    tracePrevious_ = traceInput_;
+    traceInput_ = capture;
     depthBefore(cb, k, slot, !away, depthMap_);
     recordCopy(cb, src.img, fuente_[(size_t)slot].img);
     dropFlow(flowTicket_);
     if (away) weft_.recordLuma(cb, slot);
-    else weft_.recordAnalysis(cb, slot);
+    else weft_.recordAnalysis(cb, slot, overGame_);
     flowHere_ = !away;
     lote_++;
   } else {
-    recordCopy(cb, src.img, waiting_.img);
+    if (recycle) std::swap(trial_, waiting_);
+    else recordCopy(cb, src.img, waiting_.img);
+    waiting_.identity = {0, 0, capture, capture};
     if (away) depthMap_.seq = 0;
     std::swap(waitingDepth_, depthMap_);
     depthMap_.seq = 0;
@@ -960,41 +1125,61 @@ bool FgVideo::newRealFill(const VkImg &src, double ahora, std::string *err) {
     aheadSent_ = away;
     if (away) weft_.recordAheadLuma(cb);
   }
-  if (!submitOwn(k, err)) return false;
-  if (away && a.direct) flowTicket_ = remote_.send(weft_.lumaImage(slot), slot);
-  else if (away) aheadTicket_ = remote_.send(weft_.aheadLumaImage(), slot);
+  if (cb && !submitOwn(k, err)) return false;
+  if (away && a.direct) flowTicket_ = remote_.send(weft_.lumaImage(slot), slot, overGame_);
+  else if (away) aheadTicket_ = remote_.send(weft_.aheadLumaImage(), slot, overGame_);
   else if (remote_.opened()) remote_.skip();
   return true;
 }
 
-VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, int every) {
+VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, int every, int ceiling, bool mailbox, double targetHz) {
   if (cambio) *cambio = false;
   if (!fill_ || !weft_.ready()) return VK_NULL_HANDLE;
   if (std::string e; !settle(ahora, false, &e)) return ultimaVista_;   /* (2.7.5) the frame that came last turn, if its rows are back */
-  if (!filler_.fills(refreshHz / (double)std::max(1, every))) {   /* nothing to fill: the real frames, as they come */
+  if (!(targetHz > 0) && !filler_.fills(refreshHz / (double)std::max(1, every))) {   /* nothing to fill: the real frames, as they come */
     if (cambio) *cambio = ultimaVista_ != VK_NULL_HANDLE;
     return ultimaVista_ = VK_NULL_HANDLE;
   }
-  const fgpacing::Filler::Turn turn = filler_.turn(ahora, refreshHz, every);
+  const fgpacing::Filler::Turn turn = filler_.turn(ahora, refreshHz, every, ceiling, mailbox, targetHz);
   if (!turn.fresh) return ultimaVista_;
+  // The refresh filler can keep returning the same endpoint after the
+  // player stops. Reuse it instead of copying a new ring slot every turn.
+  const double picture = fgpacing::fillPicture(turn, filler_.held);
+  const bool reuse = ultimaVista_ && (picture == lastFillPicture_ || ((!overGame_ || targetHz > 0) && priority_.spare(turn)));
+  if (!turn.promote && reuse) return ultimaVista_;
   std::string e;
   size_t k = 0;
   VkCommandBuffer cb = beginOwn(&k, &e);
   if (!cb) return ultimaVista_;
   if (turn.promote) recordPromote(cb, k);
+  // A repeated endpoint can cross from the newer image of one pair
+  // to the older image of the next. Promote the pair without a copy,
+  // a different ring slot or a second count for that same original.
+  if (reuse) {
+    submitOwn(k, &e);
+    return ultimaVista_;
+  }
   const int newest = (int)((lote_ + 1) % 2);   /* the slot the engine's newest frame went to */
   const size_t a = anilloSig_;
   anilloSig_ = (anilloSig_ + 1) % anillo_.size();
   if (turn.kind == fgpacing::Filler::Between) {
-    flowIn(cb, newest, remoteFillWaitMs_);   /* (2.6.20) the other card's flow for this pair, if it is the one measuring */
-    weft_.recordGenerate(cb, newest, turn.t, 0);
-    recordCopy(cb, weft_.output(0), anillo_[a].img);
+    flowIn(cb, k, newest, remoteFillWaitMs_, ahora);   /* (2.6.20) the other card's flow for this pair, if it is the one measuring */
+    if (directRing_) reuseRing(cb);
+    weft_.recordGenerate(cb, newest, turn.t, directRing_ ? (uint32_t)a : 0, overGame_);
+    if (!directRing_) recordCopy(cb, weft_.output(0), anillo_[a].img);
   } else {
     recordCopy(cb, fuente_[(size_t)(turn.kind == fgpacing::Filler::Newer ? newest : 1 - newest)].img, anillo_[a].img);
   }
   if (!submitOwn(k, &e, turn.kind == fgpacing::Filler::Between ? 1 : 0)) return ultimaVista_;
-  anillo_[a].identity = {};
-  if (turn.kind == fgpacing::Filler::Between) generadosVistos_++;
+  lastFillPicture_ = picture;
+  fillOriginal_ = turn.kind != fgpacing::Filler::Between;
+  if (fillOriginal_) {
+    const auto &real = turn.kind == fgpacing::Filler::Older ? tracePrevious_ : traceInput_;
+    anillo_[a].identity = {0, 0, real, real};
+  } else {
+    anillo_[a].identity = {traceInput_.sequence ? ++traceBatch_ : 0, 0, tracePrevious_, traceInput_};
+    generadosVistos_++;
+  }
   fillPlace_ = turn.place;
   {   /* (3.0.22) the moment it stands for, between the take times of its two real frames */
     const long i = (long)std::floor(turn.place);
@@ -1009,6 +1194,7 @@ VkImageView FgVideo::vistaRefresh(double ahora, double refreshHz, bool *cambio, 
 void FgVideo::destruir(Img &im) {
   if (!dev_) return;
   const VkDevice d = dev_->device();
+  if (im.storage) vkDestroyImageView(d, im.storage, nullptr);
   if (im.view) vkDestroyImageView(d, im.view, nullptr);
   if (im.img) vkDestroyImage(d, im.img, nullptr);
   if (im.mem) vkFreeMemory(d, im.mem, nullptr);
@@ -1029,6 +1215,11 @@ void FgVideo::cerrar() {
   /* the destructor closes again on leaving the viewer, when the device is no longer there: it is only touched if still
      alive, and then forgotten (MEASURED: vkDeviceWaitIdle with the device destroyed aborted on closing) */
   /* (2.6.20) the other card first: its thread is stopped before anything of this device is destroyed */
+  flowBudget_.reset();
+  six_ = {};
+  manualMultiplier_ = 0;
+  production_ = {};
+  priority_.clear();
   remote_.close(dev_ && dev_->ok());
   compose_.close(dev_ && dev_->ok());   /* (3.0.28) */
   composeTicket_ = composeBefore_ = 0, composeSaid_ = false, composeRow_ = 0, composeShownLast_ = 0, composeDelayMs_ = 15.0, shareCopies_ = false, remoteWhole_ = false;
@@ -1061,8 +1252,11 @@ void FgVideo::cerrar() {
   stamps_ = VK_NULL_HANDLE, stamped_.clear(), costMs_ = 0.0;
   weft_.abandon();   /* if the device was gone already, its handles went with it */
   waiting_ = held_ = trial_ = lastReal_ = beforeReal_ = Img{};
+  lastRealBatch_ = -1;
+  directRing_ = false;
   probe_ = VK_NULL_HANDLE, probeMem_ = VK_NULL_HANDLE, probeMap_ = nullptr, probeSlot_ = 0, probeBefore_ = false, trialOn_ = false;
   priorUp_.clear(), readback_ = HostBuffer{}, readbackPending_ = false, readbackLevel_ = -1, fieldHere_ = false, flowSpeed_ = -1.0f;   /* (3.1.4) */
+  speedAge_ = 0, composeSpeeds_ = 0;
   depthUp_.clear(), depthIn_.clear();
   depthMap_ = {}, waitingDepth_ = {};
   cadence_.reset(), realBeforeAt_ = -1.0, batchStart_ = 0.0, batchBefore_.clear();
@@ -1073,7 +1267,8 @@ void FgVideo::cerrar() {
   fuente_.clear(), destino_.clear(), anillo_.clear(), cbs_.clear(), vallas_.clear(), plan_.clear(), pending_.clear(), batch_.clear();
   pool_ = VK_NULL_HANDLE, tl_ = VK_NULL_HANDLE, ultimaVista_ = VK_NULL_HANDLE;
   valor_ = 1, ultimoFin_ = 0, lote_ = 0, w_ = h_ = 0, n_ = 0, mult_ = 1;
-  traceInput_ = {};
+  tracePrevious_ = traceInput_ = {};
+  fillOriginal_ = false, lastFillPicture_ = -1.0;
   adaptive_.reset(), adaptiveCount_ = -1;   /* (3.0.12) opened again: from its warm-up */
   /* the positions of the ring and the buffers, to zero: on changing the multiplier the ring changes size. MEASURED on
      27 Nov: from x4 (10 images) to x2 (4) it kept writing on the 7th and the viewer crashed */
@@ -1082,15 +1277,17 @@ void FgVideo::cerrar() {
 }
 
 bool FgVideo::preparar(VkDev &dev, int w, int h, int mult, VkFormat formato, std::string *err, int most, Engine engine, bool fill) {
-  /* (2.7.5) Weft up to x6 (x5 and x6 for a low source on a fast screen, fg_pacing.h: capped); MAKO FG's host stays at x4 */
+  /* (2.7.5) Weft up to x6 regardless of the panel refresh; MAKO FG's host stays at x4 */
   mult = std::max(2, std::min(engine == Engine::Weft ? fgpacing::kWeftMost : 4, mult));
   fill = fill && engine == Engine::Weft;
   /* (2.7.5) the same room filling (which takes one) as in batches: the two are switched in place */
   const uint32_t n = (uint32_t)std::max(mult - 1, std::min(most, (int)kMaxSalidas));
   /* (2.6.20) and with Weft's analysis where it was asked to be (offloadTo): another card, or none, is opening again */
   const bool sameCard =
-      engine != Engine::Weft || (remoteWantPci_ == remotePci_ && remoteWantIndex_ == remoteIndex_ && remoteWantWhole_ == remoteWhole_);
-  if (abierto() && engine == engine_ && dev_ == &dev && w == w_ && h == h_ && n <= n_ && formato == formato_ && sameCard) {
+      engine != Engine::Weft || keepIdleHelper() || (remoteWantPci_ == remotePci_ && remoteWantIndex_ == remoteIndex_ && remoteWantWhole_ == remoteWhole_);
+  // A fill turn writes only output 0. Raising the selector while
+  // filling does not require a larger ring or a new optical flow history.
+  if (abierto() && engine == engine_ && dev_ == &dev && w == w_ && h == h_ && (n <= n_ || (fill && n_ > 0)) && formato == formato_ && sameCard) {
     mult_ = mult;
     if (fill != fill_) switchFill(fill);
     return true;
@@ -1282,9 +1479,9 @@ bool FgVideo::enviar(size_t k, uint64_t espera, uint64_t senal, std::string *err
    processor reads (coherent, mapped once) */
 bool FgVideo::openProbe(std::string *err) {
   const VkDevice d = dev_->device();
-  if (!createOwn(trial_, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
-                 "Weft frame in trial", err))
-    return false;
+  // The probe reads raw bytes. Keep the capture's actual format too, so a
+  // confirmed trial can become the held original without another 4K copy.
+  if (!crearAnillo(trial_, err)) return false;
   VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
   bi.size = (VkDeviceSize)2 * kProbeRows * (VkDeviceSize)w_ * 4, bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT, bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
   if (vkCreateBuffer(d, &bi, nullptr, &probe_) != VK_SUCCESS) return (err && (*err = "vkCreateBuffer (Weft's rows read back)", true)), false;
@@ -1362,6 +1559,8 @@ void FgVideo::switchFill(bool fill) {
   dropFlow(aheadTicket_), aheadSent_ = false;
   plan_.clear(), pending_.clear(), batch_.clear(), owed_ = Owed{}, heldReady_ = false, heldFrom_ = -1.0, bringWaitMs_ = -1.0;
   filler_.reset();
+  fillOriginal_ = false, lastFillPicture_ = -1.0;
+  // Preserve a late helper's backoff across video route changes.
   fill_ = fill;
   if (fill) weft_.usePrior(false);   /* a batch's motion prior belongs to that batch */
   if (fill && lote_ >= 2 && realBeforeAt_ > 0.0 && ultimoReal_ > realBeforeAt_) {
@@ -1369,7 +1568,7 @@ void FgVideo::switchFill(bool fill) {
   } else if (!fill && waitingFrame >= 0) {
     VkImg frame;
     frame.img = waiting_.img, frame.view = waiting_.view, frame.w = w_, frame.h = h_;
-    if (!newRealWeft(frame, ultimoReal_, &e, nullptr, {}, waitingDepth_)) std::printf("[weft] the waiting frame to the first batch: %s\n", e.c_str());
+    if (!newRealWeft(frame, ultimoReal_, &e, nullptr, waiting_.identity.current, waitingDepth_)) std::printf("[weft] the waiting frame to the first batch: %s\n", e.c_str());
   }
   std::printf("[weft] %s, in place: Weft was not closed and opened again\n", fill ? "filling to the screen's refresh" : "back to batches");
   std::fflush(stdout);
@@ -1389,9 +1588,11 @@ bool FgVideo::nuevoReal(const VkImg &src, double ahora, std::string *err, const 
     recordCopy(cb, src.img, trial_.img);
     recordProbe(cb, trial_.img);
     /* in batches, the real frame that closes the one on screen, to show while this one is in trial (vista) */
-    if (!fill_ && lote_ >= 1 && lastReal_.img) {
+    if (!fill_ && lote_ >= 1 && lastReal_.img && lastRealBatch_ != lote_) {
+      // Direct inputs and transitions out of fill mode have no retained trial.
       recordCopy(cb, fuente_[(size_t)((lote_ + 1) % 2)].img, lastReal_.img);
       lastReal_.identity = {0, 0, traceInput_, traceInput_};
+      lastRealBatch_ = lote_;
     }
     if (!submitOwn(k, err)) return false;
     trialOn_ = true, trialCb_ = k, trialAt_ = ahora, trialCapture_ = capture;
@@ -1410,6 +1611,9 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
   if (engine_ == Engine::Weft) {
     /* (3.0.22) and in Mailbox locked to the refresh: its points stand for moments counted from the batch's start, so a start
        that wanders with the turn the frame was taken in is uneven motion (SIMULATED: judder 0.24 instead of 0.05 at 60 x6) */
+    // Every accepted source pair has its own complete batch. A
+    // repeated capture is not an extra source interval to interpolate.
+    cadence_.inferMissed = manualMultiplier_ != 6;
     cadence_.smooth = (watchRepeats_ || (lockOn_ && lockClasses_ > 0)) && !times && !fill_;
     batchStart_ = cadence_.taken(ahora), intervalo_ = cadence_.interval(intervalo_);
   } else if (ultimoReal_ > 0.0) {
@@ -1420,7 +1624,8 @@ bool FgVideo::takeReal(const VkImg &src, double ahora, std::string *err, const s
   reales_++;
   /* (3.0.12) adaptive: this distinct real frame's count, once (fg_pacing.h, Adaptive) */
   adaptiveCount_ = engine_ == Engine::Weft && adaptiveOn_ && !fill_ && !times ? adaptive_.taken(ahora) : -1;
-  if (engine_ == Engine::Weft) return fill_ ? newRealFill(src, ahora, err) : newRealWeft(src, ahora, err, times, capture, depthMap_);
+  if (manualMultiplier_ && owed_.any && !bringWeft(err)) return false;
+  if (engine_ == Engine::Weft) return fill_ ? newRealFill(src, ahora, err, capture) : newRealWeft(src, ahora, err, times, capture, depthMap_);
   /* 1) the real one to input b%2, once the host has finished reading it (the end of the previous batch) */
   const size_t k = cbSig_;
   cbSig_ = (cbSig_ + 1) % cbs_.size();
@@ -1614,12 +1819,14 @@ VkImageView FgVideo::vistaEn(size_t place, bool *cambio) {
   return v;
 }
 
-VkImageView FgVideo::vista(double ahora, bool *cambio) {
+VkImageView FgVideo::vista(double ahora, bool *cambio, double panel, bool mailbox, bool variable) {
   if (compose_.opened()) compose_.pump();   /* (3.0.28) the pictures back from the other card start up at once */
   VkImageView v = ultimaVista_;
+  const bool paced = pacedSix() && panel > 1.0 && plan_.size() >= 6;
+  const size_t choice = paced ? six_.choose(plan_, long(lote_)-1, ahora, panel, intervalo_, mailbox, variable) : 0;
   /* (2.7.21) the batch before, carried until this batch's beat: its frames are all made, and nothing of this one is wanted yet */
   if (!plan_.empty()) {
-    if (const fgpacing::Slot &slot = plan_[fgpacing::slotAt(plan_, ahora)]; slot.before) {
+    if (const fgpacing::Slot &slot = plan_[paced ? choice : fgpacing::slotAt(plan_, ahora)]; slot.before) {
       v = viewOf(slot);
       if (v == VK_NULL_HANDLE) v = ultimaVista_;
       /* (3.0.28) Weft whole there: the batch before's picture, once it is up (until then what was shown stays) */
@@ -1660,11 +1867,11 @@ VkImageView FgVideo::vista(double ahora, bool *cambio) {
         if (slot.at < 0.0f) slot.due += late;
     if (held_.view) bringWaitMs_ = 0.0;   /* in, lost or over its wait: nothing more to wait for */
   }
-  const size_t at = plan_.empty() ? 0 : fgpacing::slotAt(plan_, ahora);
+  const size_t at = paced ? choice : plan_.empty() ? 0 : fgpacing::slotAt(plan_, ahora);
   if (!plan_.empty()) v = viewOf(plan_[at]);
   /* (2.7.5) a frame in trial is already the weave's own source: the batch's real frame (VK_NULL_HANDLE) would show it before the
      frames generated towards it, and then go back to them. Until it is settled, the batch's real frame is its copy (lastReal_) */
-  if (trialOn_ && !plan_.empty() && plan_[at].frame < 0 && lastReal_.view) v = lastReal_.view;
+  if (trialOn_ && !plan_.empty() && plan_[at].frame < 0 && lastRealBatch_ == lote_ && lastReal_.view) v = lastReal_.view;
   if (std::string e; v != VK_NULL_HANDLE && !plan_.empty() && !bring(at, &e)) v = VK_NULL_HANDLE;   /* (v1.78) */
   /* (3.0.28) Weft whole there: a generated frame is shown once its picture is up; until then what was shown stays */
   if (v != VK_NULL_HANDLE && !plan_.empty() && plan_[at].frame >= 0 && (composeTicket_ || composeBefore_) && v != ultimaVista_) {

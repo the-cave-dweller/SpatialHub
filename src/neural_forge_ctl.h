@@ -275,6 +275,7 @@ inline launchdecision::NfLayer layerIn(const std::string &bytes) {
   l.trial = has("NEURAL_FORGE_OFFLOAD_TRIAL");
   l.pacing = has("NEURAL_FORGE_OFFLOAD_PACING");
   l.secondPresent = has("second_gpu_present");
+  l.sink = l.offload && l.secondPresent && has("NEURAL_FORGE_SECOND_GPU_SINK");   /* (3.5.6) 4.8's hand-over to the viewer */
   return l;
 }
 /* its «Second GPU shows the frame» setting, as status and files say it (0 or 1) */

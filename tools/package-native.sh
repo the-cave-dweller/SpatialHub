@@ -49,18 +49,26 @@ for scene in bubbles snow stars lights ball; do
   [[ -s "$lockscreen/contents/ui/shaders/$scene.frag.qsb" ]] || { echo "Missing lock screen shader: $scene" >&2; exit 1; }
 done
 install -Dm644 "$payload/raiz/etc/udev/rules.d/70-odysseyvk.rules" "$root/usr/lib/udev/rules.d/70-odysseyvk.rules"
-install -Dm644 "$here/LICENSE" "$root/usr/share/doc/spatialhub/copyright"
-install -Dm644 "$here/LICENSES/MIT-origins.txt" "$root/usr/share/doc/spatialhub/MIT-origins.txt"
-install -Dm644 "$here/spatialhub.desktop" "$root/usr/share/applications/spatialhub.desktop"
-install -Dm644 "$here/odysseyvk.desktop" "$root/usr/share/applications/odysseyvk.desktop"
-install -Dm644 "$here/odysseyvk-play.desktop" "$root/usr/share/applications/odysseyvk-play.desktop"
+# CMake stages the notices with the payload. Keep the same set with both packages.
+notices="$root/usr/share/doc/spatialhub"
+mkdir -p "$root/usr/share/doc"
+mv "$root/usr/share/odysseyvk/notices" "$notices"
+install -m644 "$notices/LICENSE" "$notices/copyright"
+install -m644 "$notices/LICENSES/MIT-origins.txt" "$notices/MIT-origins.txt"
+# The private staging prefix becomes /usr. Do not rely on the user's PATH.
+bash "$root/usr/lib/odysseyvk/desktop-migration.sh" --stage-native
 install -Dm755 "$here/tools/install-native.sh" "$root/usr/lib/odysseyvk/install-native.sh"
 install -Dm755 "$here/tools/distro-tag.sh" "$root/usr/lib/odysseyvk/distro-tag.sh"
 mkdir -p "$root/usr/share/icons" "$root/usr/lib/systemd/user" "$root/usr/share/vulkan/"{implicit,explicit}_layer.d
 cp -R "$here/assets/hicolor" "$root/usr/share/icons/"
 sed 's|@BINDIR@|/usr/bin|g' "$here/systemd/odysseyvk-serve.service" > "$root/usr/lib/systemd/user/odysseyvk-serve.service"
+# (3.6.28) and the unit that tells the session when the service stops at its start limit (lib/odysseyvk/service-notice.sh)
+sed 's|@BINDIR@|/usr/bin|g' "$here/systemd/odysseyvk-serve-notice.service" > "$root/usr/lib/systemd/user/odysseyvk-serve-notice.service"
 sed "s|$prefix/lib/odysseyvk/|/usr/lib/odysseyvk/|g" "$payload/capa/VkLayer_odysseyvk_capa.json" \
   > "$root/usr/share/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa.json"
+if [ -f "$payload/capa/VkLayer_odysseyvk_capa32.json" ]; then
+  sed "s|$prefix/lib/odysseyvk/|/usr/lib/odysseyvk/|g" "$payload/capa/VkLayer_odysseyvk_capa32.json" > "$root/usr/share/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa32.json"
+fi
 sed "s|$prefix/lib/odysseyvk/|/usr/lib/odysseyvk/|g" "$payload/capa/VkLayer_odysseyvk_contador.json" \
   > "$root/usr/share/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json"
 install -m644 "$payload/capa/VkLayer_odysseyvk_mako_contado.json" "$root/usr/share/vulkan/explicit_layer.d/"
@@ -70,7 +78,8 @@ printf '%s\n' "$distro" > "$root/usr/share/odysseyvk/native-package"
 wroot="$work/workshop-root"
 install -d "$wroot/usr/bin"
 mv "$bindir/spatialhub-workshop" "$wroot/usr/bin/"
-install -Dm644 "$here/LICENSE" "$wroot/usr/share/doc/spatialhub-workshop/copyright"
+mkdir -p "$wroot/usr/share/doc"
+cp -R "$notices" "$wroot/usr/share/doc/spatialhub-workshop"
 [[ ! -e "$bindir/spatialhub-workshop" ]]
 
 # Reject an older payload staged with private permissions before archiving it as root-owned.
@@ -120,14 +129,14 @@ make_arch() {
 pkgname = $pkgname
 pkgbase = $pkgname
 xdata = pkgtype=pkg
-pkgver = $version-1
+pkgver = $arch_pkgver
 pkgdesc = $description
 url = https://github.com/the-cave-dweller/SpatialHub
 builddate = $(git -C "$here" show -s --format=%ct "$commit")
 packager = SpatialHub contributors
 size = $(du -sb usr | cut -f1)
 arch = $machine
-license = PolyForm-Noncommercial-1.0.0
+license = LicenseRef-SpatialHub-Personal-1.0
 EOF
     sed '/^$/d; s/^/depend = /' "$depends" | sort -u >> .PKGINFO
     cat "$extra" >> .PKGINFO
@@ -143,11 +152,14 @@ EOF
 }
 
 if [[ "$distro" == arch ]]; then
+  arch_pkgver="$version-1"
   install -Dm644 "$here/LICENSE" "$root/usr/share/licenses/spatialhub/LICENSE"
   install -Dm644 "$here/LICENSE" "$wroot/usr/share/licenses/spatialhub-workshop/LICENSE"
   # Package owners were recorded when the binaries were linked. Accept any Arch ONNX provider.
+  # (3.6.28) ONNX Runtime is opened at run time: its owner comes from the manifest's `opens` line and its `from`, which arch_deps
+  # counts for the core as any library the workshop does not ask for.
   { arch_deps core; printf '%s\n' curl ffmpeg libcap polkit xdg-utils zstd; } > "$work/core.deps"
-  { arch_deps workshop; printf '%s\n' "spatialhub=$version-1"; } > "$work/workshop.deps"
+  { arch_deps workshop; printf '%s\n' "spatialhub=$arch_pkgver"; } > "$work/workshop.deps"
   : > "$work/core.extra"
   if ! grep -Fxq qt6-multimedia "$work/core.deps"; then
     printf '%s\n' 'optdepend = qt6-multimedia: video wallpapers and lock screen playback' >> "$work/core.extra"
@@ -169,13 +181,16 @@ else
   # (2.7.15) the queue priority's capability after every install and upgrade: the core deb's postinst, its rpm's %post
   mkdir -p "$work/control"
   install -m755 "$here/tools/native-postinst.sh" "$work/control/postinst"
+  # (3.6.28) ONNX Runtime is opened at run time (src/ort_runtime.h): dpkg-shlibdeps and rpm's automatic requirements no longer
+  # see it. Its package, the one the manifest's `opens` line comes from, is asked for by name (native-package.cmake).
+  ort_package=$(awk '$1 == "opens" { opened[$3] = 1 } $1 == "from" && NF == 3 && ($2 in opened) { print $3; exit }' "$manifest")
   # make_cpack KIND TREE FILE_STEM
   make_cpack() {
     local scripts=()
     if [[ "$1" == core ]]; then
       scripts=(-D "CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA=$work/control/postinst" -D "CPACK_RPM_POST_INSTALL_SCRIPT_FILE=$work/control/postinst")
     fi
-    SPATIALHUB_PACKAGE=$1 SPATIALHUB_VERSION=$version cpack --config "$here/tools/native-package.cmake" -G "$generator" -B "$work/cpack-$1" \
+    SPATIALHUB_ORT_PACKAGE=$ort_package SPATIALHUB_PACKAGE=$1 SPATIALHUB_VERSION=$version cpack --config "$here/tools/native-package.cmake" -G "$generator" -B "$work/cpack-$1" \
       -D "CPACK_INSTALLED_DIRECTORIES=$2;." -D "CPACK_PACKAGE_VERSION=$version" -D "CPACK_PACKAGE_FILE_NAME=$3" \
       -D "SPATIALHUB_PACKAGE=$1" "${scripts[@]}"
     mv "$work/cpack-$1/$3.$extension" "$work/"

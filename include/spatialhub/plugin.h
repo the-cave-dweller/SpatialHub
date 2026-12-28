@@ -39,21 +39,30 @@
        requires = desktop:kde          what it needs of the machine, space-separated: desktop:kde, session:wayland,
                                        layer (SpatialHub's Vulkan layer installed), viewer (the Vulkan viewer), gpu:nvidia,
                                        gpu:rtx40 — a requirement not met hides the plugin's sections (it stays listed)
+       requires = tool:kdialog         example of a required standalone utility (combine requirements on one line)
+       optional = tool:kreadconfig6    diagnostic only, never prevents loading
        enabled = 1                     the default when the user has not chosen (plugins.conf rules)
+       desktop_adapter = desktop.so    optional non-KWin window bridge, see spatialhub/desktop.h
+       desktop_target = example        normalized XDG desktop ID for the bridge, e.g. gnome
+       depth_observer = depth.so       optional processed-depth consumer, see spatialhub/depth.h
        panel = panel.so                a hub module: pages and rows (SHP_PANEL_*, below)
        viewer = viewer.so              a viewer module (stage = …, below)
        stage = frame                   the viewer module's stage: source, scene, frame, generate
        layer = layer.so                a module of the game's Vulkan layer (capa/neural_plugin.h, abi 1)
        service = bin/service           a process `spatialhub serve` keeps running (below)
        service_when = desktop          always, desktop (a graphical session), session3d (a 3D session is on)
-       cli = bin/cli                   `spatialhub <id> …` runs it with the rest of the arguments
+       cli = bin/cli                   `spatialhub plugin run <id> …` runs it with the rest of the arguments
        command = screensaver           (repeatable, space-separated) older `spatialhub <command> …` names it answers
        lang = lang.tsv                 the plugin's translations: Spanish TAB English TAB French TAB German TAB Chinese
                                        TAB Japanese TAB Russian per line
+       author = Example Studio         optional publisher, independent of the repository owner
+       license = MIT                   optional SPDX expression or custom license name, never an installation filter
+       license_file = LICENSE          optional relative path to the terms inside the plugin
+       min_spatialhub = 4.0            optional: the oldest SpatialHub it runs on
        homepage = https://…            where it comes from
        repository = owner/repo         (3.0.2) its GitHub repository: SpatialHub looks at its latest release for updates
                                        (also `update = github:owner/repo`, or a github.com `homepage`). The release carries
-                                       one `<name>-<arch>.tar.zst` with a SHA-256 (the asset's digest or a `.sha256` asset)
+                                       a matching ZIP or legacy `<name>-<arch>.tar.zst` with a SHA-256 digest or sidecar
                                        holding the plugin's folder, or `plugin/` with install.sh and tools/ beside it
        tag_prefix = v                  (3.0.2) what its release tags start with before the version
        min_spatialhub = 3.0.2          (3.0.2) the oldest SpatialHub it runs on: an update that needs a newer one is not

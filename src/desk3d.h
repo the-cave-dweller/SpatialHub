@@ -21,6 +21,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -122,6 +123,54 @@ inline int headLevel(int percent) {
 inline double headLimit(int percent) {
   return 1.5 + 0.3 * std::clamp((double)(percent) - kMost, 0.0, (double)(kMostHead - kMost)) / (kMostHead - kMost);
 }
+// Position has already passed through the head filter. Rotation is an additional
+// cue, never a replacement for translation. Pose, pitch and image Y all point down here.
+struct WindowMotion {
+  double x, y, tiltX, tiltY;
+};
+
+inline WindowMotion windowMotion(double x, double y, double limitX, double limitY, double yaw, double pitch) {
+  const auto mix = [](double position, double rotation, double limit) {
+    const double room = std::max(0.0, 1.0 - std::abs(position) / limit);
+    return std::clamp(position + 0.45 * rotation * room, -limit, limit);
+  };
+  const auto direction = [](double position, double rotation, double limit) {
+    return std::clamp(0.65 * position / limit + rotation, -1.0, 1.0);
+  };
+  if (limitX <= 0.0 || limitY <= 0.0) return {};
+  const double tx = direction(x, yaw, limitX), ty = direction(y, pitch, limitY);
+  // Bound the nearest corner without clipping the ends of the plane.
+  const double scale = 1.0 / std::max(1.0, std::abs(tx) + std::abs(ty));
+  return {mix(x, yaw, limitX), mix(y, pitch, limitY), tx * scale, ty * scale};
+}
+
+// Owner 0 is the background, 255 is reserved for protected regions. Map the
+// visible owner to a pivot in the existing mask byte. 255 means exact focus
+// bounds, 1..240 encode the other centres on a 16 by 15 grid (see weave.frag).
+struct WindowTilt {
+  std::array<uint8_t, 256> pivot{};
+  std::array<float, 4> front{};
+};
+inline WindowTilt windowTilt(const std::vector<Window> &stack, const Display &screen) {
+  WindowTilt tilt;
+  if (screen.w <= 0 || screen.h <= 0) return tilt;
+  for (size_t i = 0; i < stack.size() && i < 254; ++i) {
+    const Window &a = stack[i];
+    if (a.above || a.flat || a.dodges || a.w < 80 || a.h < 80 || areaOn(a, screen) <= 0) continue;
+    if (a.active) {
+      tilt.pivot[i + 1] = 255;
+      tilt.front = {(float)(a.x - screen.x) / screen.w, (float)(a.y - screen.y) / screen.h,
+                    (float)a.w / screen.w, (float)a.h / screen.h};
+    } else {
+      const int x = std::clamp(int(16 * (a.x - screen.x + a.w * 0.5) / screen.w), 0, 15);
+      const int y = std::clamp(int(15 * (a.y - screen.y + a.h * 0.5) / screen.h), 0, 14);
+      tilt.pivot[i + 1] = uint8_t(1 + x + 16 * y);
+      if (tilt.front[2] == 0.0f) tilt.front = {0.0f, 0.0f, 1.0f, 1.0f};
+    }
+  }
+  return tilt;
+}
+
 /* the wallpaper: the system's as it is, or with its own relief (by the network); a video, with the relief of what it shows now; or a video of two
    images, which the weave draws. What moves besides is a screen saver (screensavers.h) */
 enum Backdrop { kPlain, kRelief3d, kMoving, kStereo };
@@ -228,6 +277,15 @@ struct Moves {
   struct Seen { int x, y, w, h, resizeW, resizeH; double at, resizedAt; };
   std::map<std::string, Seen> seen;
   std::map<std::string, double> loose;   /* each edge's margin, in logical desktop pixels */
+  bool draggingFocus(const std::vector<Window> &stack, double now, bool wobbly) const {
+    if (wobbly || loose.size() != 1) return false;
+    const auto &id = loose.begin()->first;
+    const auto it = seen.find(id);
+    return it != seen.end() && now - it->second.resizedAt >= kLooseHold + kLooseOut &&
+           std::any_of(stack.begin(), stack.end(), [&](const Window &v) {
+             return v.uuid == id && v.active && !v.above && !v.flat && !v.dodges;
+           });
+  }
   /* True when an edge margin changes and the map needs painting. */
   bool step(const std::vector<Window> &stack, double now, bool wobbly = false) {
     for (auto it = seen.begin(); it != seen.end();)
@@ -295,6 +353,26 @@ inline void flatten(std::vector<uint8_t> &map, double flat) {
 /* the map, `mw` x `mh`, of a screen at `ox`,`oy` of `sw` x `sh`: 255 = the nearest. From the bottom to the top, so that each one covers what it has
    under; where there is none, the wallpaper. A menu that leaves its window takes the depth of what it is over: it is on the plane with it
    while it is over its own */
+// Transient compositor surfaces cross the regular window stack. Stamp the
+// visible part on the interaction plane after all video and window content.
+inline void paintOverlays(const std::map<std::string, Window> &overlays, const Display &screen,
+                          int mw, int mh, std::vector<uint8_t> &depth, std::vector<uint8_t> &top) {
+  if (screen.w <= 0 || screen.h <= 0 || mw <= 0 || mh <= 0 || depth.size() != size_t(mw) * mh || top.size() != depth.size()) return;
+  const double sx = double(mw) / screen.w, sy = double(mh) / screen.h;
+  for (const auto &pair : overlays) {
+    const Window &w = pair.second;
+    if (areaOn(w, screen) <= 0) continue;
+    const int x0 = std::max(0, int(std::floor((w.x - screen.x) * sx)));
+    const int x1 = std::min(mw, int(std::ceil((w.x + w.w - screen.x) * sx)));
+    const int y0 = std::max(0, int(std::floor((w.y - screen.y) * sy)));
+    const int y1 = std::min(mh, int(std::ceil((w.y + w.h - screen.y) * sy)));
+    for (int y = y0; y < y1; ++y) {
+      std::fill_n(depth.begin() + y * mw + x0, x1 - x0, uint8_t(std::lround(255.0 * kPlane)));
+      std::fill_n(top.begin() + y * mw + x0, x1 - x0, uint8_t(255));
+    }
+  }
+}
+
 /* `top`: which window is seen at each point, 1 + its place in the stack (0 = none), for paintContents */
 inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int oy, int sw, int sh, int mw, int mh, std::vector<uint8_t> &map,
                   std::vector<uint8_t> *top = nullptr, const std::map<std::string, double> *loose = nullptr, const std::vector<uint8_t> *ground = nullptr) {
@@ -306,11 +384,12 @@ inline void paint(const std::vector<Window> &stack, const Depths &d, int ox, int
     const Window &w = stack[i];
     const auto it = d.now.find(w.uuid);
     if (it == d.now.end() || w.w <= 0 || w.h <= 0) continue;
-    /* outwards, and with the line the decoration draws around its frame, which is outside it (MEASURED on 1 Dec in a separate KWin: without it, what
-       a window uncovers beside it was filled with that line's grey). A line of what is behind that goes with the window is not seen */
-    auto at = [](double v, int size) { return std::max(0, std::min(size, (int)v)); };
-    const int x0 = at(std::floor((w.x - kOutline - ox) * mw / sw + 1e-6), mw), x1 = at(std::ceil((w.x + w.w + kOutline - ox) * mw / sw - 1e-6), mw);
-    const int y0 = at(std::floor((w.y - kOutline - oy) * mh / sh + 1e-6), mh), y1 = at(std::ceil((w.y + w.h + kOutline - oy) * mh / sh - 1e-6), mh);
+    // Ordinary windows stop at KWin's frame. Keep the conservative outline for panels and motion,
+    // where geometry and capture can be a frame apart. The native mask trims partial depth cells.
+    const double pad = w.above || w.dodges || (loose && loose->count(w.uuid)) ? kOutline : 0.0;
+    auto at = [](double v, int size) { return std::clamp((int)v, 0, size); };
+    const int x0 = at(std::floor((w.x - pad - ox) * mw / sw + 1e-6), mw), x1 = at(std::ceil((w.x + w.w + pad - ox) * mw / sw - 1e-6), mw);
+    const int y0 = at(std::floor((w.y - pad - oy) * mh / sh + 1e-6), mh), y1 = at(std::ceil((w.y + w.h + pad - oy) * mh / sh - 1e-6), mh);
     const uint8_t v = (uint8_t)std::lround(255.0 * std::max(0.0, std::min(1.0, it->second)));
     if (const auto l = loose ? loose->find(w.uuid) : std::map<std::string, double>::const_iterator(); loose && l != loose->end()) {   /* the ramp around it */
       const double rx = l->second * mw / sw, ry = l->second * mh / sh;

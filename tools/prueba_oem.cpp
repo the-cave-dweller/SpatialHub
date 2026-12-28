@@ -26,6 +26,17 @@ static float at(std::vector<float> v, float q) {
 }
 
 int main() {
+  {
+    oem::MapRecovery r;
+    check(r.accept(7, 1, 1, 0, true), "a healthy source starts immediately");
+    check(!r.accept(7, 1, 2, 0.1, false) && !r.accept(7, 1, 3, 0.2, true) && !r.accept(7, 1, 3, 0.3, true) &&
+          !r.accept(7, 1, 4, 0.4, true) && r.accept(7, 1, 5, 0.5, true), "three fresh depth frames after corruption");
+    for (int i = 0; i < 22; ++i) {
+      if (r.accept(7, 1, 6 + i * 2, 1 + i, false) || r.accept(7, 1, 7 + i * 2, 1.1 + i, true)) ++bad;
+    }
+    check(r.remaining == 2 && !r.accept(7, 1, 50, 23, true) && r.remaining == 2, "isolated maps cannot toggle the scene");
+    check(r.accept(7, 0, 1, 24, true), "a new depth source starts clean");
+  }
   using namespace oem;
   /* infinity, the screen and the front */
   check(std::fabs(shiftPx(1e9f, 0.25f, 1.0f) + 9.98f) < 0.1f, "infinity falls on the inner limit (-9.98 px)");

@@ -1,13 +1,14 @@
 /* pinned_tabs.h — (3.1) the tab row, chosen by each user. Rodolfo: pinned tabs managed as independent menus, and with that no element
    repeated across menus: a pinned section is the same section, not a copy.
 
-   A tab is a key: the hub's own pages ("juegos", "integraciones", "efectos", "fondos"), Ajustes ("ajustes", always there and never
+   A tab is a key: the hub's own pages ("juegos", "integraciones", "efectos", "fondos", "gamepad"), Ajustes ("ajustes", always there and never
    taken out) and each of Ajustes' own sections ("ajustes:display", "ajustes:smoothness"…). The list is the row, in its order. Factory:
-   «3D» (Pantalla y 3D, only with a lens monitor), Juegos, Integraciones and Ajustes, in the order the user had left the old tabs in. Saved per user in
+   Games, 3D (lens displays), Smoothness, Integrations and Settings, in the order the user had left the old tabs in. Saved per user in
    ~/.config/spatialhub/pestanas-fijadas (util.cpp). Header-only and pure; tools/test_pinned_tabs.cpp */
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -26,18 +27,19 @@ constexpr const char *kSettings = "ajustes";
 inline constexpr const char *kDisplayKey = "ajustes:display";
 inline std::string current(const std::string &key) { return key == "3d" ? std::string(kDisplayKey) : key; }
 
-/* (3.1) Fondos and Efectos were never tabs, only their chips at the end of the row. (3.2.10) Rodolfo: «que la sección de fondos, renderizado
-   y efectos se puedan arrastrar, se abren y no dejan»: every known page can be pinned again, neural rendering included
-   ("ajustes:neural", which opens Efectos on its neural page). Unpinned, Fondos and Efectos keep their chips */
-inline bool pinnable(const std::string &) { return true; }
-/* a section that is a tab of its own: Ajustes' own pages, and (3.2.10) neural rendering, a page of Efectos */
+// Keep the old IDs readable for shortcuts and saved layouts. Preview pages live only on the quick rail.
+inline constexpr int kNeuralPage = kSectionTab + settingssections::Neural;
+inline constexpr int kQuickPages[] = {5, 6, kNeuralPage};
+inline bool quickPage(int tab) { return tab == 5 || tab == 6 || tab == kNeuralPage; }
+inline bool alwaysInSight(const std::string &key) { return key == "efectos" || key == "fondos" || key == "ajustes:neural"; }
+inline bool pinnable(const std::string &key) { return !alwaysInSight(key); }
 inline bool sectionTab(int s) { return settingssections::ownPage(s) || s == settingssections::Neural; }
 
 /* the hub's tab number for a key; -1 unknown */
 inline int tabOf(const std::string &keyAsSaved) {
-  static const char *const own[] = {"", "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};
+  static const char *const own[] = {"", "juegos", "integraciones", "ajustes", "", "efectos", "fondos", "gamepad"};
   const std::string key = current(keyAsSaved);
-  for (int i = 0; i < 7; i++)
+  for (int i = 0; i <= panellayout::kGamepadTab; i++)
     if (*own[i] && key == own[i]) return i;
   if (key.rfind("ajustes:", 0) == 0) {
     const int s = settingssections::byKey(key.substr(8));
@@ -47,8 +49,8 @@ inline int tabOf(const std::string &keyAsSaved) {
 }
 /* and back */
 inline std::string keyOf(int tab) {
-  static const char *const own[] = {kDisplayKey, "juegos", "integraciones", "ajustes", "", "efectos", "fondos"};   /* 0, the old 3D page */
-  if (tab >= 0 && tab < 7) return own[tab];
+  static const char *const own[] = {kDisplayKey, "juegos", "integraciones", "ajustes", "", "efectos", "fondos", "gamepad"};   /* 0, the old 3D page */
+  if (tab >= 0 && tab <= panellayout::kGamepadTab) return own[tab];
   if (tab >= kSectionTab && tab < kSectionTab + settingssections::kCount && sectionTab(tab - kSectionTab))
     return std::string("ajustes:") + settingssections::info(tab - kSectionTab).key;
   return {};
@@ -68,13 +70,12 @@ inline std::vector<std::string> normal(const std::vector<std::string> &v) {
   return out;
 }
 
-/* the factory row: 3D with a lens monitor, Juegos, Integraciones, Fondos, Efectos and Ajustes, in the order of `oldOrder` (the old tabs'
-   names, util.cpp's panel-pestanas) where it has them, Ajustes always the last. (3.1) Rodolfo: «que fondos y efectos estén siempre en un
-   lugar visible»: in the row from the factory, and out of it they go to the title bar (vkui.cpp), never only to Categorías */
+// Factory tabs follow the saved order, with Settings last.
 inline std::vector<std::string> defaults(bool lens, const std::vector<std::string> &oldOrder = {}) {
-  std::vector<std::string> base;
+  std::vector<std::string> base{"juegos"};
   if (lens) base.push_back(kDisplayKey);   /* (3.1) «3D»: Ajustes' «Pantalla y 3D», pinned */
-  for (const char *k : {"juegos", "integraciones"}) base.push_back(k);   /* (3.1) Fondos and Efectos: chips, not tabs */
+  base.push_back("ajustes:smoothness");
+  base.push_back("integraciones");
   std::vector<std::string> out;
   for (const std::string &saved : oldOrder) {
     const std::string k = current(saved);
@@ -85,15 +86,25 @@ inline std::vector<std::string> defaults(bool lens, const std::vector<std::strin
   out.push_back(kSettings);
   return out;
 }
-/* the pages that are never only in Categorías: a chip at the row's end while they are not pinned */
-inline bool alwaysInSight(const std::string &key) { return key == "efectos" || key == "fondos"; }
+// A removed settings shortcut must not open as an invisible startup tab.
+// This applies only to the saved preference. Explicit page requests bypass it.
+inline int startupTab(int saved, const std::vector<std::string> &pins) {
+  if (saved < 0 || saved == panellayout::kDesktopHome || quickPage(saved)) return 1;
+  if (saved == 0) saved = tabOf(kDisplayKey);
+  if (saved == 4) saved = tabOf("ajustes:smoothness");
+  if (saved == 1 || saved == 3 || saved == panellayout::kGamepadTab) return saved;
+  // Plugin pages are registered later and are checked against the actual page list.
+  if (saved > panellayout::kGamepadTab && saved < panellayout::kDesktopHome) return saved;
+  const auto row = pins.empty() ? defaults(true) : normal(pins);
+  return std::any_of(row.begin(), row.end(), [&](const auto &key) { return tabOf(key) == saved; }) ? saved : 1;
+}
 
 inline bool pinned(const std::vector<std::string> &v, const std::string &key) { return std::find(v.begin(), v.end(), key) != v.end(); }
 inline bool full(const std::vector<std::string> &v) { return (int)v.size() >= kMost; }
 
 /* pins it at the end (before Ajustes when that is the last), or takes it out; false when nothing changes (Ajustes, an unknown key, or the row full) */
 inline bool toggle(std::vector<std::string> &v, const std::string &key) {
-  if (key == kSettings || tabOf(key) < 0) return false;
+  if (key == kSettings || tabOf(key) < 0 || !pinnable(key)) return false;
   const auto at = std::find(v.begin(), v.end(), key);
   if (at != v.end()) {
     v.erase(at);
@@ -122,12 +133,31 @@ inline bool pinAt(std::vector<std::string> &v, const std::string &key, int at) {
 
 /* ---- (3.1) the row managed by dragging alone ----
    Rodolfo: «que para las pestañas sea todo de arrastrar, no de un botón, igual para ponerlas abajo», and then: the row goes to any of the
-   panel's four edges, a column on the left or the right (the factory one: the right, since 3.2.4). What a drag would do if it were let go where the
+   panel's four edges, a column on the left or the right. What a drag would do if it were let go where the
    pointer is, all in the frame's points. A tab dragged along its row moves in it; pulled away into the content it leaves the row; a
    category's tile brought onto the row is pinned where it falls; a tab or the row's empty ground taken to another edge of the frame carries
    the whole row there */
 enum class Side { Top = 0, Bottom = 1, Left = 2, Right = 3 };
-constexpr Side kFactorySide = Side::Right;   /* (3.2.4) Rodolfo: «que las tabs estén a la derecha por default» */
+constexpr Side kFactorySide = Side::Top;
+// Left and split columns in landscape share one icon width. The factory
+// right column keeps labels when its localized names fit the available space.
+inline bool columnLabels(bool landscape, bool left, bool right, float widest, float budget) {
+  return (left || right) && !(landscape && left) && widest <= budget;
+}
+
+// Size the shortcuts together, independently of the number of pinned tabs. A narrow icon rail
+// grows only as far as needed for one row of 28-point targets with the usual gaps.
+struct QuickRow {
+  float width, side;
+};
+inline QuickRow quickRow(float width, float preferred, float gap, float scale, int count) {
+  if (count <= 0) return {width, 0.0f};
+  const float gaps = (float)(count - 1) * gap;
+  const float share = std::floor((width - gaps) / (float)count);
+  const float side = std::min(preferred, std::max(28.0f * scale, share));
+  return {std::max(width, (float)count * side + gaps), side};
+}
+
 inline bool upright(Side s) { return s == Side::Left || s == Side::Right; }
 enum class Drag { Tab, Tile, Row };
 enum class Drop { None, Reorder, Unpin, Pin, Full, ToTop, ToBottom, ToLeft, ToRight, KeepSettings, TabToTop, TabToBottom, TabToSide };
@@ -293,7 +323,7 @@ inline Layout parseLayout(const std::string &text) {
   while (in >> band >> std::quoted(key)) {
     if (band != "primary" && band != "top" && band != "bottom" && band != "left") continue;
     key = current(key);
-    if (!key.empty() && layout.find(key) == layout.order.end())
+    if (!key.empty() && pinnable(key) && layout.find(key) == layout.order.end())
       layout.order.push_back({key, band == "top" ? Band::Top : band == "bottom" ? Band::Bottom : band == "left" ? Band::Left : Band::Primary});
   }
   if (layout.split() && membership == "factory") layout.pins.clear();
@@ -304,7 +334,7 @@ inline Layout parseLayout(const std::string &text) {
 inline int cycle(const std::vector<int> &seen, const std::vector<bool> &opens, int current, int dir) {
   std::vector<int> open;
   for (size_t k = 0; k < seen.size(); k++)
-    if (k >= opens.size() || opens[k]) open.push_back(seen[k]);
+    if (!quickPage(seen[k]) && (k >= opens.size() || opens[k])) open.push_back(seen[k]);
   if (open.empty()) return -1;
   const auto at = std::find(open.begin(), open.end(), current);
   if (at == open.end()) return dir > 0 ? open.front() : open.back();

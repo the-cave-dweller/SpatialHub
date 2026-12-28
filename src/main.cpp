@@ -1,20 +1,33 @@
 /* odysseyvk — glasses-free 3D viewer/player for the Samsung Odyssey 3D (G90XF) on Wayland. Hardware control side:
    lenticular lens, MediaTek scaler, IR illuminator and the panel's mode. */
 #include "plataforma.h"
+#include "linux/ui_presentation.h"
+#include "linux/spectacle_recording.h"
 #include "trackfeed.h"
 #include "ircam.h"
 #include "lens.h"
+#include "lens_owner.h"     /* (3.5.10) whether Linux holds the lens board, so whether it may weave */
+#include "guest_catalog.h"
+#include "guest_game_depth.h"
+#include "optics_release.h"
+#include "guest_window.h"   /* (3.5.10) the windows of Guesthouse's virtual machines: the "vm" class */
 #include "calib.h"
 #include "camera.h"
 #include "track.h"
+#include "track_module.h"   /* (3.6.28) the tracker's module, for `doctor` */
 #include "atajos.h"
 #include "bususuario.h"
 #include "gamepad.h"   /* (1.98) the controller's central button opens the hub with no session */
 #include "desk_mouse.h"   /* (2.0) and on the desktop it is the mouse */
 #include "virtual_input.h"
+#include "panel_keyboard.h"
 #include "pad_keyboard_hud.h"   /* (2.0) the on-screen keyboard, for ctl hud */
 #include "pad_profiles.h"
+#include "pad_symbols.h"
 #include "pad_guide.h"
+#include "pad_resume.h"
+#include "console_gesture.h"
+#include "console_login.h"
 #include "cursor_theme.h"       /* (2.0) the hub's cursor on the desktop, with the controller */
 #include <condition_variable>
 #include <mutex>
@@ -22,6 +35,7 @@
 #include "teclado.h"
 #include <linux/input-event-codes.h>
 #include <atomic>
+#include <future>
 #include <thread>
 #include "priority_choice.h"
 #include "relief_presets.h"
@@ -33,18 +47,25 @@
 #include "lens_tuning.h"
 #include "barra.h"
 #include "preferencias.h"
+#include "dashboard_art.h"
+#include "steam_store.h"
 #include "json_mini.h"
 #include "integraciones.h"
+#include "forge_presence.h"
 #include "close_and_apply.h"   /* (3.0.4) «Cerrar y aplicar» */
 #include "fg_next_launch_state.h"   /* (3.2.18) a generator chosen with the game open */
 #include "direct_arm.h"             /* (3.2.34) when a game's frames go straight to the viewer */
+#include "layer_bridge.h"           /* (4.0) whether the installed layer can go in for those frames alone */
+#include "forge_sink_launch.h"      /* (3.5.6) Neural Forge's finished frame to the viewer with two GPUs */
 #include "compositor_card.h"
 #include "stores.h"   /* (1.98) `spatialhub stores` */
 #include "accounts.h"
 #include "fg_memory.h"
 #include "weft_migration.h"
 #include "game_copies.h"
+#include "cpu_placement.h"   /* (3.5.12) the big-cache CCD for the game while it is played */
 #include "reflex_notice.h"
+#include "neural_viewer_host.h"
 #include "report_capture.h"   /* (3.0.14) the game capture of a bug report */
 #include "gpu_health.h"   /* (3.2.32) a card that asks for a reset */
 #include "anticheat.h"
@@ -89,8 +110,11 @@
 #include "marca.h"       /* (v1.18) SpatialHub and ShaderHub */
 #include "idioma.h"
 #include "wm.h"
+#include "image_viewer.h"
+#include "library_schedule.h"
 #ifdef HAVE_WAYLAND_WM
 #include "overlay.h"
+#include "game_intro.h"
 #include "desktop_beam.h"
 #endif
 #include "capture.h"
@@ -105,6 +129,7 @@
 #include "scaler.h"
 #include "session.h"
 #include "panel_handoff.h"
+#include "desktop_progress.h"
 #include "testsrc.h"
 #include "vkui.h"
 #include "config_dir.h"
@@ -113,6 +138,7 @@
 #include "desk3d.h"
 #include "option_conflicts_state.h"   /* (3.0.6) options that break each other */
 #include "desk_session.h"
+#include "video_pause.h"
 #include "video_profile.h"
 #include "full3d_kde.h"
 #include "saver.h"
@@ -135,6 +161,7 @@
 #include <map>
 #include <set>
 #include <dirent.h>
+#include <sched.h>
 #include <sys/stat.h>
 #include <sys/eventfd.h>
 #ifdef __linux__
@@ -162,9 +189,12 @@
 #include "dlss_import.h"        /* (2.8.0) */
 #include "plugin_actions.h"     /* (2.8.0) */
 #include "plugin_catalog.h"     /* (2.8.0) */
+#include "plugin_zip.h"
+#include "plugin_diagnostics.h"
 #include "plugin_updates.h"     /* (3.0.2) */
 #include "service_children.h"   /* (2.8.0) */
 #include "play_claim.h"         /* (2.8.5) */
+#include "vm_device_bridge.h"   /* (3.6.2) vm-device-bridge, a program of its own: pads in a Guesthouse Windows VM */
 
 static const char *rotW(int r) {
   const char *w = Panel::rotationWord(r);
@@ -175,7 +205,8 @@ static constexpr char kUsage[] = R"help(SpatialHub · glasses-free 3D on the Sam
 
 Usage: spatialhub COMMAND [OPTIONS]
 
-  settings [--games]             Open or close the hub
+  settings [--games | --console]  Open the desktop or console on the current session
+  session status|desktop|console  Inspect or switch SpatialHub in the current Plasma session
   play [--sbs|--tb] FILE          Play a video in mpv; the service shows it in 3D
   displays                        List connected displays and their capabilities
   doctor                          Check the lens, scaler, IR camera, output and permissions
@@ -186,6 +217,10 @@ Usage: spatialhub COMMAND [OPTIONS]
   effects [list|sources|download ID|remove ID|clean]
                                   Manage the effects library
   service [status|enable|start]   Manage the desktop watcher
+  cpu [status|restore|vm MACHINE cache|restore]
+                                  On CPUs with two L3 sizes: where games and our helpers run while
+                                  a game is played, give everything back now, or move a Guesthouse
+                                  VM's vCPUs
   update                          Install the latest version for this distribution
   rollback [N]                   List saved versions or restore version N
   uninstall                       Remove the program and keep user settings
@@ -194,6 +229,12 @@ Usage: spatialhub COMMAND [OPTIONS]
                                   (Lossless Scaling Frame Generation) through MAKO; uninstall
                                   removes MAKO itself. Weft (SpatialHub's own frame generation)
                                   is built in and is every game's default ("Automatic")
+  plugin doctor ID               Check installed plugin requirements without loading it
+  plugin desktop                 Probe the enabled desktop adapter without requesting capture
+  plugin run ID [ARGS...]        Run a plugin command as the current user
+  plugin install FILE.zip         Install a local SpatialHub plugin for the current user
+  plugin updates [--force]        Check for newer plugin releases
+  plugin update ID|rollback ID    Apply an update or restore the previous version
   plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path]
                                   List and manage plugins and the models a new user needs
   smoke [list|on APPID [FEATURE]|keep APPID [FEATURE]]
@@ -241,6 +282,7 @@ Display and viewer diagnostics:
   ctl video [status|pause|play|toggle]
   ctl overlay [--seconds N] [--dump FILE] [--title TITLE] [--body TEXT]
   ctl desktop [on|off|status]
+  ctl present-ui [--spectacle]    Yield the Full 3D desktop manually or follow Spectacle
   ctl 3d [on|off|toggle|status]
   ctl pill [hide|show|toggle|status]
   ctl legacy [on|off|toggle|status]
@@ -2614,7 +2656,8 @@ static std::string conCasa(const std::string &ruta) {
   const char *home = std::getenv("HOME");
   return home && *home && ruta.rfind(std::string(home) + "/", 0) == 0 ? "~" + ruta.substr(std::strlen(home)) : ruta;
 }
-static void avisoEscritorio(const std::string &titulo, const std::string &cuerpo) {
+/* true when notify-send showed it */
+static bool avisoEscritorio(const std::string &titulo, const std::string &cuerpo) {
   const pid_t p = ::fork();
   if (p == 0) {
     /* (v1.18) with the current name: SpatialHub, or ShaderHub on a machine without a 3D monitor (marca.h) */
@@ -2623,10 +2666,9 @@ static void avisoEscritorio(const std::string &titulo, const std::string &cuerpo
              marca::pon(cuerpo, sin).c_str(), (char *)nullptr);
     ::_exit(127);
   }
-  if (p > 0) {
-    int st = 0;
-    ::waitpid(p, &st, 0);
-  }
+  int st = -1;
+  if (p > 0) ::waitpid(p, &st, 0);
+  return p > 0 && WIFEXITED(st) && WEXITSTATUS(st) == 0;
 }
 /* (v1.18) the updater's notices with OdysseyVK's card (Rodolfo: «que la notificación de la app ... también tenga el estilo
    propio»): they are left for the service, which shows them (the «installed» one, the new service on starting). If the
@@ -2644,7 +2686,7 @@ static void avisoPropio(const std::string &titulo, const std::vector<std::string
 static void applyDuePluginUpdates(const char *before) {
   const int held = pluginupdates::lock(false);
   if (held < 0) return;
-  for (const pluginupdates::Report &r : pluginupdates::applyDue(ODYSSEYVK_VERSION)) {
+  for (const pluginupdates::Report &r : pluginupdates::applyDue(pluginzip::hostVersion)) {
     const pluginupdates::State &st = r.state;
     if (r.appliedNow) {
       std::printf("[plugins] %s updated from %s to %s before %s (the previous one is kept: `spatialhub plugin rollback %s`)\n",
@@ -2716,12 +2758,22 @@ namespace {
 std::string marcaNfApagado(const std::string &appid) { return rutaEstadoOdyssey(("nf-apagado-" + appid).c_str()); }
 /* (2.7.2) this launch put both renderers in the game and ours is the one chosen: the launcher hands the game to it (cmdGame's wait) */
 static bool g_neuralStartsOurs = false;
-void quitarNeuralForge() {
+/* (3.5.6) Neural Forge's route for this launch (integ::forgeRoute): on the sink route its finished frame goes to the viewer */
+static integ::ForgeRoute g_forgeRoute;
+static bool g_forgeSinkRoute = false;
+static bool envIsOne(const char *name) {
+  const char *v = std::getenv(name);
+  return v && std::strcmp(v, "1") == 0;
+}
+/* (3.5.12) this launch's CPU placement (cpu_placement.h): the game's child takes `game`, headstream takes `helpers` */
+static cpuplace::GamePlan g_cpuPlan;
+static cpuplace::Topology g_cpuTopology;
+void quitarNeuralForge(bool disableLayer = true) {
   ::unsetenv("NEURAL_FORGE_ENABLE");
   ::unsetenv("NEURAL_FORGE_TARGET_EXE");
   ::unsetenv("NEURAL_FORGE_OFFLOAD_GPU");
   ::unsetenv("NEURAL_FORGE_OFFLOAD_TRIAL");   /* (2.6.25) goes with the card */
-  ::setenv("NEURAL_FORGE_DISABLE", "1", 1);   /* its layer's disable_environment */
+  if (disableLayer) ::setenv("NEURAL_FORGE_DISABLE", "1", 1);   /* its layer's disable_environment */
 }
 /* the names (comm, 15 letters as the kernel gives them) of this game's processes: those that carry its SteamAppId */
 void nombresDelJuego(const std::string &appid, std::set<std::string> &nombres) {
@@ -2880,9 +2932,28 @@ static double refrescoDeLaPantallaDelJuego(const std::string &appid, std::string
   return 0.0;
 }
 
+// A Steam launch line may predate the shield. Cover both the inherited
+// environment and the final result of all launch decisions.
+static void applyViewerShield() {
+  quitarNeuralForge();
+  for (const char *key : {"ODYSSEYVK", "ODYSSEYVK_CONTAR_MAKO", "MANGOHUD", "ENABLE_MAKO", "ENABLE_LSFG",
+                          "LSFG_PROCESS", "ENABLE_VKBASALT", "ENABLE_VKDAEDALUS", "SPATIALHUB_DIRECT_FRAMES",
+                          "SPATIALHUB_DIRECT_BY_LAUNCHER", "SPATIALHUB_DIRECT_DESKTOP_PCI", SH_DIRECT_BRIDGE_ENV})
+    ::unsetenv(key);
+  ::unsetenv(launchdecision::ownNeuralVariable());
+  ::unsetenv(launchdecision::ownNeuralSwitchVariable());
+  ::unsetenv(launchdecision::kRenderEffectsPlan);
+  for (const char *key : {"ODYSSEYVK_DISABLE", "DISABLE_MAKO", "DISABLE_LSFGVK"}) ::setenv(key, "1", 1);
+}
+
 static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv) {
   const bool gs = dentroDeGamescope();
   const integ::Estado e = integ::cargar();
+  const bool shield = integ::effectsViewerOnly(e, appid);
+  if (shield) applyViewerShield();
+  /* (4.0) a layer that a launcher above this one loaded for the frames alone (direct_arm.h) is not this game's switch: taken
+     out, as the game's line had it, and decided again below */
+  if (std::getenv(SH_DIRECT_BRIDGE_ENV)) ::unsetenv("ODYSSEYVK"), ::unsetenv(SH_DIRECT_BRIDGE_ENV);
   /* (v1.49) frame generation as this game was left, off until it is turned on in it (fg_memory.h), before the game starts:
      from its first frame and, with gamescope, so that MAKO only goes in with it on (further below) */
   std::string exeFg = appid.empty() ? std::string() : mako::exeDeJuego(appid, integ::exeDe(e, appid));
@@ -2903,13 +2974,55 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
      written with Steam closed: who generates this game's frames as it was left (Weft's choice; MAKO's, fg_memory.h, which is
      what its profile is about to say), Neural Forge as it will really go (not after a crash turned it off), gamescope's HDR,
      and what the game's own variables say about gamescope's layer, which rules */
-  const bool installed = mako::instalado();
+  const bool installed = !shield && mako::instalado();
   const integ::Ajustes settings = integ::efectivo(e, appid);
-  const bool forgeBlockedByRoute = integ::forgeUsesTwoCards(settings, true);
+  /* (3.5.6) NEURAL FORGE'S ROUTE (launch_decision.h, forgeRoute): with one GPU as before; with two, only where Neural Forge 4.8
+     hands its finished frame to the viewer on the monitor's card (forge_sink_launch.h puts its environment in). The monitor is
+     the one this game was launched to, as the foveation below finds it */
+  const bool forgeAvailable = forgepresence::available();
+  integ::ForgeLaunchFacts forgeFacts;
+  forgeFacts.insideGamescope = gs;
+  {
+    const auto hdr = settings.find("hdr_gamescope");
+    forgeFacts.hdrWanted = gs && hdr != settings.end() && hdr->second == "1";
+    launchdecision::Input pre;
+    const mako::Perfil p = installed && !exeFg.empty() ? mako::leer(exeFg) : mako::Perfil{};
+    pre.generator = launchdecision::generatorOf(weftGame, installed, !appid.empty() && fgmem::choiceOf(exeFg) == 1, p.modelo == "lossless-scaling");
+    pre.makoInstalled = installed;
+    const char *lsfgOn = std::getenv("ENABLE_LSFG"), *lsfgProcess = std::getenv("LSFG_PROCESS");
+    pre.lsfgVk = integ::ownLsfgVk(settings) || (lsfgOn && launchdecision::enablesLsfgVk("ENABLE_LSFG", lsfgOn)) ||
+                 (lsfgProcess && launchdecision::enablesLsfgVk("LSFG_PROCESS", lsfgProcess));
+    forgeFacts.generatesInGame = !shield && launchdecision::generatesInGame(pre);
+  }
+  std::string forgeConnector;
+  if (const auto target = handover::launchTarget(); target && target.game == appid)
+    forgeConnector = target.outputIdentity.empty() ? target.output : pantallas::resolveGameDisplay(target.output, target.outputIdentity, pantallas::lista());
+  g_forgeRoute = forgeAvailable ? integ::forgeRoute(settings, true, forgeConnector, &forgeFacts) : integ::ForgeRoute{};
+  if (shield) g_forgeRoute.allowed = g_forgeRoute.sink = false;
+  std::string forgeWhy = launchdecision::text(g_forgeRoute.why);
+  if (g_forgeRoute.sink) {
+    std::string why;
+    /* Neural Forge's own settings for the game go by its Steam id (below): another store's game has none it knows */
+    if (appid.empty() || stores::isOther(appid)) g_forgeRoute.allowed = g_forgeRoute.sink = false, forgeWhy = "this game has no Steam id";
+    else if (!forgesink::ensurePrivateDir(forgesink::parentOf(g_forgeRoute.socket), why)) g_forgeRoute.allowed = g_forgeRoute.sink = false, forgeWhy = why;
+  }
+  const bool forgeBlockedByRoute = !g_forgeRoute.allowed;
+  g_forgeSinkRoute = g_forgeRoute.sink;
+  /* the sink route's environment waits until it is known whether Neural Forge goes into the game (below, after SpatialHub's own
+     neural decision): forge_sink_launch.h, settledEnvironment */
+  // A saved Steam line can outlive the installation. Drop its stale sink but
+  // preserve an independently requested depth ring when there was no sink.
+  if (!g_forgeSinkRoute && (forgeAvailable || std::getenv(forgesink::kForgeSinkEnv)))
+    for (const forgesink::EnvOp &op : forgesink::launchEnvironment(g_forgeRoute, g_forgeRoute.socket, g_forgeRoute.offloadGpu))
+      op.set ? ::setenv(op.name.c_str(), op.value.c_str(), 1) : ::unsetenv(op.name.c_str());
   if (forgeBlockedByRoute) {
-    quitarNeuralForge();
+    quitarNeuralForge(forgeAvailable);
     ::unsetenv(launchdecision::ownNeuralSwitchVariable());
-    std::fprintf(stderr, "[neural-forge] disabled for this launch because its route uses two GPUs\n");
+    if (shield) std::fprintf(stderr, "[launch] Viewer shield active for %s. Managed game layers disabled.\n", appid.c_str());
+    else if (forgeAvailable && g_forgeRoute.why == launchdecision::ForgeWhy::OneCardBlocked)
+      std::fprintf(stderr, "[neural-forge] disabled for this launch because its route uses two GPUs\n");
+    else if (forgeAvailable)
+      std::fprintf(stderr, "[neural-forge] blocked with two GPUs: %s\n", forgeWhy.c_str());
   }
   const auto setting = [&](const char *k) { const auto it = settings.find(k); return it == settings.end() ? std::string() : it->second; };
   /* (3.0.6) options of this game that break each other (option_conflicts.h): what this launch keeps is the side the runtime always
@@ -2931,7 +3044,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     launchdecision::OwnNeuralInput own;
     own.pluginInstalled = !library.empty() && layer && std::strcmp(layer, "1") == 0 && !(layerOff && std::strcmp(layerOff, "1") == 0);
     own.chosen = neuralown::read(appid).enabled;
-    own.anticheat = !integ::sinCapa(appid).empty();
+    own.anticheat = shield || !integ::sinCapa(appid).empty();
     own.neuralForge = !forgeBlockedByRoute && ((nf && std::strcmp(nf, "1") == 0) || neuralown::read(appid).forge);   /* (2.7.2) or chosen through the live switch */
     /* (2.7.2) both in the game, to switch between them while it runs (neural_switch.h): where both are installed and the
        game uses either, unless `neural_live_switch = no`, or Neural Forge was taken out of this game after a crash */
@@ -2939,7 +3052,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       const auto conf = ajuste::leerServeConf();
       const auto it = conf.find("neural_live_switch");
       own.liveSwitch = it == conf.end() || it->second != "no";
-      own.forgeInstalled = !nfctl::cli().empty();   /* its command line is how it is switched, and comes with its layer */
+      own.forgeInstalled = forgeAvailable && !nfctl::cli().empty();   /* its command line is how it is switched, and comes with its layer */
       own.forgeBlocked = forgeBlockedByRoute || (!appid.empty() && fileExists(marcaNfApagado(appid)));
     }
     const launchdecision::OwnNeuralDecision d = launchdecision::ownNeural(own);
@@ -3043,6 +3156,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
       const std::string device = webcam ? Camera::webcamByName(gameFovea.webcamName) : std::string();
       const pid_t head = ::fork();
       if (head == 0) {
+        if (!g_cpuPlan.helpers.empty()) cpuplace::pinSelf(g_cpuPlan.helpers);   /* (3.5.12) one of our helpers: off the game's CCD */
         const std::string self = rutaProgramaPrincipal();
         const std::string ws = std::to_string(w), hs = std::to_string(h);
         const int null = ::open("/dev/null", O_RDWR);
@@ -3061,6 +3175,29 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
                    own.anticheat ? "the game has an anticheat" : library.empty() ? "its plugin is not installed" : "SpatialHub's layer is off for this game");
     }
   }
+  /* (3.5.6) THE SINK ROUTE, now that it is known whether Neural Forge goes into the game: SpatialHub's own neural decision
+     above may have left it out (NEURAL_FORGE_ENABLE), and so does a crash marker (cmdJuego takes it out again). Without it
+     its environment stays out: nothing would use the socket, and our layer would write the present map and keep the 8-slot
+     depth ring for nothing. With it, Neural Forge reads its game settings when the game starts and second_gpu_present when
+     the swapchain is made: both go in now, before the game, for this game (a live change would come too late) */
+  if (g_forgeSinkRoute) {
+    const bool forgeInGame = envIsOne("NEURAL_FORGE_ENABLE") && !(!appid.empty() && fileExists(marcaNfApagado(appid)));
+    std::string why;
+    if (!forgeInGame) {
+      g_forgeSinkRoute = false;
+      std::fprintf(stderr, "[neural-forge] two GPUs: Neural Forge does not go into this game, so nothing is handed to the viewer\n");
+    } else if (!nfctl::set(appid, "second_gpu_present", "1", &why) || !nfctl::set(appid, "placement", "present", &why)) {
+      std::fprintf(stderr, "[neural-forge] blocked with two GPUs: its settings for this game could not be set (%s)\n", why.c_str());
+      quitarNeuralForge();
+      ::unsetenv(launchdecision::ownNeuralSwitchVariable());
+      g_forgeRoute.allowed = g_forgeRoute.sink = g_forgeSinkRoute = false;
+    } else {
+      std::fprintf(stderr, "[neural-forge] two GPUs: the finished frame goes to the viewer on %s through %s\n",
+                   g_forgeRoute.outputName.empty() ? "the monitor's GPU" : g_forgeRoute.outputName.c_str(), g_forgeRoute.socket.c_str());
+    }
+    for (const forgesink::EnvOp &op : forgesink::settledEnvironment(g_forgeRoute, g_forgeSinkRoute, g_forgeRoute.socket, g_forgeRoute.offloadGpu))
+      op.set ? ::setenv(op.name.c_str(), op.value.c_str(), 1) : ::unsetenv(op.name.c_str());
+  }
   launchdecision::Input in;
   {
     const mako::Perfil p = installed && !exeFg.empty() ? mako::leer(exeFg) : mako::Perfil{};
@@ -3077,7 +3214,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     in.insideGamescope = gs;
     in.hdrGamescope = gs && setting("hdr_gamescope") == "1";
     in.neuralForge = nf && std::strcmp(nf, "1") == 0 && !(!appid.empty() && fileExists(marcaNfApagado(appid)));
-    in.anticheat = !integ::sinCapa(appid).empty();
+    in.anticheat = shield || !integ::sinCapa(appid).empty();
     in.makoInstalled = installed;
     in.asleepAllowed = !(x0e && x0e[0] == '0');
     in.said = gs ? integ::wsiSaid(settings) : launchdecision::Said::Nothing;
@@ -3085,6 +3222,10 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     const char *lsfgOn = std::getenv("ENABLE_LSFG"), *lsfgProcess = std::getenv("LSFG_PROCESS");
     in.lsfgVk = integ::ownLsfgVk(settings) || (lsfgOn && launchdecision::enablesLsfgVk("ENABLE_LSFG", lsfgOn)) ||
                 (lsfgProcess && launchdecision::enablesLsfgVk("LSFG_PROCESS", lsfgProcess));
+  }
+  if (shield) {
+    if (launchdecision::inGame(in.generator)) in.generator = launchdecision::Generator::None;
+    in.neuralForge = in.lsfgVk = false;
   }
   const launchdecision::Decision d = launchdecision::decide(in);
   /* (3.0.4) the WSI variables only where MAKO or lsfg-vk generates in the game (launchdecision::wsiWordKept). A Steam line
@@ -3099,7 +3240,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
         integ::ponerMarca();   /* its Steam line is written again when Steam closes */
       }
   /* (3.2.18) this is the launch a generator chosen with the game open was waiting for (fg_next_launch.h): nothing waits any more */
-  if (!exeFg.empty()) fgnext::clear(exeFg);
+  if (!shield && !exeFg.empty()) fgnext::clear(exeFg);
   std::fprintf(stderr, "[spatialhub] Game %s (%s): frames generated by %s; MAKO %s%s\n", appid.c_str(), exeFg.c_str(), launchdecision::name(in.generator),
                d.makoLoaded ? (d.x0 ? "loaded, asleep (x0)" : "loaded") : "stays out",
                !gs ? "" : d.path == launchdecision::Path::Wsi ? "; through gamescope's WSI layer" : "; through gamescope's Xwayland");
@@ -3191,7 +3332,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
   /* (3.2.34) A game drawn on another card than the one the desktop is composited on: its frames straight to the viewer
      (direct_arm.h, capa/direct_present.h) instead of through its window, which between cards is copied pixel by pixel. The
      layer is told the desktop's card and stands aside if the game opens that one after all */
-  bool directFramesArmed = false;
+  bool directFramesArmed = false, layerForFramesOnly = false;
   {
     directarm::In da;
     /* (3.2.38) what the game's own line says, by its value: an empty one is as if it were not there, and a value this launcher
@@ -3201,13 +3342,31 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     da.userSaid = said && *said && !ours ? said : nullptr;
     da.insideGamescope = gs;
     da.generatesInGame = launchdecision::generatesInGame(in);
+    /* (3.5.6) on Neural Forge's sink route too, with or without our renderer beside it: the bridge stays idle while Neural
+       Forge's frames are the viewer's source (no beat: every present reaches Neural Forge), and takes the game's swapchain
+       when they do not come (forge_sink_choice.h) instead of leaving the viewer with the window across cards */
     da.cards = integ::tarjetasParaJuego().size();
     if (!gs && da.cards >= 2) {
       da.desktopCard = compositorcard::compositorCardPci();
       da.gameCard = !integ::renderCard(settings).empty() ? integ::renderCard(settings) : integ::pciJuego();
     }
+    /* (4.0) THE LAYER THE PATH LIVES IN (direct_arm.h). MEASURED on 23 Dec 2026: a game with `odysseyvk = 0` drawn on the other
+       card was armed and told «straight to the viewer» with no layer in it, and its window crossed cards on the CPU. What the
+       game's line says of the layer rules; where it is off and the path is wanted, the installed layer goes in for the frames
+       alone if it has that mode (layer_bridge.h). With the viewer shield (an anticheat) nothing of ours goes in */
+    {
+      const char *layerOn = std::getenv("ODYSSEYVK"), *layerOff = std::getenv("ODYSSEYVK_DISABLE");
+      if (shield) da.layer = directarm::Layer::Shielded;
+      else if (layerOff && std::strcmp(layerOff, "1") == 0) da.layer = directarm::Layer::Disabled;
+      else if (layerOn && std::strcmp(layerOn, "1") == 0) da.layer = directarm::Layer::On;
+      else if (directarm::wanted(da).arm) {
+        const bool foldersMoved = std::getenv("VK_IMPLICIT_LAYER_PATH") || std::getenv("VK_ADD_IMPLICIT_LAYER_PATH");
+        da.layer = layerbridge::offState(layerbridge::librariesFor(plugins::layerFolders(), foldersMoved), fgnext::bitsOf(exeFg));
+      }
+    }
     const directarm::Decision dd = directarm::decide(da);
     directFramesArmed = dd.arm;
+    layerForFramesOnly = dd.arm && dd.bridgeOnly;
     if (!da.userSaid) {
       if (dd.arm) ::setenv("SPATIALHUB_DIRECT_FRAMES", "1", 1), ::setenv("SPATIALHUB_DIRECT_BY_LAUNCHER", "1", 1);
       else ::unsetenv("SPATIALHUB_DIRECT_FRAMES"), ::unsetenv("SPATIALHUB_DIRECT_BY_LAUNCHER");
@@ -3215,12 +3374,27 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     /* the desktop's card goes with it whoever armed it, so that the layer stands aside if the game opens that card */
     if (dd.arm && !da.desktopCard.empty()) ::setenv("SPATIALHUB_DIRECT_DESKTOP_PCI", da.desktopCard.c_str(), 1);
     else if (!da.userSaid) ::unsetenv("SPATIALHUB_DIRECT_DESKTOP_PCI");
+    if (layerForFramesOnly) ::setenv("ODYSSEYVK", "1", 1), ::setenv(SH_DIRECT_BRIDGE_ENV, "1", 1);
+    const char *drawnOn = da.gameCard.empty() ? "a card its settings do not name" : da.gameCard.c_str();
+    /* asked for in its line where the two cards are not known to differ: there is no copy between cards to speak of */
+    const bool onlyTheLine = da.userSaid && (da.desktopCard.empty() || da.gameCard.empty() || da.gameCard == da.desktopCard);
     if (dd.arm && !da.userSaid)
-      std::fprintf(stderr, "[launch] Game %s: drawn on %s and the desktop composited on %s: %s\n", appid.c_str(),
-                   da.gameCard.empty() ? "a card its settings do not name" : da.gameCard.c_str(), da.desktopCard.c_str(), directarm::text(dd.why));
+      std::fprintf(stderr, "[launch] Game %s: drawn on %s and the desktop composited on %s: %s\n", appid.c_str(), drawnOn, da.desktopCard.c_str(),
+                   directarm::text(dd.why));
+    else if (directarm::layerKeepsItOut(dd.why) && onlyTheLine)
+      std::fprintf(stderr, "[launch] Game %s: direct frames not armed, though SPATIALHUB_DIRECT_FRAMES=1 is in its line: %s\n", appid.c_str(),
+                   directarm::text(dd.why));
+    else if (directarm::layerKeepsItOut(dd.why))
+      std::fprintf(stderr, "[launch] Game %s: drawn on %s and the desktop composited on %s, but its frames go through its window, which between "
+                           "cards is copied on the CPU (slow, and cut in bands): %s\n",
+                   appid.c_str(), drawnOn, da.desktopCard.c_str(), directarm::text(dd.why));
     else if (*directarm::text(dd.why) && (da.userSaid || da.cards >= 2) && dd.why != directarm::Why::InsideGamescope)
       std::fprintf(stderr, "[launch] Game %s: direct frames %s: %s%s%s\n", appid.c_str(), dd.arm ? "armed" : "not armed", directarm::text(dd.why),
                    dd.why == directarm::Why::SameCard ? " · " : "", dd.why == directarm::Why::SameCard ? da.desktopCard.c_str() : "");
+    if (layerForFramesOnly)
+      std::fprintf(stderr, "[launch] Game %s: SpatialHub's layer is off for this game, so it goes in for those frames alone (%s=1): no depth, "
+                           "no neural rendering, no HUD mask, no frame limit, no frame count\n",
+                   appid.c_str(), SH_DIRECT_BRIDGE_ENV);
   }
   /* (v1.57) to a 4:3 monitor: the shape that is due inside gamescope (aspect.h), before the game starts, so that it already sees it.
      And, on any, the monitor's resolution if the line says none (integ::isNative) */
@@ -3250,11 +3424,14 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     ::unsetenv(launchdecision::kRenderEffectsPlan);
     const bool viewerOnly = integ::effectsViewerOnly(e, appid);
     auto fx = viewerOnly ? launchdecision::EffectsDecision{} : integ::effectsOf(settings);
+    const bool noGameLayer = fx.layer == launchdecision::EffectsLayer::None;
     efectos::Ajustes layerEffects = viewerOnly ? efectos::Ajustes{} : efectos::cargar(appid);
-    const bool splitEffects = std::any_of(layerEffects.lista.begin(), layerEffects.lista.end(),
+    bool splitEffects = std::any_of(layerEffects.lista.begin(), layerEffects.lista.end(),
       [](const efectos::Efecto &effect) { return effect.route != efectos::EffectRoute::Inherit; });
     std::string renderEffects;
-    if (splitEffects) {
+    // The default game route must also keep depth-dependent passes and
+    // everything after them in the viewer, even without per-effect overrides.
+    if (splitEffects || (layerEffects.puestos && !noGameLayer)) {
       const auto inherited = setting("efectos_juego") == "1" ? efectos::EffectRoute::Game : efectos::EffectRoute::Viewer;
       auto renderSettings = settings;
       renderSettings["efectos_juego"] = "1";
@@ -3270,6 +3447,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
           const auto plan = efectos::partitionEffects(layerEffects.lista, inherited, shaders, depthEffects);
           if (plan.valid() && !plan.game.empty()) {
             fx = layer;
+            splitEffects = splitEffects || !plan.viewer.empty();
             const auto outsideRender = [&](const efectos::Efecto &effect) {
               return std::find(plan.game.begin(), plan.game.end(), effect.nombre) == plan.game.end();
             };
@@ -3324,7 +3502,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     } else if (viewerOnly) {
       std::fprintf(stderr, "[spatialhub] Game %s: SpatialHub ReShade effects stay in the viewer (%s)\n", appid.c_str(),
                    setting(integ::kEffectsViewerOnlyKey) == "1" ? "per-game shield enabled" : "anti-cheat detected or cataloged");
-    } else if (!splitEffects && setting("efectos_juego") == "1") {
+    } else if (noGameLayer && !splitEffects && setting("efectos_juego") == "1") {
       std::fprintf(stderr, "[spatialhub] Game %s: its effects were chosen inside it, but neither vkDaedalus nor vkBasalt is installed: they run in the viewer\n",
                    appid.c_str());
     }
@@ -3417,7 +3595,8 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     if (!std::getenv("MAKO_FG_HOST"))
       if (const std::string host = mako::hostParaJuegos(); !host.empty()) ::setenv("MAKO_FG_HOST", host.c_str(), 1);
     const char *oc = std::getenv("ODYSSEYVK"), *nf = std::getenv("NEURAL_FORGE_ENABLE");
-    if (oc && std::strcmp(oc, "1") == 0 && !(nf && std::strcmp(nf, "1") == 0)) ::setenv("ODYSSEYVK_CONTAR_MAKO", "1", 1);
+    /* (4.0) not with the layer in for the frames alone: nothing is counted there */
+    if (oc && std::strcmp(oc, "1") == 0 && !layerForFramesOnly && !(nf && std::strcmp(nf, "1") == 0)) ::setenv("ODYSSEYVK_CONTAR_MAKO", "1", 1);
     if (!std::getenv("DISABLE_LSFGVK") && mako::lsfgVkInstalado()) ::setenv("DISABLE_LSFGVK", "1", 1);
   } else if (!quiere) {
     std::fprintf(stderr, "[spatialhub] Game %s (%s) launches without MAKO: %s\n", appid.c_str(), exeFg.c_str(),
@@ -3429,6 +3608,7 @@ static void arreglarEntornoDelJuego(const std::string &appid, char *const *argv)
     ::unsetenv("ODYSSEYVK_CONTAR_MAKO");
     ::setenv("DISABLE_MAKO", "1", 1);   /* its layer's disable_environment */
   }
+  if (shield) applyViewerShield();
 }
 
 /* A newly started Forge may publish its window after the game has opened. */
@@ -3456,6 +3636,26 @@ static bool minimizeForgeWindow() {
 }
 
 /* Returns the time the temporary KWin rule was installed, so the caller can remove it. */
+/* (3.5.12) the pid of this user's running Neural Forge app, 0 if none (nfapp::running's look, with the pid) */
+static long neuralForgeAppPid() {
+  DIR *d = ::opendir("/proc");
+  if (!d) return 0;
+  long found = 0;
+  const uid_t me = ::getuid();
+  while (!found) {
+    const dirent *e = ::readdir(d);
+    if (!e) break;
+    if (e->d_name[0] < '1' || e->d_name[0] > '9') continue;
+    const std::string dir = std::string("/proc/") + e->d_name;
+    struct stat st{};
+    std::string comm;
+    if (::stat(dir.c_str(), &st) == 0 && st.st_uid == me && readSmallFile(dir + "/comm", comm) && nfapp::isAppName(strTrim(comm)))
+      found = std::atol(e->d_name);
+  }
+  ::closedir(d);
+  return found;
+}
+
 static double openNeuralForgeApp(bool &watchWindow) {
   const char *nf = std::getenv("NEURAL_FORGE_ENABLE");
   if (!nf || std::strcmp(nf, "1") != 0) return 0.0;
@@ -3503,8 +3703,7 @@ struct CrashWatch {
   std::map<long, double> stalledSince;   /* game pid -> when its picture stopped (wall time of its last frame) */
 
   void start(const std::string &appid, char **orden, const std::string &exe) {
-    const char *off = std::getenv("SPATIALHUB_SMOKE");
-    if (appid.empty() || (off && off[0] == '0')) return;
+    if (appid.empty() || !desktopprogress::smokeEnabled()) return;
     on = true;
     run.appid = appid, run.session = std::to_string((long)::getpid()), run.launchedAt = crashline::wallNow();
     std::string folder = anticheat::carpetaDeJuego(appid);
@@ -3623,6 +3822,47 @@ static bool checkReflexHint(const std::string &marker) {
   return true;
 }
 
+/* (3.5.12) where this game and our helpers run while it is played (cpu_placement.h), from the game's `cpu_cores`, serve.conf's
+   `cpu_placement` and `cpu_helpers`, and what the launch line runs (GameMode, a taskset or numactl of the user's) */
+static cpuplace::GamePlan planCpus(const std::string &appid, char *const *argv) {
+  g_cpuTopology = cpuplace::readTopology();
+  cpuplace::LaunchFacts f;
+  if (!g_cpuTopology.split()) return cpuplace::planGame(g_cpuTopology, f);
+  const auto conf = ajuste::leerServeConf();
+  const auto said = [&](const char *key, const char *value) {
+    const auto it = conf.find(key);
+    return it != conf.end() && strTrim(it->second) == value;
+  };
+  f.enabled = cpuplace::placementOn(conf);   /* (3.6.2) off unless serve.conf says cpu_placement = on */
+  f.helpers = !said("cpu_helpers", "any");
+  const integ::Ajustes a = integ::efectivo(integ::cargar(), appid);
+  if (const auto it = a.find("cpu_cores"); it != a.end()) f.cores = cpuplace::coresOf(strTrim(it->second));
+  std::vector<std::string> words;
+  for (char *const *w = argv; *w; ++w) words.push_back(*w);
+  f.ownAffinity = cpuplace::launchSetsAffinity(words);
+  /* a mask that came with us (a taskset typed before `spatialhub game`, a launcher's CPU affinity, a restricted cpuset) is the
+     user's too: pinning the game would overwrite it */
+  cpu_set_t inherited;
+  CPU_ZERO(&inherited);
+  if (!f.ownAffinity && ::sched_getaffinity(0, sizeof inherited, &inherited) == 0) {
+    cpuplace::CpuSet mask;
+    for (int c = 0; c < CPU_SETSIZE; ++c)
+      if (CPU_ISSET(c, &inherited)) mask.push_back(c);
+    f.ownAffinity = cpuplace::affinityIsUsers(mask, g_cpuTopology.online, cpuplace::helperSets(cpuplace::systemOs()));
+  }
+  if (cpuplace::launchUsesGameMode(words, envText("LD_PRELOAD"))) {
+    const std::string config = envText("XDG_CONFIG_HOME").empty() ? envText("HOME") + "/.config" : envText("XDG_CONFIG_HOME");
+    std::vector<std::string> inis;
+    for (const std::string &path : {std::string("/usr/share/gamemode/gamemode.ini"), std::string("/etc/gamemode.ini"), config + "/gamemode.ini"}) {
+      std::string text;
+      if (readSmallFile(path, text)) inis.push_back(text);
+    }
+    const cpuplace::GameModePin pin = cpuplace::gameModePin(inis);
+    f.gameModePins = pin.pins, f.gameModeCores = pin.cores;
+  }
+  return cpuplace::planGame(g_cpuTopology, f);
+}
+
 static int cmdJuego(int argc, char **argv) {
   int i0 = argc > 0 && std::strcmp(argv[0], "--") == 0 ? 1 : 0;
   if (argc - i0 <= 0) {
@@ -3636,6 +3876,8 @@ static int cmdJuego(int argc, char **argv) {
   /* (1.98) another store's game: Integraciones gives it its id (Heroic, Lutris and Faugus give nothing of the sort before the game) */
   if (!ap || !*ap) ap = std::getenv("ODYSSEYVK_GAME_ID");
   const std::string appid = ap ? ap : "";
+  g_cpuPlan = planCpus(appid, orden.data());   /* (3.5.12) before headstream starts (arreglarEntornoDelJuego) */
+  if (g_cpuTopology.split()) std::fprintf(stderr, "%s Game %s: %s\n", cpuplace::kTag, appid.empty() ? "?" : appid.c_str(), g_cpuPlan.why.c_str());
   arreglarEntornoDelJuego(appid, orden.data());   /* (v1.25) gamescope and MAKO */
   /* (3.0) one game per launch: a launcher that starts the game again while it runs (game_copies.h) */
   std::string copiesExe;
@@ -3645,8 +3887,18 @@ static int cmdJuego(int argc, char **argv) {
     ::setenv(gamecopies::kSessionVar, std::to_string(::getpid()).c_str(), 1);
   }
   gamecopies::Guard copies(copiesExe, appid.empty() ? std::string() : std::to_string(::getpid()));
+  /* (3.5.12) the session marker serve places our helpers by, while this launcher runs (cpu_placement.h) */
+  std::unique_ptr<cpuplace::SessionMarker> cpuSession;
+  cpuplace::Marker cpuMarker;
+  const cpuplace::Os cpuOs = cpuplace::systemOs();
+  if (g_cpuTopology.split()) {
+    cpuMarker.pid = (long)::getpid(), cpuMarker.start = cpuplace::startTime(cpuOs, cpuMarker.pid), cpuMarker.appid = appid;
+    cpuMarker.side = g_cpuPlan.side, cpuMarker.why = g_cpuPlan.why, cpuMarker.game = g_cpuPlan.game, cpuMarker.helpers = g_cpuPlan.helpers;
+    cpuSession = std::make_unique<cpuplace::SessionMarker>(cpuOs, cpuMarker);
+  }
+  double cpuHelpersLook = 0.0;
   applyDuePluginUpdates("the game");   /* (3.0.2) before its layer loads */
-  if (!appid.empty() && fileExists(marcaNfApagado(appid))) {
+  if (!appid.empty() && envIsOne("NEURAL_FORGE_ENABLE") && fileExists(marcaNfApagado(appid))) {
     quitarNeuralForge();
     std::fprintf(stderr, "[spatialhub] Neural Forge is disabled for game %s after an earlier crash (%s)\n", appid.c_str(),
                  marcaNfApagado(appid).c_str());
@@ -3669,6 +3921,11 @@ static int cmdJuego(int argc, char **argv) {
     const pid_t p = ::fork();
     if (p < 0) return 1;
     if (p == 0) {
+      /* (3.5.12) the game on its CCD, once, before it starts: everything it starts inherits it, and it is never moved again */
+      if (!g_cpuPlan.game.empty() && !cpuplace::pinSelf(g_cpuPlan.game)) {
+        static const char kNoPin[] = "[cpu] could not pin the game to its CPUs: it runs on every CPU\n";
+        if (::write(2, kNoPin, sizeof kNoPin - 1) < 0) {}
+      }
       ::execvp(orden[0], orden.data());
       std::perror(orden[0]);
       ::_exit(127);
@@ -3677,6 +3934,12 @@ static int cmdJuego(int argc, char **argv) {
     double ultima = -10.0;
     int st = 0;
     bool handed = !g_neuralStartsOurs;
+    /* (3.5.6) Neural Forge's two-GPU route: whether the switch file already says its frames are shown, and the watch on its
+       status for a second GPU that refuses the finished frame */
+    bool forgeFramesTold = !g_forgeSinkRoute || g_neuralStartsOurs || !envIsOne(launchdecision::ownNeuralSwitchVariable());
+    bool forgeRefused = !g_forgeSinkRoute;
+    const double forgeWatchStart = monotonicSeconds();
+    double forgeWatchAt = forgeWatchStart;
     CrashWatch crash;   /* (3.0.56) Smoke when the game dies */
     crash.start(appid, orden.data(), copiesExe);
     crash.started();
@@ -3698,6 +3961,37 @@ static int cmdJuego(int argc, char **argv) {
           handed = done.ok;
           if (done.ok) std::fprintf(stderr, "[spatialhub] Game %s: handed to SpatialHub's own neural rendering in %.2f s (Neural Forge stands aside)\n", appid.c_str(), done.seconds);
           else std::fprintf(stderr, "[spatialhub] Game %s: not handed to SpatialHub's own neural rendering yet: %s\n", appid.c_str(), done.why.c_str());
+        }
+      }
+      /* (3.5.6) both renderers in the game and Neural Forge starts: the viewer is told to show its finished frames */
+      if (!forgeFramesTold) {
+        const neuralswitch::Plugin plugin = neuralswitch::pluginOf(appid);
+        if (plugin.found && neuralswitch::loadedIn(plugin.pid).both && neuralswitch::writeFile(plugin.pid, false, true)) {
+          forgeFramesTold = true;
+          std::fprintf(stderr, "[neural-forge] Game %s: the viewer shows Neural Forge's finished frames\n", appid.c_str());
+        }
+      }
+      /* (3.5.6) THE SECOND GPU REFUSED THE FINISHED FRAME. Neural Forge falls back to its two-GPU round trip when the swapchain is
+         one v1 does not carry (sRGB, 10 bit), HDR, or its pool's budget is full, and its status says so. That round trip is what
+         two GPUs were blocked for: with both renderers ours takes over, else Neural Forge is turned off for this game. Every 2 s
+         for the first minute, then every 10 s */
+      if (!forgeRefused && monotonicSeconds() - forgeWatchAt >= (monotonicSeconds() - forgeWatchStart < 60.0 ? 2.0 : 10.0)) {
+        forgeWatchAt = monotonicSeconds();
+        const nfctl::Now forgeNow = nfctl::nowOf(nfctl::status(0.0));
+        std::string why;
+        if (nfctl::acts(forgeNow.acting) && neuralswitch::secondCardRefused(forgeNow.secondCard, &why)) {
+          forgeRefused = true;
+          const neuralswitch::Plugin plugin = neuralswitch::pluginOf(appid);
+          const bool both = plugin.found && neuralswitch::loadedIn(plugin.pid).both;
+          const bool done = both ? neuralswitch::toOurs(plugin).ok : nfctl::change(appid, "enabled", "0", true).ok;
+          std::fprintf(stderr, "[neural-forge] the second GPU refused the finished frame (%s): %s\n",
+                       both ? (done ? "SpatialHub's renderer took over" : "SpatialHub's renderer did not take over")
+                            : (done ? "Neural Forge turned off for this game" : "Neural Forge could not be turned off"),
+                       why.c_str());
+          avisoPropio(idioma::tr("Neural Forge"),
+                      {both ? idioma::tr("Neural Forge no pudo entregar el cuadro a la segunda GPU: se volvió al renderizador de SpatialHub.")
+                            : idioma::tr("Neural Forge no pudo entregar el cuadro a la segunda GPU: se apagó para este juego.")},
+                      0);
         }
       }
       for (const long copy : copies.step())
@@ -3724,6 +4018,24 @@ static int cmdJuego(int argc, char **argv) {
         }
       }
       if (nfRule > 0.0 && monotonicSeconds() - nfRule >= nfapp::kRuleSeconds) dropNfRule();
+      /* (3.5.12) the game's own helpers go with ours, off its CCD: MAKO's FG host (MAKO's layer starts it inside the game, so it
+         has the game's mask; pinning it is not pinning the game, and it ends with it) and Neural Forge's app (outside the game's
+         tree: serve places it from the marker and gives it back with the rest) */
+      if (cpuSession && !g_cpuPlan.helpers.empty() && t - cpuHelpersLook >= 2.0) {
+        cpuHelpersLook = t;
+        if (const int n = cpuplace::placeMakoHost(cpuOs, (long)::getpid(), envText("MAKO_FG_HOST"), g_cpuPlan.game, g_cpuPlan.helpers))
+          std::fprintf(stderr, "%s MAKO's FG host: %d threads on CPUs %s, off the game's\n", cpuplace::kTag, n, cpuplace::listText(g_cpuPlan.helpers).c_str());
+        if (conNf) {
+          const auto known = cpuMarker.extras;
+          cpuMarker.extras.erase(std::remove_if(cpuMarker.extras.begin(), cpuMarker.extras.end(),
+                                                [&](const auto &e) { return cpuplace::startTime(cpuOs, e.first) != e.second; }),
+                                 cpuMarker.extras.end());
+          if (cpuMarker.extras.empty())
+            if (const long app = neuralForgeAppPid(); app > 0) cpuMarker.extras.push_back({app, cpuplace::startTime(cpuOs, app)});
+          if (cpuMarker.extras != known && cpuSession->rewrite(cpuMarker) && !cpuMarker.extras.empty())
+            std::fprintf(stderr, "%s Neural Forge's app (pid %ld) goes with our helpers while the game runs\n", cpuplace::kTag, cpuMarker.extras.front().first);
+        }
+      }
       crash.step(t);
       ::usleep(500000);
     }
@@ -3754,6 +4066,38 @@ static std::string comilla(const std::string &s) {
   return o + "'";
 }
 static std::string selfPath();
+/* ---- (3.5.12) `spatialhub cpu status|restore|vm MACHINE cache|restore` (cpu_placement.h) ---- */
+static int cmdCpu(int argc, char **argv) {
+  const std::string what = argc > 0 ? argv[0] : "status";
+  const cpuplace::Topology cpus = cpuplace::readTopology();
+  const cpuplace::Os os = cpuplace::systemOs();
+  const auto conf = ajuste::leerServeConf();
+  const auto it = conf.find("cpu_vm_action");
+  const std::string vmAction = it == conf.end() ? std::string() : strTrim(it->second);
+  std::string said;
+  if (what == "status") {
+    std::fputs(cpuplace::statusText(os, cpus, conf).c_str(), stdout);
+    return 0;
+  }
+  if (what == "restore") {
+    const bool ok = cpuplace::restoreAll(os, vmAction, &said);
+    std::fputs(said.c_str(), ok ? stdout : stderr);
+    return ok ? 0 : 1;
+  }
+  if (what == "vm" && argc == 3) {
+    const bool ok = cpuplace::moveVm(os, cpus, vmAction, argv[1], argv[2], &said);
+    std::fprintf(ok ? stdout : stderr, "%s\n", said.c_str());
+    return ok ? 0 : 1;
+  }
+  std::fprintf(stderr, "usage: spatialhub cpu status|restore|vm MACHINE cache|restore\n");
+  return 2;
+}
+static bool consoleAtLogin() {
+  const auto mode = consolestart::parse(ajuste::leerServeConf()["startup_mode"]);
+  return consolestart::wantsConsole(mode, mode == consolestart::Mode::Remember
+      ? consolestart::lastMode(rutaEstadoOdyssey("last-mode")) : consolestart::Mode::Desktop);
+}
+
 /* ---- `spatialhub service` (v1.95, service.h) ---- */
 static int cmdService(int argc, char **argv) {
   const std::string what = argc > 0 ? argv[0] : "status";
@@ -3763,6 +4107,10 @@ static int cmdService(int argc, char **argv) {
     else std::fprintf(stderr, "could not be done%s%s\n", err.empty() ? "" : ": ", err.c_str());
     return ok ? 0 : 1;
   };
+  if (what == "console-login" && argc == 1) {
+    if (!consoleAtLogin() || !service::enabledForLogin()) return 0;
+    return consolestart::requestLogin() ? 0 : 1;
+  }
   if (what == "run") return service::run(selfPath());
   if (what == "start") return said(service::start(&err), "running");
   if (what == "stop") return said(service::stop(), "stopped");
@@ -3771,6 +4119,21 @@ static int cmdService(int argc, char **argv) {
   if (what == "disable") return said(service::enable(false, &err), "it does not start with the session");
   if (what == "remove") {
     service::removeFiles();
+    return 0;
+  }
+  /* (3.6.28) the service stopped at its start limit (service.h, mayStart; the unit's StartLimitBurst): the session is told.
+     Run by lib/odysseyvk/service-notice.sh from the unit's OnFailure=, and by the keeper of `service run`. 1 when it could
+     not be shown, so that the script says it its own way */
+  if (what == "notice")
+    return avisoEscritorio(idioma::tr("SpatialHub no pudo arrancar"),
+                           idioma::trf("El servicio se detuvo tras {} arranques fallidos en {} minutos. «spatialhub doctor» muestra el motivo y «spatialhub service start» lo vuelve a intentar.",
+                                       {std::to_string(service::kStartLimitBurst), std::to_string(service::kStartLimitSeconds / 60)}))
+               ? 0 : 1;
+  /* (3.6.28) what the service does by itself each time it starts: an earlier install's unit, autostart entry and menu
+     entries brought to what this version writes, the start limit and its notice among it (service.h). Here for whoever
+     wants it without restarting the service, and for tools/test_service_notice.sh. */
+  if (what == "migrate") {
+    for (const std::string &line : service::migrateLegacyCommands()) std::printf("[migrate] %s\n", line.c_str());
     return 0;
   }
   if (what == "install") {   /* install.sh: `install --unit FILE` (the unit's template, for systemd) */
@@ -4013,12 +4376,20 @@ static std::string prebuiltPackage(const std::string &fuente, std::string *why, 
   std::vector<std::string> wanted;
   std::istringstream lines(manifest);
   for (std::string line; std::getline(lines, line);) {
-    if (line.rfind("needs ", 0) != 0) continue;
+    /* (3.6.28) `opens`: a library the program opens at run time instead of linking (ONNX Runtime, ort_runtime.h). Brought like
+       the others when its package is known and can be installed; without it the package is still good, the program starts and
+       only the 2D-to-3D converter is off */
+    const bool opens = line.rfind("opens ", 0) == 0;
+    if (!opens && line.rfind("needs ", 0) != 0) continue;
     std::istringstream words(line.substr(6));
     std::string program, lib;
     words >> program;
     while (words >> lib)
       if (known.find("\t" + lib + " ") == std::string::npos) {
+        if (opens && (from.find(lib) == from.end() || !install)) {
+          std::printf("[actualizar] %s is not on this computer: the 2D-to-3D converter stays off until it is installed\n", lib.c_str());
+          continue;
+        }
         if (hubidentity::isWorkshop(hubidentity::basename(program))) {
           if (!writeWorkshopFallback(out + "/raiz" + program)) return no("could not prepare the workshop launcher");
           std::printf("[actualizar] the workshop is unavailable (%s is missing)\n", lib.c_str());
@@ -4146,10 +4517,20 @@ static int updateNativePackage(bool downloadOnly, const std::string &log) {
   }
   avisoPropio(idioma::tr("Se pide tu clave para instalar"), {idioma::tr("Se descarga el paquete de tu distribución y se instala con su gestor de paquetes.")}, 8);
   const int result = std::system((installer + " " + comilla(path)).c_str());
+  // Use the newly installed helper. The old process may have been launched
+  // from a different build. Always bring a previously running service back.
+  const std::string desktop = "bash " + comilla((prefix / "lib/odysseyvk/desktop-migration.sh").string());
+  std::string installedVersion;
+  const bool installed = result == 0 && runCapture(comilla((prefix / "bin/spatialhub").string()) + " --version", installedVersion) == 0 &&
+                         strTrim(installedVersion) == "spatialhub " + version;
+  const bool prepared = installed && std::system((desktop + " --prepare").c_str()) == 0;
   const bool restarted = !running || service::start();
   if (result != 0) return fail("The distribution package manager did not install the update");
-  avisoPropio(idioma::trf("OdysseyVK {} instalado", {version}), {}, 10);
   if (!restarted) return fail("The update was installed, but the service did not restart");
+  if (!installed) return fail("The installed runtime does not report the requested release");
+  if (!prepared || std::system((desktop + (running ? " --running" : " --verify")).c_str()) != 0)
+    return fail("Package installed, but the desktop or service needs attention. See the update log");
+  avisoPropio(idioma::trf("OdysseyVK {} instalado", {version}), {}, 10);
   return 0;
 }
 
@@ -4233,14 +4614,17 @@ static int cmdActualizar(int argc, char **argv) {
   setvbuf(stdout, nullptr, _IOLBF, 0);
   if (isNativePackage()) return updateNativePackage(soloBajar, registro);
   const char *home = std::getenv("HOME");
-  const std::string fuente = std::string(home ? home : "/tmp") + "/.local/share/odysseyvk/fuente";
-  std::printf("[actualizar] OdysseyVK %s · fuente en %s\n", ODYSSEYVK_VERSION, fuente.c_str());
+  if (!home || !*home) return 1;
+  const std::string fuente = std::string(home) + "/.local/share/odysseyvk/fuente";
+  std::printf("[update] SpatialHub %s · source in %s\n", ODYSSEYVK_VERSION, fuente.c_str());
   avisoPropio(idioma::tr("Actualizando OdysseyVK"), {idioma::tr("Se baja de GitHub, ya compilado si hay paquete para tu equipo; luego se pide tu clave para instalar.")}, 8);
   std::string orden;
-  if (fileExists(fuente + "/.git/HEAD"))
-    orden = "git -C " + comilla(fuente) + " fetch -q origin main && git -C " + comilla(fuente) + " reset -q --hard origin/main";
-  else
-    orden = "git clone -q --depth 1 " + std::string(prefs::kRepoGitHub) + " " + comilla(fuente);
+  if (fileExists(fuente + "/.git/HEAD")) {
+    // The checkout is the updater's own: it follows `main` wherever it is, as the 3.x updater does.
+    const std::string git = "git -C " + comilla(fuente);
+    orden = git + " fetch -q origin main && " + git + " reset -q --hard origin/main";
+  } else
+    orden = "git clone -q --single-branch --branch main --depth 1 " + std::string(prefs::kRepoGitHub) + " " + comilla(fuente);
   std::printf("[actualizar] %s\n", orden.c_str());
   if (std::system(orden.c_str()) != 0) {
     avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo bajar el repositorio (¿hay conexión y git?)."),
@@ -4393,6 +4777,11 @@ static int cmdVolver(int argc, char **argv) {
     std::fprintf(stderr, "Could not restore the saved version (%d)\n", rc);
     return 1;
   }
+  if (::access((versiones::prefijo() + "/lib/odysseyvk/VkLayer_odysseyvk_capa32.so").c_str(), F_OK) != 0 && errno == ENOENT) {
+    const char *data = std::getenv("XDG_DATA_HOME"), *home = std::getenv("HOME");
+    const std::string root = data && *data ? data : home ? std::string(home) + "/.local/share" : "";
+    if (!root.empty()) ::unlink((root + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa32.json").c_str());
+  }
   /* so that the automatic one does not reinstall by itself the version just left */
   if (FILE *f = std::fopen(rutaEstadoOdyssey("actualizacion-avisada").c_str(), "we")) {
     std::fprintf(f, "%s\n", ODYSSEYVK_VERSION);
@@ -4512,7 +4901,8 @@ static int cmdDesinstalar(int argc, char **argv) {
   std::system(("rm -rf " + comilla(datos + "/odysseyvk/models") + " " + comilla(datos + "/odysseyvk/modelos") + " " +
                comilla(datos + "/odysseyvk/fuente")).c_str());   /* (v1.16) models; modelos in case it was left */
   /* DLSS's depth Vulkan layer (v1.13): its manifest; the library goes with the root part */
-  std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa.json")).c_str());
+  std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa.json") + " " +
+               comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_capa32.json")).c_str());
   /* (v1.18) MAKO's counter and its meta-layer, and the MAKO FG that was installed from OdysseyVK */
   std::system(("rm -f " + comilla(datos + "/vulkan/implicit_layer.d/VkLayer_odysseyvk_mako_contado.json") + " " +
                comilla(datos + "/vulkan/explicit_layer.d/VkLayer_odysseyvk_contador.json")).c_str());
@@ -4911,7 +5301,6 @@ static void imprimirModelos() {
   const char *home = std::getenv("HOME");
   const std::string h(home ? home : "/home");
   dirs.push_back(h + "/.local/share/odysseyvk/models");
-  dirs.push_back("/run/media/rodolfo/067ABD417ABD2DF5/AnalisisOdyssey/modelos");
   if (const char *e = entornoOdyssey("ODYSSEYVK_MODELOS")) {
     std::string d;
     for (char c : std::string(e)) {
@@ -5132,6 +5521,96 @@ static int cmdPreferencias(int argc, char **argv) {
   return 0;
 }
 
+// Keep KWin capture exclusion intact. With the desktop viewer out of the
+// way, a newly opened panel and controller wheel both use their normal 2D path.
+static int cmdPresentUi(bool follow = false) {
+  if (!::isatty(STDIN_FILENO)) {
+    std::fprintf(stderr, "Run spatialhub ctl present-ui in an interactive terminal.\n");
+    return 2;
+  }
+  if (follow) {
+#ifdef HAVE_SDBUS
+    uipresentation::Spectacle spectacle;
+    if (!spectacle.connect()) {
+      std::fprintf(stderr, "Spectacle or the session bus is unavailable. Use ctl present-ui instead.\n");
+      return 1;
+    }
+    std::puts("Watching Spectacle for this terminal only. Press Enter to stop. This command never records.");
+    std::fflush(stdout);
+    std::optional<uipresentation::Lease> active;
+    std::string stamp;
+    bool ready = false, blocked = false;
+    int waits = 0;
+    pollfd terminal{STDIN_FILENO,POLLIN,0};
+    while (::poll(&terminal,1,500)==0) {
+      const bool recording = spectacle.recording();
+      if (!recording) blocked = false;
+      if (blocked || (!recording && !active)) continue;
+      auto hub = ajuste::leerEstadoHub();
+      const auto &mode = hub["runtime_activity"];
+      if (!recording || (mode!="idle" && mode!="full3d")) {
+        if (active) {
+          active.reset();
+          std::puts("Presentation ended. Normal desktop policy restored.");
+          std::fflush(stdout);
+        }
+        blocked = recording;
+        continue;
+      }
+      if (!active) {
+        if (!active.emplace().acquire()) {
+          std::fprintf(stderr,"Another presentation is active or the session lock is unavailable.\n");
+          return 1;
+        }
+        stamp = hub["hora"];
+        waits = 0;
+        ready = false;
+      } else if (!ready && mode=="idle" && hub["hora"]!=stamp && hub["ui_presentation"]=="ready") {
+        std::puts("Ready. Reopen the Hub or controller wheel for this Spectacle recording.");
+        std::fflush(stdout);
+        ready = true;
+      } else if (!ready && ++waits>=20) {
+        std::fprintf(stderr,"Desktop did not yield. Waiting for the next recording.\n");
+        active.reset();
+        blocked = true;
+      }
+    }
+    return 0;
+#else
+    std::fprintf(stderr,"This build does not include session bus support.\n");
+    return 2;
+#endif
+  }
+  auto initial = ajuste::leerEstadoHub();
+  const auto activity = initial["runtime_activity"];
+  if (activity != "full3d" && activity != "idle") {
+    std::fprintf(stderr, "Open an idle SpatialHub desktop first. Close games and videos.\n");
+    return 1;
+  }
+  uipresentation::Lease lease;
+  if (!lease.acquire()) {
+    std::fprintf(stderr, "Cannot reserve the desktop. Check the session or an existing present-ui command.\n");
+    return 1;
+  }
+  std::puts("Waiting for the desktop viewer to yield...");
+  std::fflush(stdout);
+  for (int i = 0; i < 100; ++i) {
+    auto hub = ajuste::leerEstadoHub();
+    if (hub["hora"] != initial["hora"] && hub["runtime_activity"] == "idle" && hub["ui_presentation"] == "ready") {
+      std::puts("Ready. Reopen the Hub or controller wheel, then start your screen recorder.\n"
+                "This command does not record. Stop sharing and close the Hub, then press Enter here to resume.");
+      std::fflush(stdout);
+      int key;
+      do { key = std::getchar(); } while (key != '\n' && key != EOF);
+      std::puts("Temporary presentation ended. Normal desktop settings will resume.");
+      return 0;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  std::fprintf(stderr, "The service did not confirm presentation mode. Request released.\n");
+  return 1;
+}
+
 /* The overlay FORCED on the monitor's desktop: the same the settings window's button does. `poner` writes `overlay = 1` in
    the adjustment file and the hub puts up the viewer with its lattice pattern over the desktop (panel in 3D, lens, pill and
    tracking); `quitar` writes `overlay = 0` and the hub dismisses it through the front door. `estado` tells what the hub is
@@ -5281,7 +5760,7 @@ static const std::vector<std::string> &idsJuegosSteam() {
 static int cmdStores(int argc, char **argv) {
   const std::string what = argc > 0 ? argv[0] : "list";
   std::vector<std::string> ids;
-  for (const stores::Game &g : stores::games()) ids.push_back(g.id);
+  for (const stores::Game &g : stores::games(false)) ids.push_back(g.id);
   if (what == "write") {
     const integ::Resultado r = integ::aplicar(ids, true);
     std::printf("written: %d · pending: %d%s%s\n", r.storesWritten, r.storesPending, r.storesError.empty() ? "" : " · error: ",
@@ -5633,9 +6112,17 @@ static int cmdNeuralSwitch(int argc, char **argv) {
     return 1;
   }
   const bool toOurs = what == "ours" || (what == "toggle" && now != neuralswitch::Who::Ours);
-  if (!toOurs && integ::forgeUsesTwoCards(integ::efectivo(integ::cargar(), plugin.app))) {
-    std::fprintf(stderr, "Neural Forge is unavailable while two GPUs are used together.\n");
-    return 1;
+  if (!toOurs) {
+    /* (3.5.6) with two GPUs only the route that hands the finished frame to the viewer, and only in a game opened armed for it */
+    const integ::ForgeRoute route = integ::forgeRoute(integ::efectivo(integ::cargar(), plugin.app));
+    if (!route.allowed) {
+      std::fprintf(stderr, "Neural Forge is unavailable while two GPUs are used together: %s.\n", launchdecision::text(route.why));
+      return 1;
+    }
+    if (route.sink && !loaded.sink) {
+      std::fprintf(stderr, "Neural Forge can use two GPUs in game %s after it is opened again.\n", plugin.app.c_str());
+      return 1;
+    }
   }
   const neuralswitch::Done done = toOurs ? neuralswitch::toOurs(plugin) : neuralswitch::toForge(plugin);
   if (!done.ok) {
@@ -5667,8 +6154,11 @@ static int cmdNeural(int argc, char **argv) {
   if (!m.found) {
     std::printf("[neural] no «%s» model on this machine. SpatialHub does not include NVIDIA's network and does not download it.\n",
                 network.c_str());
-    std::printf("[neural] It uses one you extracted from your own nvngx_dlssnr.dll (Neural Forge: Setup, «Extract from DLL», or\n"
-                "[neural] `neural-forge-cli extract-model DIR`), looked for in:\n");
+    if (forgepresence::available())
+      std::printf("[neural] It uses one you extracted from your own nvngx_dlssnr.dll (Neural Forge: Setup, «Extract from DLL», or\n"
+                  "[neural] `neural-forge-cli extract-model DIR`), looked for in:\n");
+    else
+      std::printf("[neural] Looked for a local model extracted from your own nvngx_dlssnr.dll in:\n");
     for (const std::string &dir : looked) std::printf("[neural]   %s\n", dir.c_str());
     return 1;
   }
@@ -5811,10 +6301,45 @@ static int cmdGuard(int argc, char **argv) {
   return 2;
 }
 
+// Run in the report process, never on the panel or viewer thread.
+static std::string supportSnapshot() {
+  std::string text = "# SpatialHub\n\n" + informe::diagnostico() + reportcapture::briefLines();
+  text += "\n## Viewer samples (one second apart)\n";
+  for (int i = 0; i < 5; ++i) {
+    if (i) std::this_thread::sleep_for(std::chrono::seconds(1));
+    const auto state = ajuste::leerEstado();
+    text += "\n[" + std::to_string(i) + "]\n";
+    for (const char *key : {"hora", "viewer_pid", "viewer_output", "tarjeta", "hz_panel", "visor", "real_fps",
+                            "fps", "fps_juego", "fps_capa", "fps_visible", "fps_screen_confirmed", "fps_screen_total",
+                            "game_present_fps", "game_simulation_fps", "game_output_fps", "game_generated_fps",
+                            "shaderbeam_mode", "shaderbeam_refreshes", "beam_desktop_vrr", "trama", "conversor",
+                            "oem_scene", "oem_scene_factor", "hud_plane", "hud_juego", "prof_juego", "direct_frames",
+                            "fps_screen_classified", "cuadro_fps", "fg_reales_generados", "viewer_latency_ms",
+                            "game_reflex", "game_reflex_split", "forge_sink", "mapas_s", "mapa_ms", "red_ms",
+                            "profundidad_compacta", "offload_viewer", "offload_weft", "offload_compose"}) {
+      if (const auto it = state.find(key); it != state.end()) text += std::string(key) + " = " + it->second.substr(0, 180) + "\n";
+    }
+    const auto n = neuralviewer::statusNow();
+    if (n.found) {
+      text += "Neural GPU = " + n.device + ", status = " + n.network + ", passes = " + std::to_string(n.passes) +
+              ", input = " + n.sourceSize + ", network = " + n.networkSize + ", network ms = " + std::to_string(n.networkMs) +
+              ", frames = " + std::to_string(n.ran) + ", age = " + std::to_string(n.age) + "\n";
+      for (int k = 0; k < n.passes; ++k) text += "pass " + std::to_string(k + 1) + " ms = " + std::to_string(n.passEachMs[k]) + "\n";
+    }
+  }
+  crashreport::prune();
+  for (const auto &r : crashreport::records()) {
+    if (!crashreport::validId(r.id) || std::time(nullptr) - r.when > 7 * 86400) continue;
+    text += "\n## Recent crash " + r.id + "\n" + reportcapture::readTail(crashreport::sessionLogPath(r.id), 96 * 1024);
+  }
+  return reportcapture::Redactor::here().apply(text);
+}
+
 static int cmdReport(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "";
-  if (sub != "capture") {
-    std::fprintf(stderr, "usage: spatialhub report capture [--pid PID] [--out FILE]\n");
+  const bool diagnostic = sub == "diagnostic";
+  if (!diagnostic && sub != "capture") {
+    std::fprintf(stderr, "usage: spatialhub report capture|diagnostic [--pid PID] [--out FILE]\n");
     return 2;
   }
   reportcapture::Options o;
@@ -5828,7 +6353,9 @@ static int cmdReport(int argc, char **argv) {
       return 2;
     }
   }
-  const reportcapture::Result r = reportcapture::collect(o);
+  o.passive = diagnostic;
+  reportcapture::Result r = reportcapture::collect(o);
+  if (diagnostic) r.text = supportSnapshot() + "\n## System and game\n" + r.text;
   const std::string path = reportcapture::save(r.text, out);
   if (path.empty()) {
     std::fprintf(stderr, "[report] could not write the capture\n");
@@ -5900,10 +6427,34 @@ static int cmdRaiseWindow(int argc, char **argv) {
 
 static int cmdPlugin(int argc, char **argv) {
   const std::string sub = argc >= 1 ? argv[0] : "list";
+  if (sub == "install") {
+    if (argc != 2) {
+      std::fputs("usage: spatialhub plugin install FILE.zip\n", stderr);
+      return 2;
+    }
+    std::string file = argv[1], id, error;
+    if (file == "--choose") {
+      // The selected path is data, never interpolated into a shell command.
+      const char *dialog = !pluginupdates::pathOf("kdialog").empty()
+          ? "kdialog --title 'SpatialHub' --getopenfilename . '*.zip|SpatialHub (*.zip)'"
+          : !pluginupdates::pathOf("zenity").empty()
+          ? "zenity --file-selection --title='SpatialHub' --file-filter='SpatialHub | *.zip'" : nullptr;
+      if (!dialog) { std::fputs("Install KDialog or Zenity, or use spatialhub plugin install FILE.zip.\n", stderr); return 2; }
+      const int result = pluginupdates::capture(dialog, &file);
+      if (result == 1 || (result == 0 && file.empty())) return 3;
+      if (result != 0) return 2;
+      if (file.back() == '\n') file.pop_back();
+    }
+    if (!pluginzip::install(file, &id, &error)) {
+      std::fprintf(stderr, "plugin install: %s\n", error.c_str());
+      return 1;
+    }
+    std::printf("Installed %s. Reopen the panel to load the plugin.\n", id.c_str());
+    return 0;
+  }
   const auto facts = [] {
     plugins::Facts f;
-    const std::string desk = plugins::envOr("XDG_CURRENT_DESKTOP", "");
-    f.desktop = desk.find("KDE") != std::string::npos ? "kde" : desk.find("GNOME") != std::string::npos ? "gnome" : std::string();
+    f.desktop = plugins::desktopId();
     f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
     f.layer = plugins::layerWithEnv("ODYSSEYVK");
     f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
@@ -5916,6 +6467,16 @@ static int cmdPlugin(int argc, char **argv) {
     inst = plugins::installed();
     return plugins::catalogue(inst, facts(), plugins::choices());
   };
+  if (sub == "desktop") return plugindiag::desktop();
+  if ((sub == "doctor" || sub == "run") && argc >= 2) {
+    for (const auto &it : items()) {
+      if (!it.installed || it.entry.id != argv[1]) continue;
+      if (sub == "doctor") return plugindiag::doctor(it, facts());
+      return plugindiag::run(it, argc - 2, argv + 2);
+    }
+    std::fputs("This plugin is not installed.\n", stderr);
+    return 1;
+  }
   if (sub == "list") {
     for (const plugins::Item &it : items()) {
       std::printf("id %s category %s state %s enabled %s applies %s install %s homepage %s\n", it.entry.id.c_str(), it.entry.category.c_str(),
@@ -5985,7 +6546,7 @@ static int cmdPlugin(int argc, char **argv) {
   /* (3.0.2) plugin updates (plugin_updates.h): `updates` looks and lists, `update` installs now, `rollback` goes back */
   if (sub == "updates" || sub == "update") {
     pluginupdates::Options o;
-    o.host = ODYSSEYVK_VERSION;
+    o.host = pluginzip::hostVersion;
     bool quiet = false;
     for (int i = 1; i < argc; i++) {
       const std::string a = argv[i];
@@ -6151,7 +6712,7 @@ static int cmdPlugin(int argc, char **argv) {
                 plugins::stateDir("").substr(0, plugins::stateDir("").size() - 1).c_str());
     return 0;
   }
-  std::fputs("usage: spatialhub plugin [list|enable ID|disable ID|remove ID [--settings]|essentials|path|updates|update ID|--all|rollback ID]\n", stderr);
+  std::fputs("usage: spatialhub plugin [list|doctor ID|desktop|run ID [ARGS...]|install FILE.zip|enable ID|disable ID|remove ID [--settings]|essentials|path|updates|update ID|--all|rollback ID]\n", stderr);
   return 2;
 }
 
@@ -6784,6 +7345,53 @@ static int cmdHudSelfTest(int argc, char **argv) {
         wheel.selected = wheel.aim(wheel.stickX, wheel.stickY);
       }
     }
+    // Optional, offline controller gallery for "ctl hud". No window or launcher is opened.
+    auto &board = hud.state().dashboard;
+    const auto &context = hud.state().padLauncher;
+    board.reset(context);
+    board.active=!padlauncher::wheelFirst(game, video, false);
+    if (const char *preview = std::getenv("SPATIALHUB_HUD_DASHBOARD")) {
+      board.console = !game && !video && std::getenv("SPATIALHUB_HUD_CONSOLE") != nullptr;
+      int page = 0, focus = 0, confirm = 0;
+      std::sscanf(preview, "%d,%d,%d", &page, &focus, &confirm);
+      board.active = page >= 0 || !padlauncher::wheelFirst(game, video, board.console);
+      board.page = std::clamp(page, 0, board.pages()-1);
+      board.focus = std::clamp(focus, 0, 12);
+      board.output = "DP-4"; board.rate = "165 Hz"; board.clock = "19:36";
+      board.fonds = board.full = true;
+      if(video) board.generator = "Weft";
+      if (!video) {
+        const auto hidden = prefs::leer().juegosOcultos;
+        for (const auto &item : prefs::allGames(true)) {
+          if (!item.installed || std::find(hidden.begin(), hidden.end(), item.id)!=hidden.end()) continue;
+          board.games.push_back({item.id, item.nombre, item.cara, item.caraW, item.caraH, item.ultimaVez>0});
+          if (item.store >= 0 && item.store < stores::kCount) board.games.back().store = stores::info(item.store).name;
+          if(board.games.size()==1)dashboard::prepareBackdrop(board.games.front());
+          if (game && board.games.size()==1)
+            gameintro::preparePlayingPanel(board.games.front(), idioma::tr("Jugando ahora"));
+          if (board.games.size() >= (game ? 5u : 12u)) break;
+        }
+      }
+      if (const char *target = std::getenv("ODYSSEYVK_HUD_3D_APP"))
+        hud.state().padLauncher.exclusionAvailable = *target && !context.media;
+      if (!board.playing) {
+        board.outputs = {{"DP-4", "3840 × 2160"}, {"HDMI-A-1", "1920 × 1080"}};
+        if (std::getenv("SPATIALHUB_HUD_SCREENS")) board.pickScreen(1);
+      }
+      board.indexGames();
+      for (int store = stores::kEpic; store <= stores::kAmazon; ++store) {
+        const std::string name = stores::info(store).name;
+        if (std::none_of(board.sources.begin(), board.sources.end(), [&](const auto &item) { return item.name == name; }) &&
+            stores::installed(store)) board.accounts.emplace_back(store, name);
+      }
+      if (board.section() == dashboard::Games) {
+        board.position = std::clamp(focus, 0, std::max(0, int(board.order.size()) - 1));
+        board.listView = std::getenv("SPATIALHUB_HUD_LIST") != nullptr;
+        board.storeView = std::getenv("SPATIALHUB_HUD_STORES") != nullptr;
+      }
+      board.compose(context);
+      board.confirming = confirm && board.current().action == padlauncher::Action::Play;
+    }
   }
   /* ODYSSEYVK_HUD_LAUNCHER_COVER=x,y,r: another surface's launcher there (fractions of the screen), over this one's guide
      or FPS box; ODYSSEYVK_HUD_STEAM_NOTICE=1: the notice that says how to leave Steam's overlay */
@@ -6851,7 +7459,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (caso == 1 || caso == 8) g.automatico = "Flujo 85 % · sin modo rendimiento · probado solo";
     if (caso == 8 || caso == 9) g.lsfg = false, g.enJuego = true, g.puesta = true;
     if (caso == 9) g.automatico = "probando Flujo 75 % · sin modo rendimiento (3 de 4)…";
-    if (caso == 11) caso = 10, g.generador = false;   /* (1.98) 11 = over a video without MAKO FG: only the upscaling */
+    // Clean video preview with the same scale and multiplier as the integrated view.
+    if (caso == 11) caso = 10, g.mako = g.generador = false, g.videoModelo = 2;
     if (caso == 10) g.video = true, g.videoPuesta = true, g.videoMult = 3, g.exe.clear(), g.lsfg = false, g.reescala = true, g.reescalaDicho = "1080p → 3840×2160 · FSR 1", g.reescalaFinal = 0;
     /* (2.6.17) where the frames are generated. 12 = in the viewer: Weft on, just in time, at work (a game launched through
        gamescope's WSI layer, without MAKO); 13 = the same on a CRT, filling to its refresh; 14 = in the game, kept for the next
@@ -6872,13 +7481,28 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (caso == 18) g.videoPuesta = false, g.videoMult = 4, g.weftLive = false;
     /* (3.0.12) 19 = Weft over a game with a line of its own, x4 «Adaptativo» at work (61 % generated, at x3 now); 20 = the same menu
        on «Juegos (por defecto)»: Automático (Weft), x0, just in time; 21 = over a video, the videos' default «Automático (Weft)» */
-    if (caso >= 19 && caso <= 21) {
+    // 27: expanded 32:9 neural targets. 28: manual resolution. 29: 8K input.
+    if ((caso >= 19 && caso <= 21) || (caso >= 26 && caso <= 29)) {
+      if (caso == 27 || caso == 29) {
+        g.neuralExpanded = true;
+        g.neuralWidth = caso == 27 ? 5120 : 7680;
+        g.neuralHeight = caso == 27 ? 1440 : 4320;
+      }
+      if (caso == 28) g.neural.automatic = false;
       g.mako = g.generador = g.lsfg = true, g.enJuego = false, g.blocked = 2, g.automatico.clear(), g.instalando = false, g.hzPantalla = 165.0f;
       g.modelo = 2, g.puesta = true, g.multiplicador = 4, g.jit = true, g.objetivo = 3, g.propio = true;
       g.weftLive = true, g.weftJit = true, g.weftReal = 55.0f, g.weftMade = 105.0f, g.weftCost = 2.2f, g.weftMargin = 1.9f, g.weftShare = 0.61f, g.weftAdaptiveMult = 3;
       g.reales = 55.0f, g.generados = 105.0f, g.medida = true, g.enPantalla = 160.0f;
       g.defModel = 0, g.defOn = false, g.defMult = 2, g.defPresent = 2, g.defTarget = 0;
       if (caso == 20) g.scope = 1;
+      // 26 = VirtualHub using the same viewer preset, with no local executable.
+      if (caso == 26) {
+        g.virtualProfile = g.exe;
+        g.exe.clear();
+        g.outsideOnly = true;
+        g.mako = g.generador = g.lsfg = false;
+        g.blocked = 0;
+      }
       if (caso == 21) g.video = true, g.exe.clear(), g.videoPuesta = true, g.videoMult = 3, g.videoModelo = 2, g.videoJit = true, g.videoObjetivo = 3, g.reescala = false;
     }
     /* (3.2.18) a generator chosen with the game open (fg_next_launch.h). 22 = MAKO FG waits for the game's next launch: the game was
@@ -6899,6 +7523,20 @@ static int cmdHudSelfTest(int argc, char **argv) {
       }
     }
     if (const char *crt = std::getenv("ODYSSEYVK_HUD_FG_CRT"); crt && crt[0] == '1') g.fillRefresh = true;
+  }
+  // CPU-only rendering fixture for both edge notices and the game distributor.
+  if (const char *mode = std::getenv("SPATIALHUB_HUD_GPU_MENU")) {
+    auto &gpu = hud.state().gpu;
+    gpu.available = gpu.split = gpu.neural = gpu.gamePlugin = gpu.beam = gpu.wholeAllowed = true;
+    gpu.output = gpu.activeWeft = gpu.viewerName = "RTX 5080";
+    gpu.other = gpu.gameName = "RTX 4090";
+    gpu.gameConfirmed = true;
+    gpu.shield = *mode == '2';
+    if (gpu.shield) gpu.weft = gpu.shader = offload::kOutput;
+    gpu.app = "123";
+    gpu.model = 1;
+    hud.state().fgEdge = true;
+    hud.state().menuFg = gpu.left = *mode == '1' || gpu.shield;
   }
   /* (v1.18) ODYSSEYVK_HUD_FG_CUENTA=reales,generados: what MAKO's counter gives in the FPS box */
   if (const char *fc = std::getenv("ODYSSEYVK_HUD_FG_CUENTA")) {
@@ -6952,6 +7590,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
   if (const char *pn = std::getenv("ODYSSEYVK_HUD_PANEL")) {
     hud.state().ask = false;
     hud.state().panel = true;
+    hud.state().controllerLayout = std::getenv("ODYSSEYVK_HUD_MANDO") && !hud.state().desdePastilla;
     hud.state().pestana = std::clamp(std::atoi(pn), 0, 127);   /* (2.8.0) plugins' tabs come after the Gamepad one; (3.1) pinned sections at 64 + their number */
     hud.state().padTabShown = hud.state().pestana == panellayout::kGamepadTab || std::getenv("ODYSSEYVK_HUD_PAD_TAB");   /* the tab only exists once a controller is in use */
     if (hud.state().pestana == panellayout::kGamepadTab) {
@@ -6972,6 +7611,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
     if (const char *cap = std::getenv("ODYSSEYVK_HUD_CAPTURA")) {
       bool cerrar = false;
       prefs::aplicar(std::string("atajo:") + cap, 0, 0.0f, true, {}, &pieCaptura, &cerrar);
+    }
+    if (const char *game = std::getenv("SPATIALHUB_HUD_GAME_MENU")) hud.state().library.game = game;
+    if (const char *list = std::getenv("SPATIALHUB_HUD_LIBRARY_LIST")) {
+      auto &lib = hud.state().library;
+      lib.lists = std::string(list) == "menu";
+      if (lib.lists || std::atoi(list)==int(desktophome::List::Available) || std::atoi(list)==int(desktophome::List::All)) lib.history = prefs::steamHistory({});
+      lib.list = desktophome::List(std::clamp(std::atoi(list), 0, int(desktophome::List::Count)-1));
     }
     /* (v1.15) ODYSSEYVK_HUD_INTEG=APPID: that game's Integraciones (with ODYSSEYVK_HUD_PANEL=2);
        ODYSSEYVK_HUD_EDITA=clave=texto: typing that text in that field */
@@ -7175,7 +7821,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
         }
     }
     /* (2.0) Fondos is seen at once: there it says nothing (Rodolfo: «si los muestra en tiempo real no aplica el mensaje de se aplica en el sig video») */
-    hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().pestana == panellayout::kGamepadTab ?
+    hud.state().pie = !pieCaptura.empty() ? pieCaptura : hud.state().pestana == 6 || hud.state().pestana == 1 || hud.state().pestana == panellayout::kDesktopHome || hud.state().pestana == panellayout::kGamepadTab ?
         std::string() : std::string(idioma::tr("se aplica desde el siguiente vídeo"));
     hud.state().version = std::string(hubidentity::kProductName) + " " + ODYSSEYVK_VERSION;
     if (const char *co = std::getenv("ODYSSEYVK_HUD_CORRIDA")) hud.state().corrida = (float)std::atof(co), hud.state().settingsJump.clear();   /* (3.0.56) that scroll, not the section's */
@@ -7309,6 +7955,14 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().askAvisoCuenta = c ? std::atoi(c) : 4;
     }
   }
+  if (const auto *family = std::getenv("SPATIALHUB_HUD_PAD_LAYOUT")) hud.state().padFamily = pad::parseFamily(family);
+  if (std::getenv("SPATIALHUB_HUD_LAUNCHER_BACK")) hud.state().launcherBack = true;
+  if (const char *theme = std::getenv("SPATIALHUB_HUD_THEME")) {
+    const std::string mode(theme);
+    if (mode == "virtual") hud.state().virtualSurface = true;
+    if (mode == "shader") hud.state().controllerAccent = marca::kShaderHubAccent;
+    if (mode == "spatial") hud.state().controllerAccent = marca::kSpatialHubAccent;
+  }
   /* ODYSSEYVK_HUD_RATON=x,y leaves the pointer still at that point: the highlight of what it has below is seen */
   if (const char *raton = std::getenv("ODYSSEYVK_HUD_RATON")) {
     float rx = -1.0f, ry = -1.0f;
@@ -7325,6 +7979,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
      It lists what the controller can reach, with `*` on the one that has the focus */
   if (const char *md = std::getenv("ODYSSEYVK_HUD_MANDO")) {
     hud.state().pad = true;
+    hud.state().controllerLayout = hud.state().controllerMenu = hud.state().panel && !hud.state().desdePastilla;
     if (hud.state().menuFg) hud.state().padGuideCollapsed = true;   /* as the viewer does: the guide folds while the frame generation menu is open */
     /* ODYSSEYVK_HUD_CABEZA=x,y (-1..1): the face seen there, for the cover with the focus (without a camera) */
     /* ODYSSEYVK_HUD_PUNTERO=x,y: the left stick's pointer there (virtual points), with the ring stepped aside */
@@ -7514,6 +8169,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
       }
       cuadro++;
     };
+    padkb::PanelKeyboard previewKeys;
     std::string todo = an, paso;
     std::stringstream ss(todo);
     while (std::getline(ss, paso, ';')) {
@@ -7550,7 +8206,36 @@ static int cmdHudSelfTest(int argc, char **argv) {
       if (g_hudKeyboardStep && que == "suelta") g_hudKeyboardStep(0, 0, false);
       if (que == "teclado") hud.state().padKbClosing = !hud.state().padKbClosing;
       if (que == "aviso") hud.state().passiveNoticeLeaving = true;
-      if (que == "cierra") {
+      if(wheel.visible && que=="dashboard") {
+        auto &d=hud.state().dashboard;
+        int page=0, focus=0, confirm=0;
+        std::sscanf(arg.c_str(),"%d,%d,%d",&page,&focus,&confirm);
+        d.active = page >= 0 || !padlauncher::wheelFirst(wheel.game, wheel.media, d.console);
+        d.page=std::clamp(page,0,d.pages()-1); d.focus=std::clamp(focus,0,12);
+        d.storeView = false;
+        d.position = std::clamp(focus, 0, std::max(0, int(d.order.size()) - 1));
+        d.compose(wheel); d.confirming=confirm && d.current().action==dashboard::A::Play;
+      } else if (wheel.visible && que == "games") {
+        auto &d = hud.state().dashboard;
+        if (arg == "find" && d.beginFind()) {
+          previewKeys.open(idioma::actual()==idioma::RU);
+          float x,y,w,h;
+          const auto scale = hud.scale();
+          if (hud.askBounds(&x,&y,&w,&h)) previewKeys.sync(hud.state(),x/scale,y/scale,w/scale,h/scale);
+        }
+        if (arg.rfind("query=",0)==0) d.findTitle(arg.substr(6));
+        if (arg == "accept" && previewKeys.active()) {
+          d.endFind(true);
+          previewKeys.close(hud.state());
+        }
+        if (arg == "screen") d.pickScreen(d.picking() ? 1 : 0);
+        if (arg == "stores") d.showStores(wheel);
+        if (arg == "view") d.changeView();
+        if (arg == "back") d.back(wheel);
+        if (arg == "select") d.enter(wheel);
+        for (auto key : {pad::Left, pad::Right, pad::Up, pad::Down})
+          if (arg == pad::name(key)) d.move(key);
+      } else if (que == "cierra") {
         wheel.closing = true;
       } else if (que == "guia") {
         auto &st = hud.state();
@@ -7563,12 +8248,31 @@ static int cmdHudSelfTest(int argc, char **argv) {
         hud.state().corrida = 0.0f;
         std::vector<std::string> ids;
         prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
+      } else if (que == "search" && hud.state().unifiedGames) {
+        auto &state = hud.state();
+        state.corrida = 0;
+        if (arg == "close") prefs::clearLibrarySearch();
+        else if (arg == "next") state.library.moveMatch(1,int(state.items.size())-desktophome::firstCover);
+        else prefs::probarEdicion("library_search",arg == "open" ? "" : arg);
+        if (!state.library.history) state.library.history = prefs::steamHistory({});
+        std::vector<std::string> ids;
+        prefs::llenar(state, prefs::leer(), prefs::allGames(), ids);
+      } else if (que == "category" && hud.state().panel) {
+        hud.state().pestana = 3;
+        hud.state().corrida = 0;
+        prefs::settingsSection(arg);
+        std::vector<std::string> ids;
+        prefs::llenar(hud.state(), prefs::leer(), prefs::allGames(), ids);
       } else if (que == "rueda") {
         hud.correr((float)std::atof(arg.c_str()));
       } else if (que == "pica") {
         int item = -1, sub = 0;
         float frac = 0.0f;
-        if (hud.hitDetalle(rx, ry, &item, &sub, &frac) == Hud::HitPanelItem && item >= 0 && (size_t)item < hud.state().items.size()) {
+        const auto target = hud.hitDetalle(rx, ry, &item, &sub, &frac);
+        if (target == Hud::HitShelfTurn) {
+          hud.shelfTurn(sub);
+          std::printf("  Favourites turned: %d\n", sub);
+        } else if (target == Hud::HitPanelItem && item >= 0 && (size_t)item < hud.state().items.size()) {
           Hud::ItemPanel &it = hud.state().items[(size_t)item];
           if (it.tipo == Hud::ItemPanel::Opciones) it.elegido = sub;
           else if (it.tipo == Hud::ItemPanel::Deslizador) it.frac = frac;
@@ -7719,19 +8423,23 @@ static int cmdHudSelfTest(int argc, char **argv) {
       hud.state().padGameGuide != pad::GameGuideView::Hidden) {
     float x = 0, y = 0, w = 0, h = 0;
     const bool bounds = hud.askBounds(&x, &y, &w, &h) && x >= 0.0f && y >= 0.0f && x + w <= W && y + h <= H;
-    const bool passive = hud.hitDetalle(x + w * 0.5f, y + h * 0.5f, nullptr, nullptr, nullptr) == Hud::HitNone;
-    const char *name = hud.state().padLauncher.visible ? "circular launcher" :
+    const bool interactive = hud.state().padLauncher.visible && !hud.state().padLauncher.pulse &&
+                             hud.state().dashboard.acceptsPointer();
+    const auto probe = hud.hitDetalle(x + w * (interactive ? 68.f / 1440 : .5f), y + h * (interactive ? 776.f / 820 : .5f), nullptr, nullptr, nullptr);
+    const bool passive = probe == Hud::HitNone;
+    const bool inputOK = interactive ? probe == (hud.state().panelKeyboard ? Hud::HitPanelKey : Hud::HitConsoleKey) : passive;
+    const char *name = hud.state().padLauncher.visible ? (hud.state().dashboard.active ? "controller dashboard" : "circular launcher") :
                        hud.state().padGameGuide != pad::GameGuideView::Hidden ? "game guide" :
                        hud.state().padDeskHints ? "desktop guide" : "game destination notice";
     std::printf("  %s %.0f x %.0f at %.0f,%.0f · %s\n", name,
                 (double)w, (double)h, (double)x, (double)y, passive ? "click-through" : "accepts clicks");
-    return bounds && passive && saved && hud.hasText() && hud.vertexCount() > 0 ? 0 : 1;
+    return bounds && inputOK && saved && hud.hasText() && hud.vertexCount() > 0 ? 0 : 1;
   }
   if (hud.state().panel) {
     /* the settings panel: how many mouse cells each clickable thing has, and with which marks */
     struct Cuenta { int celdas = 0, subs = 0; float fmin = 9.0f, fmax = -9.0f; };
     std::vector<Cuenta> porFila(hud.state().items.size());
-    int cerrar = 0, errorCeldas = 0, pestanas[8] = {0, 0, 0, 0, 0, 0, 0, 0};   /* (v1.18) five with FG */
+    int cerrar = 0, consoleCells = 0, errorCeldas = 0, pestanas[8] = {0, 0, 0, 0, 0, 0, 0, 0};   /* (v1.18) five with FG */
     for (int y = 0; y < H; y += 2)
       for (int x = 0; x < W; x += 2) {
         int item = -1, sub = 0;
@@ -7739,6 +8447,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
         const Hud::Hit g = hud.hitDetalle((float)x, (float)y, &item, &sub, &fr);
         if (g == Hud::HitNone || g == Hud::HitPanel) continue;   /* outside the panel, or in a gap */
         if (g == Hud::HitPanelError) errorCeldas++;   /* (v1.18) «Informar de un error»; (3.1) in the title bar */
+        if (g == Hud::HitPanelConsole) consoleCells++;
         if (g == Hud::HitPanelCerrar) cerrar++;
         else if (g == Hud::HitPanelPestana) pestanas[sub & 7]++;
         else if (g == Hud::HitPanelItem && item >= 0 && (size_t)item < porFila.size()) {
@@ -7748,6 +8457,7 @@ static int cmdHudSelfTest(int argc, char **argv) {
           c.fmin = std::min(c.fmin, fr), c.fmax = std::max(c.fmax, fr);
         }
       }
+    std::printf("  console button %d cells\n", consoleCells);
     std::printf("  informar de un error: %d celdas (in the title bar)\n", errorCeldas);
     float bx = 0, by = 0, bw = 0, bh = 0;
     hud.panelBounds(&bx, &by, &bw, &bh);
@@ -7873,12 +8583,13 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.toggleOverlay();   /* the Ctrl+Shift+F1 key and `ctl pill` fall in here */
   std::printf("  pastilla con Ctrl+Shift+F1: superposicion %s -> %s\n", o0 ? "visible" : "oculta",
               hud.state().overlayOn ? "visible" : "oculta");
-  /* with the layer hidden a clickable corner has to be left in its usual place, otherwise whoever hid it from the video no
-     longer has a way to bring it back */
+  // The activation strip is deliberately just six logical pixels high.
+  // Check that the top-right pixel is reachable at the current scale.
   float hx = 0.0f, hy = 0.0f, hw = 0.0f, hh = 0.0f;
-  const bool rincon = hud.huecoDeLaPastilla(&hx, &hy, &hw, &hh);
-  std::printf("  rincon para traer la pastilla de vuelta: %.0f,%.0f %.0fx%.0f  %s\n", (double)hx, (double)hy,
-              (double)hw, (double)hh, (rincon && hw >= 40.0f && hh >= 20.0f) ? "vale" : "NO VALE");
+  const bool reachable = hud.huecoDeLaPastilla(&hx, &hy, &hw, &hh) && hx <= W - 1 && hx + hw >= W - 1 &&
+                         hy <= 0.0f && hy + hh > 0.0f && hw >= 40.0f * hud.scale() && hh >= 6.0f * hud.scale();
+  std::printf("  pill activation corner: %.0f,%.0f %.0fx%.0f  %s\n", (double)hx, (double)hy,
+              (double)hw, (double)hh, reachable ? "OK" : "UNREACHABLE");
   hud.showOverlay();
   std::printf("  la pastilla vuelve con la tecla PB: %s\n", hud.state().overlayOn ? "si" : "no");
   return 0;
@@ -7902,6 +8613,13 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
   std::string port = Lens::findAnyPort(&whose);
   if (port.empty()) {
     std::printf("  ! USB %s does not show up (is the monitor's USB-B cable unplugged?)\n", supported::lensIds().c_str());
+    /* (3.5.10) or the board is there and not Linux's: passed to a virtual machine, unbound (lens_owner.h) */
+    for (const supported::Monitor &m : supported::all())
+      if (const lensowner::Report r = lensowner::look(m.lens.text()); r.state != lensowner::State::Absent) {
+        const std::string holder = lensowner::holderOf(r);
+        std::printf("  ! %s board: %s%s; no 3D is woven while it is not Linux's\n", m.name, lensowner::describe(r).c_str(),
+                    holder.empty() ? "" : (", held by " + holder).c_str());
+      }
     problems++;
   } else {
     if (!whose->confirmed)
@@ -8010,6 +8728,21 @@ static int cmdDoctor(const ViewerOpts &o, const std::string &waylandSock) {
                 isDefaultCalib(camDir) ? "  (the default one; `spatialhub ctl calib` reads this monitor's calibration)" : "");
     if (calibOfThisBoard(camDir, chip) == 0)
       std::printf("  ! %s\n", marca::pon(idioma::tr("esa calibración se leyó de otro monitor: léela de este con «spatialhub ctl calib»"), false).c_str());
+  }
+  /* (3.6.28) what is opened at run time instead of linked (ort_runtime.h, track_module.h): the program starts without it, so
+     it is here that it shows. Marked, not counted: the 3D of games and of the desktop does not need the network, and a missing
+     tracker leaves the picture where it is */
+  std::printf("== run-time libraries ==\n");
+  {
+    std::string why;
+    const bool there = DepthNet::runtime(&why) == DepthNet::Runtime::Ready;
+    std::printf("  %s2D-to-3D converter: %s\n", there ? "" : "! ", why.c_str());
+  }
+  {
+    /* the head tracker's module (track_module.h): the one piece that is linked with OpenCV */
+    std::string why;
+    const trackmodule::State module = trackmodule::state(&why);
+    std::printf("  %shead tracking: %s\n", module == trackmodule::State::Ready ? "" : "! ", why.c_str());
   }
   std::printf("\n%s\n", problems ? "hay problemas: revisa las lineas con !" : "todo lo esencial esta presente");
   return problems ? 1 : 0;
@@ -8403,6 +9136,7 @@ static std::string selfPath() {
 }
 
 static bool ignoredApp(const WindowInfo &w, const std::vector<std::string> &list) {
+  if (imageviewer::matches(w.appId)) return true;
   std::string app = strLower(w.appId), title = strLower(w.title);
   /* We set our windows' title ourselves: "OdysseyVK" since v0.57 and the long name before. Both are checked so as not to go
      blind with the old name. */
@@ -8426,11 +9160,14 @@ static bool ignoredApp(const WindowInfo &w, const std::vector<std::string> &list
 }
 
 static bool appStaysIn2D(const ServeCfg &cfg, const std::string &app) {
+  if (imageviewer::matches(app)) return true;
   const auto rule = cfg.porApp.find(app);
   return rule != cfg.porApp.end() && rule->second == "flat";
 }
 
 static panelhandoff::Fd viewerPanelChannel;
+static panelhandoff::Fd desktopProgressChannel;
+static desktopprogress::Watch smokeDesktop;
 static bool viewerOverGame = false;  /* Launch classification shared by priority and runtime status. */
 static std::string g_modoVisor;   /* the mode of the last launched viewer (sbs, conv...), to reopen it after updating (v0.95) */
 /* (v1.18) The session being launched is ShaderHub's: the game is on a screen without 3D (Rodolfo: «ya sin el modo 3d
@@ -8443,6 +9180,8 @@ static bool g_full3d = false;   /* (2.0) the one being launched is Full 3D mode'
 /* Whether the last viewer launched was given the camera (--track). Full 3D mode's viewer lives for hours, so when the
    head setting changes it is relaunched instead of waiting for a next video that never comes. */
 static bool g_viewerTracks = false;
+// Resolve before fork so every launch path uses the same host profile.
+static std::function<guestwin::Kind(const std::string &, guestwin::GameSelection &)> g_guestOfUuid;
 static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const std::string &modoPedido, int red = 0,
                         int cada = 3, const std::string &modelo = std::string(),
                         const std::string &pantalla = std::string(),
@@ -8455,8 +9194,15 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
      with the command line's flags), which is what the README says: those numbers ask for restarting the service. */
   /* `detectar` (experimental branch): it starts as normal video and the viewer decides in the first seconds */
   applyDuePluginUpdates("the viewer");   /* (3.0.2) before it loads viewer.so */
-  const bool detectar = modoPedido == "detectar";
-  g_modoVisor = detectar ? std::string("conv") : modoPedido;
+  guestwin::GameSelection profile;
+  const auto guest = g_guestOfUuid && !uuid.empty() ? g_guestOfUuid(uuid, profile) : guestwin::Kind::None;
+  if (profile.waiting()) return -1;
+  if (profile.selected()) {
+    overGame = profile.enabled;
+    video = profile.video;
+  }
+  const bool detectar = modoPedido == "detectar" && !profile.enabled;
+  g_modoVisor = modoPedido == "detectar" ? std::string("conv") : modoPedido;
   bool reducedGameDepth = false;
   if (pila) {
     const std::map<std::string, std::string> conf = ajuste::leerServeConf();
@@ -8478,7 +9224,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   }
   /* The mode that is really launched. «Split» (`sbs`, and the `suave` that 0.83 stored) is ONE choice; whether it comes out
      smoothed or as it is, the program's settings say. */
-  const std::string modo = detectar ? std::string("conv")
+  const std::string modo = modoPedido == "detectar" ? std::string("conv")
                            : (pila && (modoPedido == "sbs" || modoPedido == "suave"))
                                ? std::string(pila->divididoSuave && !pila->divididoAuto ? "suave" : "sbs")
                                : modoPedido;
@@ -8491,7 +9237,7 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
   if (pila && overGame && !escritorio) {
     const std::string app = recordar.rfind("steam_app_", 0) == 0 ? recordar.substr(10) : std::string();
     const integ::Estado e = integ::cargar();
-    const std::string drawn = integ::renderCard(app.empty() ? e.todos : integ::efectivo(e, app));
+    const std::string drawn = profile.enabled ? profile.renderPci : integ::renderCard(app.empty() ? e.todos : integ::efectivo(e, app));
     const std::string shown = pciDeConector(pantalla.empty() ? integ::gameDisplayConnector() : pantalla);
     gameElsewhere = !drawn.empty() && !shown.empty() && drawn != shown;
     if (gameElsewhere && !priority::known(pila->priorityGame))
@@ -8509,6 +9255,13 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     std::fprintf(stderr, "[full3d] cannot prepare the monitor handoff socket: %s\n", std::strerror(errno));
   const bool useMainHub = !overGame && (g_sesionSin3D || modo == "flat");
   panelhandoff::Fd serviceChannel(channel[0]), videoChannel(channel[1]);
+  // Independent of the lens handoff: the same viewer can go from video
+  // to desktop or take over the monitor descriptors from a previous child.
+  int progress[2]{-1,-1};
+  if (desktopprogress::smokeEnabled() && ((escritorio && g_full3d) || (!escritorio && !overGame && !g_sesionSin3D)) &&
+      !panelhandoff::create(progress))
+    std::fprintf(stderr, "[smoke] cannot open desktop progress channel: %s\n", std::strerror(errno));
+  panelhandoff::Fd progressReader(progress[0]), progressWriter(progress[1]);
   /* SIGTERM and SIGINT are held across the fork: until the exec the child still has the service's handler, which only sets
      its own copy of g_stopServe, so a SIGTERM sent right after the launch was swallowed and the viewer never left. The child
      sets them back to their default and unblocks them, so a pending one ends it before it touches anything. Measured on
@@ -8533,10 +9286,15 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
       viewerOverGame = !escritorio && overGame;
       viewerUsesMainHub = useMainHub;
       viewerPanelChannel.reset(serviceChannel.release());
+      desktopProgressChannel.reset(progressReader.release());
+      smokeDesktop = {};
     }
     return pid;
   }
   const int inherited = keepPanel ? viewerPanelChannel.release() : videoChannel.release();
+  desktopProgressChannel.reset();
+  progressReader.reset();
+  desktopprogress::publish(progressWriter.release());
   viewerPanelChannel.reset();
   serviceChannel.reset();
   if (inherited >= 0 && ::fcntl(inherited, F_SETFD, 0) == 0)
@@ -8697,7 +9455,10 @@ static pid_t spawnViewer(const std::string &exe, const std::string &uuid, const 
     }
     /* (v1.16) the video network, only if what is below is a video (not a game): whoever calls decides it, as they know
        which application the window is of */
-    if (video && pila && !pila->modeloVideo.empty() && fileExists(pila->modeloVideo)) {
+    if (guest != guestwin::Kind::None)
+      std::printf("[serve] VM %s, host profile: %s\n", guestwin::word(guest),
+                  profile.enabled ? "game" : profile.video ? "video" : "generic");
+    if (video && pila && !pila->modeloVideo.empty() && fileExists(pila->modeloVideo) && guestwin::videoModelAllowed(false, guest, profile.video)) {
       args.push_back("--video-model");
       args.push_back(pila->modeloVideo);
     }
@@ -9397,9 +10158,9 @@ static int cmdOverlay(int argc, char **argv) {
    and the hub has it. We tell it through a file in ~/.local/state/odysseyvk with the monotonic clock's time; it expires, so
    if the hub leaves the viewer draws on its own again. With "oculta" the viewer stops drawing and asking for frames, and on
    going to "visible" it hooks the capture up again, which is what removes the misplaced pieces. */
-static void escribirMarcaVentana(const char *estado, double ahora) {
+static void escribirMarcaVentana(const char *estado, double ahora, const videopause::Report &pause, const std::string &target) {
   std::ofstream os(rutaEstadoOdyssey("ventana"), std::ios::trunc);
-  if (os) os << estado << ' ' << ahora << "\n";
+  if (os) os << pause.mark(estado, ahora, target) << "\n";
 }
 /* (v1.18) The viewer has taken the cursor away from the game on purpose (the pill or the panel in use): it leaves it said
    in cursor-visor and refreshes its time every half second (vkview.cpp, marcaCursor). If the viewer leaves abruptly, it
@@ -9430,12 +10191,14 @@ static void devolverPanelHuerfano(const char *motivo) {
   Lens lens;
   if (!lp.empty() && lens.open(lp)) {
     if (!lens.authenticated()) lens.authenticate();
-    if (lens.off()) std::printf("[lente] devuelta a 2D\n");
+    if (optics::turnOff(lens, [&] { return lens.off(); })) std::printf("[lente] Returned to 2D\n");
+    else std::fprintf(stderr, "[lente] The lens did not confirm the return to 2D\n");
   }
   const std::string sd = pantallas::monitorOf(snap.name)->scaler ? Scaler::findDevice() : std::string();
   Scaler sc;
   if (!sd.empty() && sc.open(sd)) {
-    if (sc.set3d(false)) std::printf("[scaler] modo 3D apagado\n");
+    if (optics::turnOff(sc, [&] { return sc.set3d(false); })) std::printf("[scaler] 3D mode off\n");
+    else std::fprintf(stderr, "[scaler] Could not confirm 3D mode off: %s\n", sc.lastError().c_str());
   }
   if (Panel::restore(snap, &e, otras.empty() ? nullptr : &otras)) {
     std::printf("[panel] restaurado\n");
@@ -9571,15 +10334,17 @@ static int cmdEdgeSyncVigia(int argc, char **argv) {
 /* (2.0) the service's controller (see cmdServe): read in a thread of its own; the loop says when it may listen (`listen`: the central
    button) and when the desktop is the controller's (`mouse`), and collects the central button's taps */
 struct PadDesk {
+  std::atomic<pad::Family> family{pad::Family::Xbox};
   struct PlacementInput {
     float lx = 0, ly = 0, rx = 0, ry = 0;
     enum Decision { None, Apply, Cancel } decision = None;
   };
   std::atomic<bool> listen{false}, mouse{false}, stop{false};
-  std::atomic<bool> wheelGuide{false};
+  std::atomic<bool> wheelGuide{false}, consoleAllowed{false};
   std::atomic<bool> video{false}, gameInput{false};
   std::atomic<bool> youtube{false};
-  std::atomic<int> guide{0}, effects{0};
+  std::atomic<consoleinput::GuideAction> guide{consoleinput::GuideAction::None};
+  std::atomic<int> effects{0};
   std::atomic<pad::GameGuideView> gameGuide{pad::GameGuideView::Hidden};
   std::atomic<int> toggleGuide{0};
   std::atomic<bool> guideBack{false}, collapseGuide{false};
@@ -9605,6 +10370,9 @@ struct PadDesk {
   std::string gameGuideWindow;
   std::atomic<unsigned> gameGuideRevision{0};
   std::atomic<bool> placingWindow{false};
+  /* (3.6.2) the service holds the controllers with a grab of its own (keyboard over a game, game guide, placement, depth):
+     vm-device-bridge is told, as for the panel, so a pad held here does not also reach Windows */
+  std::atomic<bool> holdsPads{false};
   std::mutex placementMutex;
   PlacementInput placement;
   std::mutex windowControlsMutex;
@@ -9754,7 +10522,9 @@ struct PadDesk {
     Mpris mediaPlayer;
     unsigned lastMediaRevision = 0;
     bool wasVideo = false;
-    pad::GuideTap tap;
+    using consoleinput::GuideAction;
+    consoleinput::GuideGesture gesture;
+    padresume::Reconnect guideReconnect;
     pad::GameGuide gameHelp;
     unsigned lastGameGuideRevision = 0;
     std::string gameGuideMarker;
@@ -9813,10 +10583,11 @@ struct PadDesk {
     double last = clock();
     while (!stop) {
       if (!listen) {
-        tap = {};
+        gesture.reset();
         guideDown = false;
         updatePointer(false, false, false);
         if (pads) pads.reset(), vin.close(), mouseWas = false, kbGame = false;
+        holdsPads = false;
         resetGameHelp();
         elsewhere = false;
         if (depthReady) {
@@ -9840,6 +10611,7 @@ struct PadDesk {
         pads = std::make_unique<Gamepads>();
         pads->leftStickArrows(false);
       }
+      holdsPads = pads->grabbed();
       const double now = clock(), dt = std::min(0.05, now - last);
       last = now;
       kb.step(now);
@@ -9853,14 +10625,20 @@ struct PadDesk {
           gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop] : pad::Bindings());
       std::vector<pad::Event> evs;
       const bool input = pads->poll(now, evs);
+      family = pads->family(family.load());
+      kb.layout(family.load());
+      if (guideReconnect.changed(pads->deviceRevision())) guideDown = false;
+      const bool reconnecting = guideReconnect.block(pads->idle());
       if (placingWindow && !placementWas && mouse && !gameInput && elsewhere) {
         pads->settle();
         elsewhere = false;
         evs.clear();
       }
       const bool returning = input && elsewhere;
+      const bool firstGuide = returning && wheelGuide && !reconnecting && consoleinput::freshGuide(evs);
       if (returning) {
-        pads->settle();
+        // Do not drain the release of a new Guide press during the handoff.
+        if (!firstGuide) pads->settle();
         elsewhere = false;
         std::printf("[mando] the controller is back: the desktop's mouse again\n");
         std::fflush(stdout);
@@ -9868,7 +10646,7 @@ struct PadDesk {
         lookedElsewhere = now;
         if (pads->takenElsewhere()) {
           elsewhere = true;
-          tap = {};
+          gesture.reset();
           guideDown = false;
           vin.releaseAll();
           std::printf("[mando] another program has the controller: the desktop's mouse rests\n");
@@ -9918,8 +10696,8 @@ struct PadDesk {
       }
       const bool videoOn = video;
       const bool canOpenGameHub = gameInput && !keyboardOwnsInput && !elsewhere;
-      const bool acceptGuide = wheelGuide && !returning && !elsewhere && pads->count() > 0;
-      if (!acceptGuide) tap = {};
+      const bool acceptGuide = wheelGuide && (!returning || firstGuide) && !elsewhere && !reconnecting && pads->count() > 0;
+      if (!acceptGuide) gesture.reset();
       if (gameGuideRevision != lastGameGuideRevision) {
         resetGameHelp();
         std::lock_guard<std::mutex> lock(gameGuideMutex);
@@ -9948,7 +10726,7 @@ struct PadDesk {
         emitted = true;
         drive = {};
         fieldClick = false;
-        tap = {};
+        gesture.reset();
         guideDown = false;
         nextVolume = -1.0;
         mediaTriggers.reset();
@@ -9998,16 +10776,20 @@ struct PadDesk {
         std::this_thread::sleep_for(std::chrono::milliseconds(4));
         continue;
       }
+      const bool canEnter = consoleAllowed && !keyboardOwnsInput && !gameInput && !videoOn &&
+                            !placing && !releasePlacement && !guideGrab;
+      const auto request = [&](GuideAction action) {
+        if (action == GuideAction::None) return false;
+        clearWindowFocus();
+        resetGameHelp();
+        guide = action;
+        wakeInput();
+        if (kb.shown()) kb.hide();
+        return true;
+      };
       for (const pad::Event &e : evs) {
-        if (e.button == pad::Guide) guideDown = e.kind != pad::Event::Release;
-        if (acceptGuide && tap.step(e)) {
-          clearWindowFocus();
-          resetGameHelp();
-          guide++;
-          wakeInput();
-          if (kb.shown()) kb.hide();   /* the hub comes: the keyboard goes */
-          continue;
-        }
+        if (e.button == pad::Guide) guideDown = !reconnecting && e.kind != pad::Event::Release;
+        if (acceptGuide && request(gesture.step(e, now, canEnter))) continue;
         if (e.button == pad::Effects) {
           if (e.kind == pad::Event::Release) {
             clearWindowFocus();
@@ -10119,6 +10901,7 @@ struct PadDesk {
           default: break;
         }
       }
+      if (acceptGuide) request(gesture.tick(now, canEnter));
       if (nextVolume >= 0.0 && now >= nextVolume) {
         volume(heldVolume);
         nextVolume = now + 0.25;
@@ -10178,6 +10961,7 @@ struct PadDesk {
       std::this_thread::sleep_for(std::chrono::milliseconds(4));
     }
     if (kbGame && pads) pads->grab(false);
+    holdsPads = false;
     vin.close();
   }
 };
@@ -10209,6 +10993,8 @@ static bool isGameApp(const std::string &appId) {
 static bool priorityGame(const WindowInfo &w) {
   const std::string app = strLower(w.appId);
   if (app.empty() || hubidentity::isAppId(app) || app == "steam" || app == "plasmashell" || app == "org.kde.plasmashell") return false;
+  /* (3.5.10) a virtual machine's window is never a Linux game: the game inside is the guest's (guest_window.h) */
+  if (!guestwin::priorityGameAllowed(guestwin::kindOf(app))) return false;
   return isGameApp(app) || !handover::steamIdOf(app, w.pid, 0).empty() || !stores::gameIdOfProcess(w.pid).empty();
 }
 
@@ -10230,7 +11016,7 @@ struct PadGameFocus {
 };
 
 static bool padBigPicture(const WindowInfo &active) {
-  return active.fullscreen() && strLower(active.appId) == "steam";
+  return active.fullscreen() && steamstore::clientWindow(strLower(active.appId));
 }
 
 static bool padVideoWindow(const WindowInfo &window) {
@@ -10706,6 +11492,7 @@ struct PadDeskHints {
   std::unique_ptr<Overlay> hints;
   padprofiles::Profiles gamepadProfiles;
   std::string guideOutput;
+  bool guideOnCapture = false;
   bool withKeyboard = false, keyboardWasUp = false, column = true, guideWasAvailable = false;
   bool withVideo = false, withYoutube = false, collapsed = false;
   padguide::Passive visibility;
@@ -10759,7 +11546,9 @@ struct PadDeskHints {
     const bool youtube = pd.youtube;
     const pad::Bindings &bindings = gamepadProfiles[video ? padprofiles::Video : padprofiles::Desktop];
     const bool hideRows = !visibility.expanded();
-    if (guideOutput != screen) {
+    const bool capturedOutput = viewer > 0 && (screen == fallback3d || video);
+    if (guideOutput != screen || guideOnCapture != capturedOutput) {
+      guideOnCapture = capturedOutput;
       guideOutput = screen;
       hints.reset();
       retryGuideAt = now;
@@ -10775,16 +11564,19 @@ struct PadDeskHints {
         std::fflush(stdout);
         return;
       }
+      hints->hud().state().padFamily = pd.family.load();
       hints->hud().state().padGuideBindings = bindings;
       hints->hud().state().controllerAccent = tone;
-      hints->showPadHints(keyboard, keyboardUp, video, youtube, hideRows);
+      hints->showPadHints(keyboard, keyboardUp, video, youtube, hideRows, capturedOutput);
     } else if (!show) {
       hints.reset();
     } else if (hints && (keyboard != withKeyboard || keyboardUp != keyboardWasUp || video != withVideo || youtube != withYoutube || hideRows != collapsed ||
+                        hints->hud().state().padFamily != pd.family.load() ||
                         hints->hud().state().padGuideBindings.input != bindings.input || hints->hud().state().controllerAccent != tone)) {
+      hints->hud().state().padFamily = pd.family.load();
       hints->hud().state().padGuideBindings = bindings;
       hints->hud().state().controllerAccent = tone;
-      hints->showPadHints(keyboard, keyboardUp, video, youtube, hideRows);
+      hints->showPadHints(keyboard, keyboardUp, video, youtube, hideRows, capturedOutput);
     }
     withKeyboard = keyboard;
     keyboardWasUp = keyboardUp;
@@ -10803,7 +11595,7 @@ struct PadDeskHints {
    `service_when`: always, desktop (a graphical session: what serve itself needs) or session3d (while a viewer runs) */
 static void addPluginServices(svcchildren::Registry &children, std::function<bool()> session3d) {
   plugins::Facts facts;
-  facts.desktop = std::string(plugins::envOr("XDG_CURRENT_DESKTOP", "")).find("KDE") != std::string::npos ? "kde" : "";
+  facts.desktop = plugins::desktopId();
   facts.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
   facts.layer = plugins::layerWithEnv("ODYSSEYVK");
   facts.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
@@ -10845,7 +11637,8 @@ static void importDlssFromDownloads() {
       avisoEscritorio(idioma::tr("Renderizado neuronal"),
                       idioma::tr("Extrajimos el modelo de DLSS de tu carpeta de Descargas; ya puedes borrar el archivo, SpatialHub conserva la extracción."));
     } else if (r.outcome == dlssimport::Outcome::NeedsExtractor) {
-      std::printf("[neural] %s is there, but extracting it needs the neural plugin's extract.so (0.4.3 or later) or Neural Forge's command line\n", r.path.c_str());
+      std::printf("[neural] %s is there, but extracting it needs the neural plugin's extract.so (0.4.3 or later)%s\n", r.path.c_str(),
+                  forgepresence::available() ? " or Neural Forge's command line" : "");
     } else if (r.outcome == dlssimport::Outcome::Failed) {
       std::printf("[neural] extracting %s failed: %s\n", r.path.c_str(), r.detail.c_str());
       avisoEscritorio(idioma::tr("Renderizado neuronal"), idioma::tr("No se pudo extraer el modelo de DLSS de tu carpeta de Descargas."));
@@ -10906,7 +11699,7 @@ static int cmdServe(int argc, char **argv) {
     for (const std::string &line : service::migrateLegacyCommands()) std::printf("[migrate] %s\n", line.c_str());
     if (integ::legacyWrappersLeft()) {
       std::vector<std::string> ids = idsJuegosSteam();
-      for (const stores::Game &game : stores::games()) ids.push_back(game.id);
+      for (const stores::Game &game : stores::games(false)) ids.push_back(game.id);
       const integ::Resultado r = integ::aplicar(ids, true);
       std::printf("[migrate] launch options with `odysseyvk juego`: %d rewritten to `spatialhub game`, %d waiting for Steam to close, "
                   "%d store files written, %d waiting%s%s\n", r.escritos, r.steamAbierto ? r.pendientes : 0, r.storesWritten,
@@ -10929,7 +11722,7 @@ static int cmdServe(int argc, char **argv) {
       for (const std::string &exe : m.exes) std::printf("[migrate]   %s → Weft\n", exe.c_str());
       if (m.games > 0 || m.makoOff > 0) {
         std::vector<std::string> ids = idsJuegosSteam();
-        for (const stores::Game &game : stores::games()) ids.push_back(game.id);
+        for (const stores::Game &game : stores::games(false)) ids.push_back(game.id);
         const integ::Resultado r = integ::aplicar(ids, true);
         std::printf("[migrate] launch options for Weft: %d rewritten, %d waiting for Steam to close, %d store files written, %d waiting%s%s\n",
                     r.escritos, r.steamAbierto ? r.pendientes : 0, r.storesWritten, r.storesPending, r.error.empty() ? "" : " · ", r.error.c_str());
@@ -11016,6 +11809,28 @@ static int cmdServe(int argc, char **argv) {
     knownDisplays = pantallas::lista();
     displayScanAt = now;
     return true;
+  };
+  /* (3.5.10) who holds each 3D monitor's lens board (lens_owner.h). No 3D session starts on a monitor whose board is not
+     Linux's (the last reading); a running one closes and Full 3D yields once it stays away (the stable state); a card says
+     why, and when it is back everything goes on. Off with SPATIALHUB_LENS_GATE=0, and for viewers told `--no-lens` */
+  lensowner::Tracker lensTracker;
+  const bool lensGate = [] {
+    const char *extra = std::getenv("ODYSSEYVK_SERVE_VIEWER_ARGS");
+    return lensowner::gateEnabled() && !(extra && std::strstr(extra, "--no-lens"));
+  }();
+  std::string lensClosedUuid;   /* the window whose session closed because the board left: offered again when it is back */
+  auto lensHeldElsewhere = [&](const std::string &output, double now, bool stable) {
+    if (!lensGate) return false;
+    const std::string board = pantallas::monitorOf(output, knownDisplays)->lens.text();
+    lensTracker.refresh(board, now);
+    return !lensowner::weaveAllowed(stable ? lensTracker.stable(board) : lensTracker.latest(board).state);
+  };
+  g_guestOfUuid = [&wm](const std::string &uuid, guestwin::GameSelection &profile) {
+    WindowInfo w{};
+    if (!wm.find(uuid, w)) return guestwin::Kind::None;
+    const auto kind = guestwin::kindOfWindow(w.appId, w.pid);
+    if (kind != guestwin::Kind::None) profile = guestwin::selection(w.appId, w.pid);
+    return kind;
   };
   auto refreshDisplayTargets = [&](double now, bool desktopActive) {
     const bool scan = (cfg.full3d || desktopActive || watchLaunchDisplays || !cfg.gameDisplayIdentity.empty()) &&
@@ -11127,20 +11942,37 @@ static int cmdServe(int argc, char **argv) {
   Bandeja bandeja;
   double bandejaIntento = -100.0;
   std::function<void()> lookAtVideosAgain;   /* further down: it needs to know what a game is */
+  // The launch card and controller menu resolve the same library entry,
+  // including the process inside Gamescope and virtual game presets.
+  auto libraryId = [](const WindowInfo &game) {
+    if (guestwin::isGuestWindow(game.appId, game.pid))
+      return guestwin::selection(game.appId, game.pid).gamePreset();
+    std::string id = stores::gameIdOfProcess(game.pid);
+    long inner = 0;
+    if (id.empty() && strLower(game.appId) == "gamescope") {
+      inner = ajenas::juegoDeLaVentana(game.pid);
+      if (inner != game.pid) id = stores::gameIdOfProcess(inner);
+    }
+    return id.empty() ? handover::steamIdOf(game.appId, game.pid, inner) : id;
+  };
+  const auto launchConsole = [&](const std::string &output, pad::Family family) {
+    const pid_t child = ::fork();
+    if (child == 0) {
+      ::setsid();
+      std::vector<std::string> args{"--console", "--if-idle", "--pad-layout", pad::familyName(family)};
+      if (!output.empty()) args.insert(args.end(), {"--output", output});
+      execPanelDeAjustes(args);
+      ::_exit(127);
+    }
+    if (child > 0) g_panelsOpened.push_back(child);
+    else std::perror("[console] Could not open the panel");
+  };
   auto abrirPanel = [&](bool juegos, const char *como, bool fromPad = false, const std::string &output = {},
                         bool effects = false, bool video = false, bool circular = false, bool placement = false,
-                        const std::string &guideWindow = {}, bool videoGuide = false) {
+                        const std::string &guideWindow = {}, bool videoGuide = false, bool vmGuide = false, pad::Family family = pad::Family::Xbox) {
     std::string gameProfile;
     WindowInfo game;
-    if (fromPad && juegos && wm.find(guideWindow, game)) {
-      gameProfile = stores::gameIdOfProcess(game.pid);
-      long inner = 0;
-      if (gameProfile.empty() && strLower(game.appId) == "gamescope") {
-        inner = ajenas::juegoDeLaVentana(game.pid);
-        if (inner != game.pid) gameProfile = stores::gameIdOfProcess(inner);
-      }
-      if (gameProfile.empty()) gameProfile = handover::steamIdOf(game.appId, game.pid, inner);
-    }
+    if (fromPad && juegos && wm.find(guideWindow, game)) gameProfile = libraryId(game);
     const pid_t p = ::fork();
     if (p == 0) {
       ::setsid();
@@ -11150,7 +11982,7 @@ static int cmdServe(int argc, char **argv) {
          as the task bar's entry does) */
       if (args.empty() && (std::strcmp(como, "menu") == 0 || std::strcmp(como, "shortcut") == 0)) args.push_back("--show");
       if (fromPad) {
-        args.push_back("--pad");
+        args.insert(args.end(), {"--pad", "--pad-layout", pad::familyName(family)});
         if (!juegos && !effects) args.insert(args.end(), {"--tab", "0"});
         if (!guideWindow.empty()) {
           args.insert(args.end(), {"--guide-window", guideWindow});
@@ -11174,6 +12006,7 @@ static int cmdServe(int argc, char **argv) {
             args.push_back("--circular-fps-on");
         }
         if (juegos) args.push_back("--circular-game");
+        if (juegos && vmGuide) args.push_back("--circular-vm-guide");   /* (3.6.2) the wheel offers Windows' Xbox button */
       }
       if (!output.empty()) args.insert(args.end(), {"--output", output});
       execPanelDeAjustes(args);
@@ -11369,6 +12202,7 @@ static int cmdServe(int argc, char **argv) {
   Mpris navegador;               /* MPRIS player of the browser's window, if there is one */
   bool navegadorAbierto = false; /* we already tried to open the bus in this session */
   bool navegadorAvisado = false; /* the "there is no MPRIS player" notice goes only once */
+  videopause::Report browserPause;
   std::string estadoNavegador;   /* last state the browser told us ("Playing", "Paused"...) */
   double paradoDesde = 0.0;      /* when it started saying "Parado" (0 = it is not saying it) */
   // Keep ownership of stack changes across service restarts until KWin reports that they were restored.
@@ -11426,9 +12260,13 @@ static int cmdServe(int argc, char **argv) {
   bool desk = false;
   std::string returningVideo;   /* ignore the outgoing browser briefly while KWin clears its fullscreen state */
   bool panelHeldForFull3D = false;
+  uipresentation::Watch presentation;
+  bool presentingUi = false;
   double deskAt = 0.0, deskWait = 2.0;   /* not before; and how long after one that did not last */
   std::string deskScreen;                /* where it is */
   bool deskEnding = false;               /* it has been told to leave */
+  desktopprogress::Recovery smokeRecovery;
+  bool smokeClosing = false;
   double deskEndingAt = 0.0;             /* when it was told (or told again) */
   bool deskWaits = false;                /* it has already been said why it does not come out */
   ajuste::Lector lectorOrden;       /* the adjustment file, looked at only when it changes */
@@ -11441,8 +12279,50 @@ static int cmdServe(int argc, char **argv) {
       if (cx >= s.x && cx < s.x + s.w && cy >= s.y && cy < s.y + s.h) return s.name;
     return std::string();
   };
+  // One introduction per game window. The prompt can turn into a viewer
+  // or be dismissed without opening 3D. Neither action starts a second card.
+  struct IntroJob {
+    std::string uuid, output;
+    std::atomic<bool> cancelled{false};
+    std::future<void> task;
+    ~IntroJob() { cancelled = true; if (task.valid()) task.wait(); }
+  } introJob;
+  std::set<std::string> introduced;
+  auto introduceGame = [&](const WindowInfo &game, const std::string &screen) {
+    if (dry || game.uuid.empty() || screen.empty() || !game.mapped || game.minimized() ||
+        introduced.count(game.uuid) || !hayTarjeta) return;
+    if (introJob.task.valid() && introJob.task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      if (introJob.uuid != game.uuid) introJob.cancelled = true;
+      return;
+    }
+    const bool guest = guestwin::isGuestWindow(game.appId, game.pid);
+    if (!guest && !priorityGame(game)) return;
+    const auto id = libraryId(game);
+    if (guest && id.empty()) return;
+    introduced.insert(game.uuid);
+    const auto settings = prefs::leer();
+    if (!settings.gameIntro) return;
+    const bool animate = settings.animaciones && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES");
+    const bool track = cfg.rastreo && !g_sesionSin3D;
+    introJob.cancelled = false;
+    introJob.uuid = game.uuid;
+    introJob.output = screen;
+    const auto started = std::chrono::steady_clock::now();
+    // Cover decoding and all Wayland waits stay off the service and render loops.
+    introJob.task = std::async(std::launch::async, [id, title = game.title, screen, animate, track, started, &introJob]() mutable {
+      gameintro::Cover art;
+      if (!id.empty() && id != "*") {
+        const auto games = stores::isOther(id) ? prefs::allGames(false) : prefs::juegosSteam(false);
+        for (const auto &entry : games)
+          if (entry.id == id && !entry.nombre.empty()) { title = entry.nombre; break; }
+        if (!introJob.cancelled) prefs::coverWhole(id, art.rgba, art.w, art.h, title);
+      }
+      if (introJob.cancelled || title.empty() || std::chrono::steady_clock::now()-started > std::chrono::seconds(3)) return;
+      Overlay::showGameIntro(screen, art, title, animate, track, introJob.cancelled);
+    });
+  };
   auto finishVideo = [&](bool returningToDesktop) {
-    bool tryHandoff = returningToDesktop && cfg.full3d && !g_sesionSin3D && !viewerOverGame && viewerPanelChannel.get() >= 0;
+    bool tryHandoff = returningToDesktop && cfg.full3d && !presentingUi && !g_sesionSin3D && !viewerOverGame && viewerPanelChannel.get() >= 0;
     if (tryHandoff && full3dDisplay) {
       for (const WindowInfo &window : wm.windows()) {
         if (window.pid != static_cast<uint32_t>(hijo) || !window.mapped) continue;
@@ -11536,10 +12416,22 @@ static int cmdServe(int argc, char **argv) {
   std::string launchingWindow, placedLaunchWindow, placedLaunchOutput;
   double launchPriorityUntil = 0.0;
   double launchPlacedAt = 0.0;
+  std::map<std::string, guestwin::FollowWindow> guestWindows;
+  auto applyGuestState = [&](const WindowInfo &w, guestwin::FollowWindow &state, guestwin::FollowWindow::Action action) {
+    using Action = guestwin::FollowWindow::Action;
+    if (action == Action::Unconfirmed) {
+      std::fprintf(stderr, "[serve] VirtualHub could not confirm the end of fullscreen for %s\n", w.uuid.c_str());
+    } else if (action == Action::Enter || action == Action::Leave) {
+      const bool enter = action == Action::Enter;
+      if (!wm.setState(w.uuid, WindowInfo::Fullscreen, enter) && enter) state.requested = false;
+    }
+  };
+  double nextGuestPoll = -1.0;
   auto fullscreenCandidate = [&](WindowInfo &out, double now) {
     int best = -1;
     for (const WindowInfo &w : wm.windows()) {
       if (!w.usable() || w.uuid == launchingWindow || preguntadas.count(w.uuid) || ignoredApp(w, cfg.ignore)) continue;
+      if (const auto it = guestWindows.find(w.uuid); it != guestWindows.end() && it->second.profile.waiting()) continue;
       const bool placed = w.uuid == placedLaunchWindow;
       const std::string output = placed || !gameOutputPreference.empty() ? outputOf(w) : std::string();
       const bool selected = !gameOutputPreference.empty() && output == gameOutputPreference && priorityGame(w);
@@ -11872,15 +12764,23 @@ static int cmdServe(int argc, char **argv) {
   AtajosGlobales deskKey;   /* (v1.72) the settings' shortcut on the desktop (further down) */
   double deskTried = -100.0;
   PadOutputWatch padOutput;
+  // The XDG login hook and service may start in either order. A restart alone
+  // cannot request Console. Limit file checks to the initial startup interval.
+  consolestart::LoginWindow loginRequest(!dry && !unaVez && consoleAtLogin() ? consolestart::requestPath() : "");
   PadDesk padDesk;
   PadGameFocus padGameFocus;
+  /* (3.6.2) vm-device-bridge (vm_device_bridge.h): told what the hub does; while it has the VM ready, the VM's window
+     counts as the game in front. Without the bridge every call is a quiet no-op */
+  vmbridge::Link vmBridge;
   PadWindowOverlay padWindow;
   DeskAccent windowAccent;
   pid_t placementLauncher = -1;
   std::string placementTarget;
   double placementUntil = 0.0;
   bool saverActivityChanged = true;
-  wallpaper::Activity gameActivity;
+  wallpaper::Activity backgroundActivity;
+  bool desktopSuspended = false;
+  std::optional<std::string> suspendedPreview;
   std::atomic<bool> gameOnScreen{false};   /* (3.0.2) for PluginUpdateRestart, from the backgrounds' look at the windows */
   PluginUpdateRestart pluginRestart;
   std::vector<std::string> pluginIds;   /* (3.0.8) the updates it acts on */
@@ -11921,11 +12821,19 @@ static int cmdServe(int argc, char **argv) {
           if (!present.count(it->first)) it = wallpaperGameWindows.erase(it);
           else ++it;
         }
-        gameActivity.set(visibleGame);
         gameOnScreen = visibleGame;
         std::lock_guard<std::mutex> lock(ownLock);
         busyOutputs.swap(fullscreenOutputs);
         gamePlaying = visibleGame;
+      }
+      const bool suspend = wallpaper::pauseBackgrounds(gameOnScreen.load(), hijo > 0, desk, forzado);
+      backgroundActivity.set(suspend);
+      if (desktopSuspended != suspend) {
+        desktopSuspended = suspend;
+        keeper.suspend(suspend);
+        if (suspend) desktopBeams.suspendOutput({});
+        std::printf("[serve] desktop background work %s (game or video)\n", suspend ? "suspended" : "resumed");
+        std::fflush(stdout);
       }
       {
         std::lock_guard<std::mutex> g(ownLock);
@@ -11962,6 +12870,19 @@ static int cmdServe(int argc, char **argv) {
         });
   if (!dry) addPluginServices(children, [&] { return hijo > 0; });
   if (!dry) importDlssFromDownloads();   /* (2.8.0) the user's nvngx_dlssnr.dll in Downloads, extracted once (dlss_import.h) */
+  /* (3.5.12) on a CPU with two L3 sizes, serve moves our helpers off the game's CCD while a game is played and gives them back
+     after (cpu_placement.h); first what an earlier serve left placed */
+  std::unique_ptr<cpuplace::Controller> cpuPlacement;
+  if (!dry) {
+    if (cpuplace::Topology cpus = cpuplace::readTopology(); cpus.split()) {
+      cpuPlacement = std::make_unique<cpuplace::Controller>(cpuplace::systemOs(), std::move(cpus));
+      const auto conf = ajuste::leerServeConf();
+      if (const auto it = conf.find("cpu_vm_action"); it != conf.end()) cpuPlacement->setVmAction(strTrim(it->second));
+      cpuPlacement->begin();
+    }
+  }
+  storesync::Schedule librarySchedule;
+  double cpuLooked = -100.0;
   while (!g_stopServe) {
     if (hayTarjeta) {
       /* two open Wayland connections: neither can block the other; (v1.75) nor does the shortcut wait for them */
@@ -12014,6 +12935,9 @@ static int cmdServe(int argc, char **argv) {
       now = (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
     }
     refreshDisplayTargets(now, desk);
+    if (!dry && !unaVez && librarySchedule.checkAccounts(now) && pluginupdates::online())
+      accounts::startDueRefresh();
+    if (cpuPlacement && now - cpuLooked >= cpuplace::kStep) cpuLooked = now, cpuPlacement->step(now);
     if (restoringStack && now - stackRestoredAt >= 0.25) {
       stackRestoredAt = now;
       wm.settle(8, 3);
@@ -12068,9 +12992,15 @@ static int cmdServe(int argc, char **argv) {
           else if (!covered) abrirPanel(false, "shortcut");
         }
     }
-    if (!dry) desktopBeams.step(now, wm, hijo, desk ? deskScreen : sesionSalida);
+    if (!dry && !desktopSuspended) desktopBeams.step(now, wm, hijo, desk ? deskScreen : sesionSalida);
     {
-      const bool desktopPreviewAvailable = !dry && (hijo <= 0 || desk);
+      const bool desktopPreviewAvailable = !dry && !desktopSuspended && (hijo <= 0 || desk);
+      if (!desktopPreviewAvailable && depthPreview.visible() && !suspendedPreview)
+        suspendedPreview = depthPreview.requestedOutput().empty() ? depthPreview.displayedOutput() : depthPreview.requestedOutput();
+      if (desktopPreviewAvailable && suspendedPreview) {
+        depthPreview.set(*suspendedPreview, true);
+        suspendedPreview.reset();
+      }
       const bool shortcutsEnabled = cfg.atajosGlobales != "no" && cfg.atajosGlobales != "0";
       const bool wanted = desktopPreviewAvailable && shortcutsEnabled;
       if (!wanted) {
@@ -12183,7 +13113,7 @@ static int cmdServe(int argc, char **argv) {
           depthPreview.toggle();
         }
       }
-      if (padDesk.closeDepth.exchange(false)) depthPreview.hide();
+      if (padDesk.closeDepth.exchange(false)) suspendedPreview.reset(), depthPreview.hide();
       const std::string &requested = depthPreview.requestedOutput();
       if (!desktopPreviewAvailable || (hijo > 0 && (requested.empty() || requested == deskScreen))) depthPreview.hide();
       if (depthPreview.visible()) {
@@ -12214,7 +13144,7 @@ static int cmdServe(int argc, char **argv) {
     }
     // The service owns the main hub on the desktop and in managed 2D playback.
     {
-      static double looked = -100.0, panelSeen = -100.0;
+      static double looked = -100.0, launchingUntil = -100.0;
       static bool wanted = false, mouseWanted = true, steamGuide = false;
       static int keyboardWas = -2;
       static const bool kwinDesktop = [] {   /* the keyboard is KWin's input method: in KDE only */
@@ -12230,6 +13160,8 @@ static int cmdServe(int argc, char **argv) {
         mouseWanted = mr == conf.end() || mr->second != "no";
         const auto guide = conf.find("guia_a_steam");
         steamGuide = guide != conf.end() && guide->second == "si";
+        if (wanted && !steamGuide && integ::steamAbierto())
+          steamGuide = !integ::steamGuidePending("no").empty();
         /* (2.0) the on-screen keyboard is KWin's input method (teclado.h): by itself if KWin has none (`teclado_mando` missing), replacing
            the one it has if chosen in Ajustes (`si`), out with `no` or without the controller. Looked at when it changes and on starting
            (an update may have moved the binary: its .desktop follows it); in KDE only, and not in a dry run */
@@ -12261,26 +13193,50 @@ static int cmdServe(int argc, char **argv) {
       }
       /* (3.1.2) a hub hidden by its task bar entry is not open: the controller's guide still opens one (which replaces it) */
       const bool panelOpen = open > 1 && hubidentity::ownsProcess(open) && !ajuste::panelHidden(open);
-      if (panelOpen) panelSeen = now;
+      // Guard only the fork-to-map interval. Once mapped, the panel
+      // owns Guide until it closes, including the release that closed it.
+      if (panelOpen) launchingUntil = now;
+      const bool panelReady = !panelOpen && now >= launchingUntil;
       padDesk.start();
       padDesk.listen = listen;
       const bool managedVideo = hijo > 0 && !desk && !forzado && !viewerOverGame;
       const bool flatPlayback = managedVideo && viewerUsesMainHub;
       const bool mainHubGuide = hijo <= 0 || desk || flatPlayback;
-      padDesk.wheelGuide = mainHubGuide && !steamGuide && !panelOpen && now - panelSeen > 1.0;
-      const WindowInfo activeWindow = listen && !panelOpen ? padActiveWindow(wm) : WindowInfo{};
-      const bool focusedGame = padGameFocus.matches(activeWindow);
+      bool login = loginRequest.poll(now) && consoleAtLogin();
+      const bool acceptGuide = listen && mainHubGuide && !steamGuide && panelReady;
+      padDesk.wheelGuide = acceptGuide;
+      const WindowInfo activeWindow = (listen || login) && !panelOpen ? padActiveWindow(wm) : WindowInfo{};
+      /* (3.6.2) a Guesthouse window whose pads go to Windows through vm-device-bridge is a game for the pad: no desktop
+         mouse over it, and Guide opens the game's wheel, which offers Windows' Xbox button. Not a priority game: nothing
+         else changes for it. While the bridge forwards (vm_pad = always, or our viewer showing the VM) the pads are
+         Windows', so they are never also the desktop's mouse */
+      const bool vmFront = vmBridge.vmInFront(activeWindow.appId, activeWindow.pid);
+      const bool vmPads = vmBridge.padsInVm();
+      guestwin::setBridgeForwarding(vmPads);   /* the vm class's controller hook follows the bridge (guest_window.h) */
+      const bool focusedGame = padGameFocus.matches(activeWindow) || vmFront;
       const bool gameInFront = mainHubGuide && focusedGame;
       WindowInfo capturedGame;
       const bool gameSession = hijo > 0 && !desk && viewerOverGame;
       const bool gameViewerFocused = gameSession && activeWindow.pid == (uint32_t)hijo &&
                                      wm.find(hijoUuid, capturedGame) && capturedGame.mapped && !capturedGame.minimized();
+      /* (3.5.10) while the VM bridge forwards the controller and a VM's window is in front, it is the machine's
+         (guest_window.h); with no bridge this is always false */
       const bool busy = focusedGame || (gameSession && activeWindow.uuid == hijoUuid && !hijoUuid.empty()) ||
-                        gameViewerFocused || padBigPicture(activeWindow);
+                        gameViewerFocused || padBigPicture(activeWindow) ||
+                        guestwin::padGoesToGuest(activeWindow.appId, (long)activeWindow.pid);
       const std::string activeOutput = !activeWindow.uuid.empty() ? outputOf(activeWindow) : std::string{};
       WindowInfo mediaWindow;
       bool viewerHandlesBack = false;
-      if (listen && !busy && !panelOpen && !gameInFront) {
+      {
+        /* (3.6.2) what vm-device-bridge needs from the hub: the panel or a grab of the service's own (they own the pads, so
+           Windows gets them released) and our viewer showing the VM */
+        vmbridge::HubState vmHub;
+        vmHub.panelOpen = panelOpen || padDesk.holdsPads;
+        if (gameViewerFocused && vmBridge.showsVm(capturedGame.appId, capturedGame.pid))
+          vmHub.viewerMachine = vmBridge.status().machine;
+        vmBridge.step(now, vmHub);
+      }
+      if (listen && !busy && !vmPads && !panelOpen && !gameInFront) {
         if (managedVideo && !cerrandoSesion && wm.find(hijoUuid, mediaWindow)) {
           const bool focused = activeWindow.uuid == hijoUuid || activeWindow.pid == (uint32_t)hijo || activeWindow.uuid.empty();
           viewerHandlesBack = focused && mediaWindow.usable();
@@ -12299,14 +13255,20 @@ static int cmdServe(int argc, char **argv) {
       }
       padDesk.setGameGuideWindow(gameInFront ? activeWindow.uuid : std::string{});
       padDesk.gameInput = gameInFront;
-      padDesk.mouse = listen && mouseWanted && !busy && !panelOpen;
-      padDesk.depthInputAllowed = listen && !busy && !panelOpen;
+      padDesk.mouse = listen && mouseWanted && !busy && !vmPads && !panelOpen;
+      padDesk.depthInputAllowed = listen && !busy && !vmPads && !panelOpen;
       padDesk.applyWindowSize(wm, activeWindow, padDesk.mouse && !managedVideo && !gameInFront);
-      const bool guideTapped = padDesk.guide.exchange(0) > 0;
+      const bool desktopReady = (hijo <= 0 || desk) && !busy && !gameOnScreen && !vmPads && !panelOpen &&
+                                !padDesk.video && !depthPreview.visible() && !cerrandoSesion && !deskEnding &&
+                                !padDesk.placingWindow && !padDesk.kbShown && panelReady;
+      padDesk.consoleAllowed = desktopReady && acceptGuide;
+      const auto gesture = padDesk.guide.exchange(consoleinput::GuideAction::None);
+      const bool guideTapped = acceptGuide && gesture == consoleinput::GuideAction::Launcher;
+      const bool guideHeld = acceptGuide && desktopReady && gesture == consoleinput::GuideAction::Console;
       const bool effectsTapped = padDesk.effects.exchange(0) > 0;
       const bool pointerGuide = !gameSession && !gameInFront && !panelOpen && !viewerHandlesBack && videoOutput.empty();
       const std::string &pointerOutput = padOutput.step(now, listen && pointerGuide &&
-          ((padDesk.controlsActive && now - padDesk.lastPad.load() < 45.0) || guideTapped || effectsTapped));
+          ((padDesk.controlsActive && now - padDesk.lastPad.load() < 45.0) || guideTapped || guideHeld || effectsTapped));
       const auto outputs = wm.outputs();
       const auto pointed = std::find_if(outputs.begin(), outputs.end(), [&](const auto &output) {
         return pointerGuide && !pointerOutput.empty() && output.name == pointerOutput;
@@ -12351,7 +13313,19 @@ static int cmdServe(int argc, char **argv) {
                      typingShade, placementAllowed, requestPlacement, now, accent);
       if (requestPlacement && padDesk.placingWindow) placementUntil = 0.0;
       gameGuide.show(gameGuideView, controllerScreen, padHints.color.tone);
-      if ((guideTapped || effectsTapped) && mainHubGuide && !panelOpen && now - panelSeen > 1.0) {
+      // A login request is consumed even if a game, video, VM or another
+      // foreground task has priority. Never retry later and steal focus.
+      if (login) {
+        const auto app = strLower(activeWindow.appId);
+        login = desktopReady && !padVideoWindow(activeWindow) && !outputs.empty() &&
+                (activeWindow.uuid.empty() || app == "plasmashell" || app == "org.kde.plasmashell" || hubidentity::isAppId(app));
+      }
+      if ((guideHeld || login) && !effectsTapped && !guideTapped) {
+        padHints.handOffGuide(now);
+        launchConsole(guideHeld ? deskGuideScreen : cfg.pantalla, padDesk.family.load());
+        launchingUntil = now + 1.0;
+        padDesk.wheelGuide = padDesk.consoleAllowed = false;
+      } else if ((guideTapped || effectsTapped) && mainHubGuide && panelReady) {
         const bool circular = guideTapped && !effectsTapped;
         const std::string output = gameInFront && !activeOutput.empty() ? activeOutput : guideScreen;
         const bool placement = circular && windowSurface && padDesk.mouse && padCanPlaceWindow(activeWindow);
@@ -12359,17 +13333,70 @@ static int cmdServe(int argc, char **argv) {
         const bool videoControls = !gameInFront && (flatPlayback || (effectsTapped && !guideVideoWindow.empty()));
         const pid_t opened = abrirPanel(gameInFront, effectsTapped ? "Effects button" : "central button",
                                         true, output, effectsTapped, videoControls, circular, placement,
-                                        gameInFront ? activeWindow.uuid : guideVideoWindow, !gameInFront && !guideVideoWindow.empty());
+                                        gameInFront ? activeWindow.uuid : guideVideoWindow, !gameInFront && !guideVideoWindow.empty(),
+                                        gameInFront && vmFront, padDesk.family.load());
         if (placement && opened > 0) {
           placementLauncher = opened;
           placementTarget = activeWindow.uuid;
         }
-        panelSeen = now;
+        if (opened > 0) launchingUntil = now + 1.0;
         padDesk.wheelGuide = false;
       }
     }
 
+    // A single Guesthouse surface can change content without a KWin
+    // fullscreen transition. Read only local leases, outside the frame loop.
+    if (!dry && now >= nextGuestPoll) {
+      nextGuestPoll = now + 0.2;
+      std::set<std::string> live;
+      for (const auto &w : wm.windows()) {
+        if (!w.mapped || w.uuid.empty() || !guestwin::isGuestWindow(w.appId, w.pid)) continue;
+        live.insert(w.uuid);
+        auto &state = guestWindows[w.uuid];
+        const auto next = guestwin::selection(w.appId, w.pid);
+        const bool changed = !state.profile.sameProfile(next);
+        const bool wasSelected = state.profile.selected();
+        const bool mayEnter = w.active() && !w.minimized() && !ignoredApp(w, cfg.ignore) &&
+                              !appStaysIn2D(cfg, strLower(w.appId)) && !forzado && !gameMove.busy() &&
+                              (hijo < 0 || desk || hijoUuid == w.uuid);
+        const auto action = state.update(next, w.fullscreen(), mayEnter);
+        applyGuestState(w, state, action);
+        if (!changed) continue;
+        if (tarjetaUuid == w.uuid && hayTarjeta) {
+          ov->hideAsk();
+          ov->takeAction();
+          tarjetaUuid.clear();
+          tarjetaApp.clear();
+        }
+        if (!avisoId.empty() && avisoUuid == w.uuid) {
+          nt.remove(avisoId);
+          idUuid.erase(avisoId);
+          avisoId.clear();
+        }
+        // Do not restart a generic viewer over a desktop after sign-out.
+        if (wasSelected && !next.selected()) preguntadas.insert(w.uuid);
+        else preguntadas.erase(w.uuid);
+        if (hijo > 0 && !desk && !forzado && !cerrandoSesion && hijoUuid == w.uuid) {
+          if (next.selected()) reofrecerUuid = w.uuid;
+          salioDePantallaCompleta = cerrandoSesion = true;
+          ::kill(hijo, SIGTERM);
+        }
+      }
+      for (auto it = guestWindows.begin(); it != guestWindows.end();)
+        it = live.count(it->first) ? std::next(it) : guestWindows.erase(it);
+    }
+
     if (hijo > 0) {
+      /* (3.5.10) the lens board left Linux during a 3D session (passed to a virtual machine, unplugged): it closes, and that
+         window is offered again when the board is back */
+      if (!dry && !desk && !g_sesionSin3D && !cerrandoSesion && lensHeldElsewhere(sesionSalida, now, true)) {
+        std::printf("[serve] the lens board of %s is no longer Linux's: closing the 3D session\n",
+                    sesionSalida.empty() ? "the 3D monitor" : sesionSalida.c_str());
+        std::fflush(stdout);
+        lensClosedUuid = hijoUuid;
+        salioDePantallaCompleta = cerrandoSesion = true;
+        ::kill(hijo, SIGTERM);
+      }
       if (!dry && !desk && !forzado && !cerrandoSesion && (!gameOutputPreference.empty() || !placedLaunchWindow.empty())) {
         for (const WindowInfo &w : wm.windows()) {
           if (w.uuid == hijoUuid || !w.active() || !w.usable() || !priorityGame(w)) continue;
@@ -12424,6 +13451,7 @@ static int cmdServe(int argc, char **argv) {
             fueraVideoDesde = paradoDesde = 0.0;
             navegadorAbierto = navegadorAvisado = false;
             estadoNavegador.clear();
+            browserPause = {};
             focoJuegoDicho = videoFocusDone = false;
             hijoDesde = now;
             std::printf("[full3d] continuing in the same viewer on %s (PID %ld)\n", deskScreen.c_str(), (long)hijo);
@@ -12431,25 +13459,64 @@ static int cmdServe(int argc, char **argv) {
           }
         }
       }
+      // Only this service's unreaped desktop child can receive a signal.
+      // Games, video playback and independent applications are never targets.
+      if (desk && (!deskEnding || smokeClosing)) {
+        const bool wasReporting = smokeDesktop.last >= 0;
+        const auto action = smokeDesktop.poll(desktopProgressChannel.get(),now,true);
+        if (!wasReporting && !smokeClosing && smokeDesktop.last >= 0) {
+          std::printf("[smoke] Full 3D loop responsive%s (PID %ld)\n",
+                      smokeRecovery.pending ? " after recovery" : "", (long)hijo);
+          std::fflush(stdout);
+          smokeRecovery.pending = false;
+        }
+        if (action == desktopprogress::Action::Stop) {
+          std::fprintf(stderr, "[smoke] Full 3D loop stalled for 5 s, stopping viewer (PID %ld)\n", (long)hijo);
+          smokeClosing = deskEnding = true;
+          deskEndingAt = now;
+          ::kill(hijo, SIGTERM);
+        } else if (action == desktopprogress::Action::Force && smokeClosing) {
+          std::fprintf(stderr, "[smoke] Full 3D viewer still blocked, releasing desktop (PID %ld)\n", (long)hijo);
+          ::kill(hijo, SIGKILL);
+        }
+      }
       int st = 0;
       pid_t r = ::waitpid(hijo, &st, WNOHANG);
       if (r == hijo) {
+        desktopProgressChannel.reset();
+        smokeDesktop = {};
         const bool eraForzada = forzado;   /* the desktop's one was removed on purpose */
         forzado = false;
+        /* (3.5.10) the viewer refused or left because the lens board is not Linux's (session.h): not a crash */
+        const bool lensExit = WIFEXITED(st) && WEXITSTATUS(st) == kLensAway;
+        if (lensExit) {
+          std::printf("[serve] the viewer left because the lens board is not Linux's: not counted as a crash\n");
+          std::fflush(stdout);
+        }
         if (desk) {
           returningVideo.clear();
           if (!deskScreen.empty()) std::thread([c = deskScreen] { wallpaper::depth(c, false); }).detach();   /* in case it fell: the wallpaper, in 2D again */
           desk = deskEnding = false;
           const bool takeoverFailed = WIFEXITED(st) && WEXITSTATUS(st) == kPanelTakeoverFailed;
-          if (!takeoverFailed)
+          /* (3.5.10) with the board away the gate holds Full 3D until it is back: its wait is not doubled. Only when sysfs
+             still says the board is Linux's (its port did not open) does it back off as before, so the card does not repeat */
+          const bool lensHeld = lensExit && lensHeldElsewhere(deskScreen, now, false);
+          if (!takeoverFailed && !lensHeld)
             deskWait = now - hijoDesde >= 20.0 ? 2.0 : std::min(120.0, deskWait * 2.0);
           const bool cleanExit = WIFEXITED(st) && WEXITSTATUS(st) == 0;
-          deskAt = now + (cleanExit || takeoverFailed ? 0.5 : deskWait);
+          deskAt = now + (cleanExit || takeoverFailed ? 0.5 : lensHeld ? 2.0 : deskWait);
+          if (smokeClosing) {
+            smokeClosing = false;
+            deskAt = now + smokeRecovery.delay(now);
+            std::fprintf(stderr, "[smoke] Full 3D viewer ended, rechecking desktop in %.0f s\n", deskAt-now);
+          }
         }
         WindowInfo outgoingGame{};
         const bool gameClosed = viewerOverGame && !eraForzada && WIFEXITED(st) && WEXITSTATUS(st) == 0 &&
                                 !hijoUuid.empty() && (!wm.find(hijoUuid, outgoingGame) || !outgoingGame.mapped);
-        const bool porElUsuario = salioDePantallaCompleta || gameClosed;
+        /* (3.5.10) a window session refused for the lens: offered again when the board is back (the tracker's change) */
+        if (lensExit && !hijoUuid.empty()) lensClosedUuid = hijoUuid;
+        const bool porElUsuario = salioDePantallaCompleta || gameClosed || lensExit;
         salioDePantallaCompleta = false;
         /* (v1.18) ShaderHub's one that left on its own (the pill's cross, its shortcut, or us when the window left full
            screen): it is not a crash. It counted as one: two crosses in a row and one minute without a pill (Rodolfo's log,
@@ -12535,6 +13602,7 @@ static int cmdServe(int argc, char **argv) {
         otrosAvisado = false;
         firmaVideo.clear();
         estadoNavegador.clear();
+        browserPause = {};
         paradoDesde = 0.0;
         navegadorAbierto = false;
         navegadorAvisado = false;
@@ -12700,6 +13768,15 @@ static int cmdServe(int argc, char **argv) {
       }
     }
 
+    if (!introduced.empty()) {
+      WindowInfo current{};
+      for (auto it = introduced.begin(); it != introduced.end();) {
+        if (!wm.find(*it,current)) it = introduced.erase(it);
+        else ++it;
+      }
+      if (!introJob.cancelled && (!wm.find(introJob.uuid,current) || !current.mapped || current.minimized() ||
+          outputOf(current) != introJob.output)) introJob.cancelled = true;
+    }
     children.tick(now);   /* (2.8.0) the screen savers' keeper and plugins' services (service_children.h) */
 
     /* (2.0) KDE's side of Full 3D mode (full3d_kde.h): «Slide back» and the animation speed while it is on, given back when it is turned off
@@ -12723,6 +13800,7 @@ static int cmdServe(int argc, char **argv) {
       else if (act == PluginUpdateRestart::Act::Waits) pluginupdates::markDue(pluginIds, 0, hijo > 0 && pluginupdates::dueOnlyFor((long)hijo) ? "viewer" : "game");
     }
     /* (2.0) Full 3D mode. What it needs of the desktop is looked at once; the monitor and the games, all the time */
+    presentingUi = !dry && presentation.active(now);
     if (!dry && (cfg.full3d || desk)) {
       static const bool possible = entorno::full3d(entorno::mira());
       const desk3d::Display display = full3dDisplay.value_or(desk3d::Display{});
@@ -12765,7 +13843,9 @@ static int cmdServe(int argc, char **argv) {
           takingScreen = w;
       }
       const bool ambiguous = !screen.empty() && pantallas::ambiguousLens(screen, knownDisplays);
-      const bool desktopAvailable = cfg.full3d && possible && !screen.empty() && !ambiguous;
+      /* (3.5.10) its lens board not Linux's: Full 3D yields that monitor (once it stays away) and comes back with it */
+      const bool lensAway = !screen.empty() && lensHeldElsewhere(screen, now, desk && hijo > 0);
+      const bool desktopAvailable = cfg.full3d && !presentingUi && possible && !screen.empty() && !ambiguous && !lensAway;
       const bool wanted = desktopAvailable && takingScreen.uuid.empty();
       const bool desktopMoved = desk && desktopAvailable && screen != deskScreen;
       // Gamescope can replace its startup surface with the game's window. Keep Full 3D through that gap.
@@ -12811,8 +13891,9 @@ static int cmdServe(int argc, char **argv) {
         ::kill(hijo, SIGTERM);
       } else if (desk && hijo > 0 && (!wanted || desktopMoved) && !deskEnding && (!waitingForGame || desktopMoved)) {
         deskEnding = true, deskEndingAt = now;
-        std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : screen.empty() ? "waiting for a 3D monitor" :
-                    ambiguous ? "the 3D monitors cannot be matched to their lenses" : desktopMoved ?
+        std::printf("[full3d] %s\n", !cfg.full3d ? "turned off" : presentingUi ? "yielding for UI presentation" : screen.empty() ? "waiting for a 3D monitor" :
+                    ambiguous ? "the 3D monitors cannot be matched to their lenses" :
+                    lensAway ? "the lens board is not Linux's: Full 3D waits for it" : desktopMoved ?
                     ("moving the desktop to " + screen).c_str() : ("the screen is for " + takingScreen.appId).c_str());
         std::fflush(stdout);
         ::kill(hijo, SIGTERM);
@@ -12834,9 +13915,12 @@ static int cmdServe(int argc, char **argv) {
           std::fflush(stdout);
         }
         deskWaits = false;
-      } else if (cfg.full3d && !desk && !deskWaits && (!possible || screen.empty() || ambiguous)) {
+      } else if (cfg.full3d && !desk && !deskWaits && (!possible || screen.empty() || ambiguous || lensAway)) {
         deskWaits = true;
-        std::printf("[full3d] %s\n", !possible ? "this desktop cannot do it (see spatialhub environment)" : "there is no 3D monitor: it waits");
+        const std::string why = !possible ? std::string("this desktop cannot do it (see spatialhub environment)") :
+                                lensAway && !ambiguous ? "the lens board of " + screen + " is not Linux's: it waits for it" :
+                                std::string("there is no 3D monitor: it waits");
+        std::printf("[full3d] %s\n", why.c_str());
         std::fflush(stdout);
       }
     }
@@ -12928,6 +14012,14 @@ static int cmdServe(int argc, char **argv) {
         }
         hayVisor = true;
       }
+      if (hayVisor && viewerOverGame && !desk && !forzado && !cerrandoSesion && visor.mapped && !visor.minimized() &&
+          !hijoUuid.empty() && !introduced.count(hijoUuid)) {
+        WindowInfo game{};
+        if (wm.find(hijoUuid,game)) {
+          const std::string screen = outputOf(game);
+          if (screen == outputOf(visor)) introduceGame(game,screen);
+        }
+      }
       /* (v1.18) The viewer is born active: when it puts its first frame KWin gives it the focus, and the game, full screen
          and below, is left without it. The viewer gives it back, but it looks every so often from its loop, and Cyberpunk
          was minimised in that gap (MEASURED on 27 Nov: it loses «active» at 18:26:54.65, the viewer gives it back at 55.15
@@ -12981,7 +14073,7 @@ static int cmdServe(int argc, char **argv) {
           nuestra = hubidentity::ownsProcess(pid);
         }
         if (visor.minimized() && !nuestra) {
-          escribirMarcaVentana("oculta", now);   /* the viewer stops drawing while it is hidden */
+          escribirMarcaVentana("oculta", now, browserPause, hijoUuid);   /* the viewer stops drawing while it is hidden */
           if (now - intentoAparecer >= 2.0) {
             intentoAparecer = now;
             std::string e3;
@@ -13017,7 +14109,7 @@ static int cmdServe(int argc, char **argv) {
              whatever is seen now. The hub takes some 2.5 s to decide the closing (so as not to close over a blink), and in
              that gap bands were seen over the desktop: with the hidden mark the viewer stops weaving at once and, if the
              video comes back, we put "visible" again and it goes on as if nothing had happened. */
-          escribirMarcaVentana(fueraVideoDesde > 0.0 ? "oculta" : "visible", now);
+          escribirMarcaVentana(fueraVideoDesde > 0.0 ? "oculta" : "visible", now, browserPause, hijoUuid);
           avisoAparecerHecho = false;
           /* (v1.17) The active full-screen video goes up to KWin's layer of the active ones, above the viewer's «fixed on
              top» (a click on the browser, as the mouse goes through the viewer outside the pill). Until 1.17 the viewer
@@ -13521,6 +14613,7 @@ static int cmdServe(int argc, char **argv) {
         if (navegadorAbierto) {
           bool parado = false;
           const bool leido = navegador.status(&estado, &errM);
+          browserPause.observe(hijoUuid, now, leido && estado == "Paused");
           if (leido && !estado.empty()) {
             parado = (estado == "Stopped");
             if (estado != estadoNavegador) {
@@ -14186,25 +15279,36 @@ static int cmdServe(int argc, char **argv) {
           /* (v1.16) the card's 3D, with a video: the viewer looks by itself at whether it is normal or split, as without a
              card */
           WindowInfo below;
-          const bool overGame = wm.find(avisoUuid, below) ? priorityGame(below) : accionApp.empty() || isGameApp(accionApp);
+          const bool overGame = wm.find(avisoUuid, below) ? (priorityGame(below) || guestwin::gameDepth(below.appId, below.pid)) : accionApp.empty() || isGameApp(accionApp);
           const std::string actualOutput = overGame ? outputOf(below) : std::string();
           const std::string viewerOutput = actualOutput.empty() ? cfg.pantalla : actualOutput;
-          const std::string modoVisor = act == "conv" && !accionApp.empty() && !overGame ? std::string("detectar") : act;
-          desktopBeams.suspendOutput(viewerOutput);
-          hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
-                             false, accionApp.empty() || modoVisor == "detectar" ? std::string() : accionApp + ":" + act,
-                             accionGuardada,   /* with a video the card already remembered it: without the checkbox in the pill */
-                             !accionApp.empty() && !overGame, overGame);
-          if (hijo > 0) sesionSalida = viewerOutput;
-          hijoDesde = now;
-          hijoUuid = avisoUuid;
-          hijoApp = accionApp;   /* (v1.16) before, it was emptied first and was always empty */
-          accionApp.clear();
-          accionGuardada = false;
-          visorEscondidas = 0;
-          std::printf("[serve] lanzando 3D (%s) para %s\n", act.c_str(), hijoUuid.c_str());
-          std::fflush(stdout);
-          if (hijo > 0 && unaVez) break;
+          if (lensHeldElsewhere(viewerOutput, now, false)) {
+            /* (3.5.10) the card was answered after that monitor's lens board left Linux: no 3D session there. The window is
+               offered again when the board is back */
+            std::printf("[serve] the card asked for 3D on %s, whose lens board is not Linux's: no 3D session there\n",
+                        viewerOutput.empty() ? "the 3D monitor" : viewerOutput.c_str());
+            std::fflush(stdout);
+            lensClosedUuid = avisoUuid;
+            accionApp.clear();
+            accionGuardada = false;
+          } else {
+            const std::string modoVisor = act == "conv" && !accionApp.empty() && !overGame ? std::string("detectar") : act;
+            desktopBeams.suspendOutput(viewerOutput);
+            hijo = spawnViewer(exe, avisoUuid, modoVisor, cfg.red, cfg.cada, redActiva, viewerOutput, redOtra, cfg.rastreo, cfg.suavizado, &cfg,
+                               false, accionApp.empty() || modoVisor == "detectar" ? std::string() : accionApp + ":" + act,
+                               accionGuardada,   /* with a video the card already remembered it: without the checkbox in the pill */
+                               !accionApp.empty() && !overGame, overGame);
+            if (hijo > 0) sesionSalida = viewerOutput;
+            hijoDesde = now;
+            hijoUuid = avisoUuid;
+            hijoApp = accionApp;   /* (v1.16) before, it was emptied first and was always empty */
+            accionApp.clear();
+            accionGuardada = false;
+            visorEscondidas = 0;
+            std::printf("[serve] lanzando 3D (%s) para %s\n", act.c_str(), hijoUuid.c_str());
+            std::fflush(stdout);
+            if (hijo > 0 && unaVez) break;
+          }
         }
       }
       avisoUuid.clear();
@@ -14251,7 +15355,8 @@ static int cmdServe(int argc, char **argv) {
           const auto app = strLower(w.appId);
           if (app == "steam" || hubidentity::isAppId(app)) continue;
           const long inner = app == "gamescope" ? (long)ajenas::juegoDeLaVentana((pid_t)w.pid) : 0;
-          const bool matches = stores::isOther(target.game) ?
+          const bool matches = stores::storeOf(target.game) == stores::kGuesthouse ?
+              guestcatalog::matches(target.game, app) : stores::isOther(target.game) ?
               stores::gameIdOfProcess(w.pid) == target.game ||
                   (inner > 0 && inner != w.pid && stores::gameIdOfProcess(inner) == target.game)
               : handover::steamIdOf(app, (long)w.pid, inner) == target.game;
@@ -14343,7 +15448,8 @@ static int cmdServe(int argc, char **argv) {
       std::string salidaSin3D;
       bool sin3D = false;
       const bool hasCandidate = fullscreenCandidate(w, now);
-      const bool overGame = hasCandidate && priorityGame(w);
+      const auto guestProfile = hasCandidate ? guestwin::selection(w.appId, w.pid) : guestwin::GameSelection{};
+      const bool overGame = hasCandidate && (priorityGame(w) || guestProfile.enabled);
       const std::string candidateOutput = hasCandidate ? outputOf(w) : std::string();
       /* (3.2.7) The session goes on the window's own output, never on the configured 3D monitor just because it is there.
          A game launched to a chosen output may still be without its connector for a frame or two: use the chosen one then. */
@@ -14371,6 +15477,17 @@ static int cmdServe(int argc, char **argv) {
       const bool gameReady = !overGame || gameReadyToStart(w, candidateOutput, sin3D, now);
       if (waitingForOutput) {
         /* (3.2.7) KWin has not said which output the window is on: look again next time, do not guess the 3D monitor */
+      } else if (!sin3D && hasCandidate && !preguntadas.count(w.uuid) && !ignoredApp(w, cfg.ignore) &&
+                 lensHeldElsewhere(viewerOutput, now, false)) {
+        /* (3.5.10) that monitor's lens board is not Linux's: no 3D session there. Looked at again while it stays away, so
+           the window gets its session when the board is back */
+        static std::string said;
+        if (said != w.uuid) {
+          said = w.uuid;
+          std::printf("[serve] %s is full screen on %s, whose lens board is not Linux's: no 3D session there\n", w.appId.c_str(),
+                      viewerOutput.empty() ? "the 3D monitor" : viewerOutput.c_str());
+          std::fflush(stdout);
+        }
       } else if (sin3D && !ignoredApp(w, cfg.ignore) && now >= enfriadoHasta && gameReady && !freno.frenada(w.uuid, now)) {
         preguntadas.insert(w.uuid);
         /* (v1.18) and videos too, on any screen without 3D: the effects and the frame generation are valid for them. First
@@ -14464,6 +15581,20 @@ static int cmdServe(int argc, char **argv) {
           std::printf("[serve] play: 3D (%s) for mpv PID %ld | %s\n", mode.c_str(), claim.pid, w.title.c_str());
           std::fflush(stdout);
           if (hijo > 0 && unaVez) break;
+        } else if (!dry && !guestProfile.following && guestwin::autoGameDepth(guestProfile.enabled,
+                                                    fija != cfg.porApp.end(), cfg.modo == "flat")) {
+          // The plugin selects a guest application, never a Linux process to
+          // launch or inject into. Keep the normal display and tracking policy.
+          desktopBeams.suspendOutput(viewerOutput);
+          hijo = spawnViewer(exe, w.uuid, "conv", cfg.red, cfg.cada, redActiva, viewerOutput, redOtra,
+                             cfg.rastreo, cfg.suavizado, &cfg, false, {}, false, false, true);
+          hijoDesde = now;
+          hijoUuid = w.uuid;
+          hijoApp = app;
+          visorEscondidas = 0;
+          std::printf("[serve] Guesthouse game %s requested image depth on the host\n", app.c_str());
+          std::fflush(stdout);
+          if (hijo > 0 && unaVez) break;
         } else if (fija != cfg.porApp.end() && fija->second == "flat") {
           std::printf("[serve] %s esta marcada como 2D plano: no se hace nada\n", app.c_str());
           std::fflush(stdout);
@@ -14517,6 +15648,7 @@ static int cmdServe(int argc, char **argv) {
           std::string cuerpo = w.title.empty() ? w.appId : w.title;
           ov->setRemember(true);   /* (v1.16) «Recordar» comes set: what is chosen is valid for the next times */
           colorDelModo(), ov->showAsk(titulo, cuerpo);
+          if (overGame && ov->askVisible() && outputOf(w) == ov->outputName()) introduceGame(w,ov->outputName());
           tarjetaUuid = w.uuid;
           tarjetaApp = app;
           tarjetaT = now;
@@ -14605,6 +15737,7 @@ static int cmdServe(int argc, char **argv) {
         }
       }
       txt += std::string("runtime_activity = ") + activity + "\n";
+      if (presentingUi && hijo <= 0) txt += "ui_presentation = ready\n";
       if (hijo > 0) txt += "runtime_viewer_pid = " + std::to_string(hijo) + "\n";
       txt += "ventana = " + (hijoUuid.empty() ? std::string("-") : hijoUuid) + "\n";
       txt += "sesion_modo = " + (hijo > 0 && !g_modoVisor.empty() ? g_modoVisor : std::string("-")) + "\n";
@@ -14619,6 +15752,25 @@ static int cmdServe(int argc, char **argv) {
                  std::to_string(shapeStarted.h) + "\nalterno = " + (toggleStep >= 3 ? "si" : "no") + "\n";
       }
       txt += "red = " + std::to_string(redElegida) + "\n";   /* 1 or 2, the same words as the pill and the viewer */
+      /* (3.5.10) a lens board that left Linux or came back: in the log, on the card, and here for the settings. Read here as
+         well, as the other readings only happen while a session or a candidate asks: once the session the board closed is
+         reaped and its window waits in preguntadas, nothing else would see the board come back */
+      if (lensGate) lensTracker.refreshKnown(now);
+      for (const lensowner::Tracker::Change &c : lensTracker.take()) {
+        const bool back = lensowner::weaveAllowed(c.to);
+        const std::string holder = back ? std::string() : lensowner::holderOf(c.report);
+        std::printf("[lente] lens board %s: %s -> %s (%s%s)\n", c.usbId.c_str(), lensowner::word(c.from), lensowner::word(c.to),
+                    lensowner::describe(c.report).c_str(), holder.empty() ? "" : (", held by " + holder).c_str());
+        std::fflush(stdout);
+        std::string title;
+        std::vector<std::string> lines;
+        if (back) lensBackNotice(title, lines);
+        else lensAwayNotice(c.report, holder, title, lines);
+        if (back || c.from == lensowner::State::Usable) avisoPropio(title, lines, 10);
+        if (back && !lensClosedUuid.empty()) preguntadas.erase(lensClosedUuid), lensClosedUuid.clear();
+      }
+      if (const std::string board = pantallas::monitorOf(cfg.pantalla, knownDisplays)->lens.text(); lensTracker.known(board))
+        txt += std::string("lens_board = ") + lensowner::word(lensTracker.stable(board)) + "\n";
       txt += "modelo = " + (redActiva.empty() ? std::string("(la de la pastilla)") : redActiva) + "\n";
       ajuste::escribirEstadoHub(txt);
     }
@@ -14626,8 +15778,25 @@ static int cmdServe(int argc, char **argv) {
 
   wm.setOnChange({});
   wm.setOnGeometryChange({});
+  // Once polling stops, dispatch a bounded number of state updates for
+  // every outstanding request together. Never touch another window.
+  for (unsigned round = 0; round <= guestwin::FollowWindow::maxLeaves; ++round) {
+    bool waiting = false;
+    for (auto &[uuid, state] : guestWindows) {
+      WindowInfo w;
+      if (!state.requested || !wm.find(uuid, w) || !w.mapped || !guestwin::isGuestWindow(w.appId, w.pid)) continue;
+      const auto action = state.update({}, w.fullscreen(), false);
+      applyGuestState(w, state, action);
+      waiting |= state.requested;
+    }
+    if (!waiting) break;
+    wm.settle(35, 3);
+  }
+  wm.flush();
+  g_guestOfUuid = {};
   if (!avisoId.empty()) nt.remove(avisoId);
   if (hayTarjeta) ov->hideAsk();
+  if (cpuPlacement) cpuPlacement->end();   /* (3.5.12) our helpers back on every CPU */
   children.stopAll();   /* (2.8.0) plugins' services */
   if (hijo > 0) {
     ::kill(hijo, SIGTERM);
@@ -14694,6 +15863,13 @@ int main(int argc, char **argv) {
   std::string cmd = argv[1];
   if (cmd == "-h" || cmd == "--help" || cmd == "help") {
     std::fputs(kUsage, stdout);
+    return 0;
+  }
+  // Old plugin installers read the second field of --version. Scope their
+  // compatibility query to that installer process and identify both versions.
+  const char *legacyProbe = std::getenv("SPATIALHUB_PLUGIN_HOST_QUERY");
+  if (cmd == "--plugin-host-version" || (cmd == "--version" && legacyProbe && std::strcmp(legacyProbe, "1") == 0)) {
+    std::printf("spatialhub-plugin-host %s (SpatialHub %s)\n", pluginzip::hostVersion, ODYSSEYVK_VERSION);
     return 0;
   }
   if (cmd == "--version" || cmd == "-v" || cmd == "version") {
@@ -14829,6 +16005,10 @@ int main(int argc, char **argv) {
     if (sub == "models") return cmdModelos();
     if (sub == "preferences") return cmdPreferencias(argc - 3, argv + 3);
     if (sub == "desktop") return cmdEscritorio(argc - 3, argv + 3);
+    if (sub == "present-ui") {
+      if (argc == 4 && std::string(argv[3]) == "--spectacle") return cmdPresentUi(true);
+      return argc == 3 ? cmdPresentUi() : 2;
+    }
     if (sub == "pill") return cmdCapa(argc - 3, argv + 3);
     if (sub == "player-bar") {
       /* `ctl player-bar save [N]`: asks the open viewer to leave N small copies of the frame (16 if not said) to tune the
@@ -14918,6 +16098,16 @@ int main(int argc, char **argv) {
     return cmdTexto(argc - 2, argv + 2);
   if (cmd == "player-bar-detect")
     return cmdBarra(argc - 2, argv + 2);
+  if (cmd == "session") {
+    const std::string target = argc == 2 ? "status" : argv[2];
+    if (argc > 3 || (target != "status" && target != "console" && target != "desktop")) {
+      std::fprintf(stderr, "usage: spatialhub session status|desktop|console\n");
+      return 2;
+    }
+    std::string flag = target == "status" ? "--session-status" : "--" + target;
+    char *args[] = {flag.data(), nullptr};
+    return cmdAjustes(1, args);
+  }
   if (cmd == "settings")
     return cmdAjustes(argc - 2, argv + 2);
   if (cmd == "stores") return cmdStores(argc - 2, argv + 2);   /* (1.98) */
@@ -14938,6 +16128,7 @@ int main(int argc, char **argv) {
   if (cmd == "depthmap")
     return cmdMapa(argc - 2, argv + 2);
   if (cmd == "service") return cmdService(argc - 2, argv + 2);   /* (v1.95) */
+  if (cmd == "cpu") return cmdCpu(argc - 2, argv + 2);   /* (3.5.12) */
   if (cmd == "update") return cmdActualizar(argc - 2, argv + 2);
   if (cmd == "uninstall") return cmdDesinstalar(argc - 2, argv + 2);
   if (cmd == "rollback") return cmdVolver(argc - 2, argv + 2);
@@ -14988,16 +16179,19 @@ int main(int argc, char **argv) {
     bool haveWin = false;
     if (!pickWindow(argc - 2, argv + 2, uuid, wi, haveWin)) return 1;
     o.captureUuid = uuid;
-    if (!o.no3d && !o.noPanel && !o.noLens && !o.noScaler && !o.legado && std::getenv("ODYSSEYVK_SAME_VIEWER_RETURN")) {
-      if (!haveWin) {
-        WindowMonitor wm;
-        if (wm.open()) {
-          wm.settle(30);
-          haveWin = wm.find(uuid, wi);
-        }
+    if (!haveWin && !o.no3d) {
+      WindowMonitor wm;
+      if (wm.open()) {
+        wm.settle(30);
+        haveWin = wm.find(uuid, wi);
       }
-      o.desktopReturn = haveWin && videoprofile::youtubeTitle(wi.title);
     }
+    if (haveWin && !o.no3d && imageviewer::matches(wi.appId)) {
+      std::fprintf(stderr, "Image viewers stay in 2D.\n");
+      return 1;
+    }
+    if (!o.no3d && !o.noPanel && !o.noLens && !o.noScaler && !o.legado && std::getenv("ODYSSEYVK_SAME_VIEWER_RETURN"))
+      o.desktopReturn = haveWin && videoprofile::youtubeTitle(wi.title);
     return hasFlag(argc - 2, argv + 2, "--gl") ? runViewer(o, SourceKind::Capture)
                                                : runViewerVk(o, SourceKind::Capture);
 #endif

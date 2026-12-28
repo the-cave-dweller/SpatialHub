@@ -4,7 +4,9 @@
 #include "ajuste.h"
 #include "bususuario.h"
 #include "desk_reveal.h"
+#include "desktop_popups.h"
 #include "desk_panels.h"
+#include "guest_game_depth.h"
 #include "hub_visibility.h"
 #include "pantallas.h"
 #include "penguins.h"
@@ -15,14 +17,17 @@
 #include "wallpaper.h"
 #include "wallvideo.h"
 #include "wm.h"
+#include "image_viewer.h"
 #ifdef HAVE_CAPTURE
 #include "capture.h"
+#include "see_through.h"
 #endif
 #ifdef HAVE_ORT
 #include "depth.h"
 #endif
 
 #include <unistd.h>
+#include <sys/eventfd.h>
 
 #include <chrono>
 #include <condition_variable>
@@ -52,13 +57,12 @@ std::vector<Display> displaysOf(WindowMonitor &wm) {
 }
 
 void packDepthMap(const std::vector<uint8_t> &depth, const std::vector<uint8_t> &owners,
-                  uint8_t gazeIndex, std::vector<uint8_t> &rg) {
+                  const desk3d::WindowTilt &tilt, std::vector<uint8_t> &rg) {
   const size_t size = depth.size();
   rg.resize(size * 2);
   const uint8_t *src = depth.data();
   uint8_t *dst = rg.data();
-  // Keep the gaze decision outside the pixel loops so the compiler can vectorize both.
-  if (gazeIndex == 0) {
+  if (tilt.front[2] == 0.0f) {
     for (size_t k = 0; k < size; ++k) {
       dst[k * 2] = src[k];
       dst[k * 2 + 1] = src[k];
@@ -67,7 +71,7 @@ void packDepthMap(const std::vector<uint8_t> &depth, const std::vector<uint8_t> 
     const uint8_t *owner = owners.data();
     for (size_t k = 0; k < size; ++k) {
       dst[k * 2] = src[k];
-      dst[k * 2 + 1] = owner[k] == gazeIndex ? 255 : 0;
+      dst[k * 2 + 1] = tilt.pivot[owner[k]];
     }
   }
 }
@@ -85,10 +89,19 @@ struct Session::Impl {
   std::atomic<int> offX{0}, offY{0}, offW{0}, offH{0};
   std::atomic<int> seenX{0}, seenY{0}, seenW{0}, seenH{0};   /* (2.4.1) where it was and how large */
 
+  /* (3.5.14) written when a map is painted or the reveal strips change (desk_session.h, wakeFd) */
+  const int wake = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  void wakeViewer() const {
+    if (wake < 0) return;
+    const uint64_t one = 1;
+    [[maybe_unused]] const ssize_t written = ::write(wake, &one, sizeof one);
+  }
+
   mutable std::mutex lock;   /* what follows is also of the viewer's thread */
   std::vector<uint8_t> map;
   int mw = 0, mh = 0;
   bool fresh = false;
+  std::chrono::steady_clock::time_point freshSince;   /* (3.5.14) when `fresh` last turned true */
   int windows = 0;
   long painted = 0;
   double paintMs = 0.0;
@@ -154,6 +167,8 @@ struct Session::Impl {
   std::array<float, 4> gazeFront{};   // The focused window's bounds, committed with its depth and mask.
   std::vector<Window> panels;      /* under `lock` */
   bool panelsNew = false;
+  std::atomic<bool> docksMissing{false};
+  std::unique_ptr<DesktopPopups> replacement, retired; // handoff under lock
   Display busScreen;               /* under `lock` */
   void bus();
 
@@ -164,6 +179,8 @@ struct Session::Impl {
   std::optional<RevealTarget> wantedReveal;
   std::shared_ptr<const RevealFrame> readyReveal;
   uint64_t revealRevision = 0;
+  std::shared_ptr<const SeeScene> mapScene, takenScene;  // paired with depth, under lock
+  SeeThrough seeThrough;   /* (3.6.32) the desktop seen through the translucent windows */
   void setReveal(std::optional<RevealTarget> wanted);
   void runReveal();
 #endif
@@ -179,7 +196,7 @@ void Session::Impl::setReveal(std::optional<RevealTarget> wanted) {
   std::lock_guard<std::mutex> g(revealLock);
   if (wantedReveal == wanted) return;
   wantedReveal = std::move(wanted);
-  readyReveal.reset();
+  if (readyReveal) readyReveal.reset(), wakeViewer();   /* the viewer drops the stale strips at once */
   ++revealRevision;
   revealWork.notify_one();
 }
@@ -199,15 +216,15 @@ void Session::Impl::runReveal() {
     g.unlock();
 
     WindowCapture capture;
-    capture.setMemoryConsumer(target.captureHz(), [this, target, revision](const uint8_t *px, int w, int h, int stride, uint32_t fmt) {
+    auto publisher = std::make_shared<RevealPublisher>(target);
+    capture.setMemoryConsumer(target.captureHz(), [this, publisher, revision](const uint8_t *px, int w, int h, int stride, uint32_t fmt) {
       {
         std::lock_guard<std::mutex> lock(revealLock);
         if (quit.load() || revealRevision != revision) return;
       }
-      auto frame = std::make_shared<RevealFrame>();
-      if (!copyReveal(target, px, w, h, stride, fmt, *frame)) frame.reset();
+      if (!publisher->update(px, w, h, stride, fmt)) return;
       std::lock_guard<std::mutex> lock(revealLock);
-      if (!quit.load() && revealRevision == revision) readyReveal = std::move(frame);
+      if (!quit.load() && revealRevision == revision) readyReveal = publisher->frame(), wakeViewer();
     });
     if (!capture.start(target.rear.uuid)) continue;
     const double deadline = clockNow() + 1.5;
@@ -223,7 +240,7 @@ void Session::Impl::runReveal() {
     }
     capture.stop();
     std::lock_guard<std::mutex> lock(revealLock);
-    if (revealRevision == revision) readyReveal.reset();
+    if (revealRevision == revision && readyReveal) readyReveal.reset(), wakeViewer();
   }
 }
 #endif
@@ -289,6 +306,9 @@ void Session::Impl::run() {
     refreshEffects = true;
   }, true);
   Focus focus;
+  PanelLayout panelLayout;
+  auto popups = std::make_unique<DesktopPopups>();
+  popups->start();
   Depths depths;
   Display screen;
   std::vector<Window> stack;
@@ -299,12 +319,22 @@ void Session::Impl::run() {
   const double initialOrderDeadline = steppedAt + 0.25;
 #ifdef HAVE_CAPTURE
   double outputScale = 1.0;
+  int outputW = 0, outputH = 0;   /* the screen's own pixels */
+  bool seeNeedsUpdate = true, wasDragging = false;
+  StaticFronts fronts;
+  std::map<std::string, bool> guestApps;
+  std::map<std::string, std::pair<double, guestwin::DesktopMode>> guestPolicy;
+  std::shared_ptr<const SeeScene> nextScene;
+  std::shared_ptr<const std::vector<uint8_t>> seeGround;
+  bool seeGroundNew = false;
+  double sampledGroundAt = -10.0;
   bool revealNeedsUpdate = true;
   int revealBackdropWas = kPlain;
 #endif
   bool moving = true, again = true, gazeWas = false;
   std::vector<Window> panelsNow;
   std::set<std::string> flatAppsNow;
+  [[maybe_unused]] std::set<std::string> guests;   /* windows with a virtual machine's picture */
   const std::string rulesPath = ajuste::rutaServeConf();
   long long rulesStamp = -2;
   double rulesAt = -10.0;
@@ -355,13 +385,40 @@ void Session::Impl::run() {
         const double scale = o.pw > 0 ? (double)o.pw / o.w : 1.0;
         revealNeedsUpdate = revealNeedsUpdate || geometryDirty || scale != outputScale;
         outputScale = scale;
+        const int across = o.pw > 0 ? o.pw : o.w, down = o.ph > 0 ? o.ph : o.h;
+        seeNeedsUpdate = seeNeedsUpdate || geometryDirty || across != outputW || down != outputH;
+        outputW = across, outputH = down;
 #endif
       }
       gone = !there;
       std::lock_guard<std::mutex> g(lock);
       busScreen = screen;
       if (panelsNew) panelsNow = panels, panelsNew = false, geometryDirty = again = true;
+      if (replacement && !retired) {
+        retired=std::move(popups);
+        popups=std::move(replacement);
+        geometryDirty=again=true;
+#ifdef HAVE_CAPTURE
+        seeNeedsUpdate=true;
+#endif
+      }
     }
+    const bool popupsMoved = popups->update();
+    if (popupsMoved || geometryDirty) {
+      auto layout = PanelLayout::match(panelsNow, popups->docks(), screen);
+      docksMissing = !layout.fallback.empty() && !layout.hidden && layout.visible.empty();
+      if (layout.fallback != panelLayout.fallback || layout.visible != panelLayout.visible || layout.hidden != panelLayout.hidden) {
+        if (panelLayout.visible.size() != layout.visible.size() || panelLayout.hidden != layout.hidden ||
+            panelLayout.fallback.size() != layout.fallback.size()) {
+          std::printf("[full3d] panels: %zu visible, %zu hidden, %zu estimated\n",
+                      layout.visible.size(), layout.hidden, layout.fallback.size());
+          std::fflush(stdout);
+        }
+        panelLayout = std::move(layout);
+        geometryDirty = again = true;
+      }
+    }
+    if (popupsMoved) again = true;
     const bool geometryArrived = wm.takeGeometryChanged();
     geometryDirty = geometryDirty || geometryArrived;
     {
@@ -369,7 +426,7 @@ void Session::Impl::run() {
       if (bothSidesNow != bothSides) bothSidesNow = bothSides, geometryDirty = true;
     }
 #ifdef HAVE_CAPTURE
-    if (geometryArrived) setReveal(std::nullopt), revealNeedsUpdate = true;
+    if (geometryArrived) setReveal(std::nullopt), revealNeedsUpdate = seeNeedsUpdate = true;
 #endif
     // Apply geometry using the last complete order while the compositor answers a refresh.
     const bool orderReady = wm.takeStackingOrder(order);
@@ -382,14 +439,39 @@ void Session::Impl::run() {
       stackAt = now, geometryDirty = false;
       if (haveOrder) {
         std::vector<Window> seen;
+        guests.clear();
+#ifdef HAVE_CAPTURE
+        std::map<std::string, bool> integrated;
+#endif
         bool anyFull = false;
         for (const std::string &u : order) {
           WindowInfo i;
           if (!wm.find(u, i) || i.minimized() || i.pid == (uint32_t)::getpid() || (i.states & WindowInfo::ExcludeFromCapture) || i.w == 0 || i.h == 0) continue;
+          // Some Plasma releases also surface docks in the ordinary task
+          // list. A second owner would block the alpha of the entire panel.
+          if (popups->docks().count(i.uuid)) continue;
           seen.push_back({i.uuid, i.x, i.y, (int)i.w, (int)i.h, i.active(), (i.states & WindowInfo::KeepAbove) != 0});
-          seen.back().flat = !flatAppsNow.empty() && flatAppsNow.count(strLower(i.appId)) != 0;
+          seen.back().flat = imageviewer::matches(i.appId) ||
+                             (!flatAppsNow.empty() && flatAppsNow.count(strLower(i.appId)) != 0);
+          const auto kind = guestwin::kindOf(i.appId);
+          if (kind == guestwin::Kind::Screen) guests.insert(i.uuid);
+#ifdef HAVE_CAPTURE
+          if (kind == guestwin::Kind::AppWindow) {
+            auto &cached = guestPolicy[i.uuid];
+            if (now >= cached.first) {
+              cached = {now + 0.75, guestwin::desktopMode(i.appId, guestwin::commandOf(i.pid))};
+            }
+            if (cached.second == guestwin::DesktopMode::Off) guests.insert(i.uuid);
+            else integrated[i.uuid] = cached.second == guestwin::DesktopMode::Floating;
+          }
+#endif
           anyFull = anyFull || (i.fullscreen() && areaOn(seen.back(), screen) * 2.0 > (double)i.w * i.h);
         }
+#ifdef HAVE_CAPTURE
+        for (auto it = guestPolicy.begin(); it != guestPolicy.end();)
+          it = integrated.count(it->first) || guests.count(it->first) ? std::next(it) : guestPolicy.erase(it);
+        if (guestApps != integrated) guestApps.swap(integrated), seeNeedsUpdate = true;
+#endif
         full = anyFull;
         std::vector<Window> next = focus.on(seen, screen);
         /* (2.0) what comes onto the 3D screen and goes, said: to know what was there when something flickered */
@@ -408,7 +490,7 @@ void Session::Impl::run() {
           there.swap(now1);
         }
         /* An overlapping window may hide a dodge panel. Use that estimate for layer ownership, while the depth pass keeps the footprint stable. */
-        for (const Window &p : panelsNow) {
+        for (const Window &p : panelLayout.fallback) {
           const bool mayHide = p.dodges && std::any_of(next.begin(), next.end(), [&](const Window &w) {
             return !w.above && w.x < p.x + p.w && p.x < w.x + w.w && w.y < p.y + p.h && p.y < w.y + w.h;
           });
@@ -419,6 +501,7 @@ void Session::Impl::run() {
         again = again || layoutChanged;
 #ifdef HAVE_CAPTURE
         revealNeedsUpdate = revealNeedsUpdate || layoutChanged;
+        seeNeedsUpdate = seeNeedsUpdate || layoutChanged;
 #endif
         stack.swap(next);
         to.swap(targets);
@@ -466,20 +549,22 @@ void Session::Impl::run() {
     } else {
       finder.follow(names, boxes);
     }
-    const bool edgesChanged = moves.step(stack, now, wobbly.load());
+    const bool desktopBusy = full.load() || gamePlaying.load();
+    const bool deforming = wobbly.load();
+    const bool edgesChanged = moves.step(stack, now, deforming);
     const double dt = std::max(0.0, now - steppedAt);
     /* the wallpaper: where it is seen, and its own relief if that is what is chosen */
     int chosen = kPlain, folkNow = 0, manyNow = 100, speedNow = 100;
     bool saverNow = false, covers = false;
     {
       std::lock_guard<std::mutex> g(lock);
-      saverNow = !saverId.empty() && !full.load(), covers = saverCovers, folkNow = screensavers::folkOf(saverId), manyNow = many, speedNow = speed;
+      saverNow = !saverId.empty() && !desktopBusy, covers = saverCovers, folkNow = screensavers::folkOf(saverId), manyNow = many, speedNow = speed;
       chosen = netReady || (backdrop != kRelief3d && backdrop != kMoving) ? backdrop : kPlain;
     }
     if (chosen != backdropWas || saverNow != saverWas) backdropWas = chosen, saverWas = saverNow, dirty = again = true;
     const int topW = 1920, topH = screen.w > 0 ? std::max(1, 1920 * screen.h / screen.w) : 0;
     bool wallWaits = false;
-    if ((chosen == kRelief3d || chosen == kMoving) && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
+    if (!desktopBusy && (chosen == kRelief3d || chosen == kMoving) && side > 0 && flatNow <= 0.0 && moves.loose.empty() && (int)top.size() == topW * topH) {
       wallpaper.look(seenSmall, side, [&](int x, int y) { return top[(size_t)(y * topH / side) * topW + (size_t)(x * topW / side)] == 0; });
       std::shared_ptr<const WallpaperReference> reference;
       {
@@ -590,7 +675,7 @@ void Session::Impl::run() {
     int revealBackdrop;
     {
       std::lock_guard<std::mutex> g(lock);
-      allowReveal = revealEnabled;
+      allowReveal = revealEnabled && !desktopBusy;
       revealBackdrop = backdrop;
     }
     if (allowReveal && !full.load() && !hubOpen && !saverNow && !gone.load() && !geometryDirty &&
@@ -603,6 +688,43 @@ void Session::Impl::run() {
     } else {
       setReveal(std::nullopt);
       revealNeedsUpdate = true;
+    }
+#endif
+#ifdef HAVE_CAPTURE
+    // Ordinary videos have a live desktop feed. SBS has a separate pair of views and no
+    // corresponding Plasma picture. Geometry events are coalesced for up to one
+    // 240 Hz tick. Keep the last complete pair until the next stack is ready.
+    const bool dragging = moves.draggingFocus(stack, now, deforming) && !guests.count(moves.loose.begin()->first);
+    if (dragging != wasDragging) seeNeedsUpdate = true, wasDragging = dragging;
+    if (popupsMoved || geometryDirty || (!dragging && fronts.due(now))) seeNeedsUpdate = true;
+    if (allowReveal && !full.load() && !hubOpen && !saverNow && !gone.load() && (moves.loose.empty() || dragging) && flatNow == 0.0 &&
+        revealBackdrop != kStereo && haveOrder && screen.w > 0 && screen.h > 0 && outputW > 0 && outputH > 0) {
+      const bool settled = relief == reliefGoal && wallRelief.fade >= 1.0;
+      if (relief <= 0.0 && seeGround) seeGround.reset(), seeNeedsUpdate = true;
+      const bool sampleGround = revealBackdrop == kMoving ? now - sampledGroundAt >= 0.25 : settled;
+      if (relief > 0.0 && sampleGround && seeGroundNew) {
+        sampledGroundAt = now;
+        seeGround = std::make_shared<const std::vector<uint8_t>>(ground);
+        seeGroundNew = false, seeNeedsUpdate = true;
+      }
+      if (seeNeedsUpdate && !geometryDirty) {
+        SeeScene scene{stack, panelLayout.fallback, screen, outputW, outputH, seeGround, groundWidth, groundHeight};
+        scene.desktopId = popups->desktopOn(screen);
+        scene.guestApps = guestApps;
+        scene.levels = to;
+        for (Window &v : scene.stack) v.flat = v.flat || guests.count(v.uuid) != 0;
+        scene.firstDock = fronts.prepare(scene.stack, panelLayout, now, dragging);
+        for (const auto &p : popups->visible()) scene.blocked.push_back(p.second);
+        if (!nextScene || !nextScene->samePlaces(scene)) again = true;
+        nextScene = std::make_shared<const SeeScene>(std::move(scene));
+        seeThrough.scene(nextScene, false, dragging);
+        seeNeedsUpdate = false;
+      }
+    } else {
+      nextScene.reset();
+      if (!fronts.previous.empty()) fronts = {};
+      seeThrough.scene(nullptr, desktopBusy);
+      seeNeedsUpdate = true;
     }
 #endif
     const double headNow = headSide.load();
@@ -630,33 +752,47 @@ void Session::Impl::run() {
         groundOf(wallRelief.shown(), wallSideNow, w, h, relief, ground);
         groundRelief = relief;
         groundWidth = w, groundHeight = h;
+#ifdef HAVE_CAPTURE
+        seeGroundNew = true;
+#endif
       }
       reliefDrawn = relief;
-      paint(stack, depths, screen.x, screen.y, screen.w, screen.h, w, h, grounds, &top, &moves.loose, relief > 0.0 ? &ground : nullptr);
+      bool trackedDrag = false;
+#ifdef HAVE_CAPTURE
+      // Only remove the uncertain edge ramp when native coverage can actually
+      // trim this very map. Keep the fallback for resize, deformation and startup.
+      if (dragging && nextScene) {
+        std::array<float, 8> rects{};
+        trackedDrag = !!seeThrough.frame(nextScene.get(), rects);
+      }
+#endif
+      paint(stack, depths, screen.x, screen.y, screen.w, screen.h, w, h, grounds, &top,
+            trackedDrag ? nullptr : &moves.loose, relief > 0.0 ? &ground : nullptr);
       size_t open = 0;
       for (size_t k = 0; k < top.size(); k += 3) open += top[k] == 0;
       wallSeen = top.empty() ? 0.0 : 3.0 * (double)open / (double)top.size();
       paintContents(stack, depths, contents, screen.x, screen.y, screen.w, screen.h, w, h, grounds, top);
-      stabilizeDodgePanels(panelsNow, screen, w, h, grounds, gazeEnabled ? &top : nullptr);
+      stabilizeDodgePanels(panelLayout.fallback, screen, w, h, grounds, gazeEnabled ? &top : nullptr);
+      paintOverlays(panelLayout.visible, screen, w, h, grounds, top);
       turnTowards(grounds, w, h, flatNow, headNow);
+      if (!saverNow) paintOverlays(popups->visible(), screen, w, h, grounds, top);
       headDrawn = headNow;
-      std::array<float, 4> gazeBounds{};
-      uint8_t gazeIndex = 0;
-      if (gazeEnabled && !full.load() && !hubOpen && !saverNow && flatNow == 0.0 && moves.loose.empty()) {
-        for (size_t i = 0; i < stack.size() && i < 254; ++i) {
-          const Window &a = stack[i];
-          if (!a.active || a.above || a.flat || a.w < 80 || a.h < 80) continue;
-          gazeIndex = (uint8_t)(i + 1);
-          gazeBounds = {(float)(a.x - screen.x) / screen.w, (float)(a.y - screen.y) / screen.h,
-                        (float)a.w / screen.w, (float)a.h / screen.h};
-          break;
-        }
-      }
-      packDepthMap(grounds, top, gazeIndex, rg);
+      WindowTilt tilt;
+      if (gazeEnabled && !full.load() && !hubOpen && !saverNow && flatNow == 0.0 && (moves.loose.empty() || trackedDrag))
+        tilt = windowTilt(stack, screen);
+      const auto &gazeBounds = tilt.front;
+      packDepthMap(grounds, top, tilt, rg);
       std::lock_guard<std::mutex> g(lock);
-      if (mw != w || mh != h || map != rg || gazeFront != gazeBounds) {
+      bool changedPlacement = false;
+#ifdef HAVE_CAPTURE
+      changedPlacement = nextScene && (!mapScene || !mapScene->samePlaces(*nextScene));
+      mapScene = nextScene;
+#endif
+      if (changedPlacement || mw != w || mh != h || map != rg || gazeFront != gazeBounds) {
+        if (!fresh) freshSince = std::chrono::steady_clock::now();
         map.swap(rg), mw = w, mh = h, fresh = true;
         gazeFront = gazeBounds;
+        wakeViewer();   /* after `fresh`: a viewer that drains and then looks at fresh() misses nothing */
       }
       painted++, paintMs += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count();
     }
@@ -690,7 +826,9 @@ void Session::Impl::bus() {
   watchActivity(wallpaper::kGameActivity, gamePlaying);
   watchActivity(wallpaper::saverActivityName(connector), saverOnOutput);
   double panelsAt = -60.0, effectsAt = -10.0, wobblyAt = -10.0;
-  double wallpaperAt = -60.0;
+  double wallpaperAt = -60.0, retryAt = 0, retryDelay = 2;
+  std::unique_ptr<DesktopPopups> probe;
+  double probeUntil = 0;
   std::string referencePath;
   wallpaper::depth(connector, true, WallVideo::available());   /* the desktop's wallpaper leaves the videos of two images to us; on leaving, it plays them again, flat */
   while (!quit.load()) {
@@ -698,12 +836,35 @@ void Session::Impl::bus() {
     const double now = clockNow();
     Display screen;
     bool staticRelief = false;
+    std::unique_ptr<DesktopPopups> old;
     {
       std::lock_guard<std::mutex> g(lock);
       screen = busScreen;
+      old=std::move(retired);
       staticRelief = backdrop == kRelief3d;
     }
-    if (screen.w > 0 && staticRelief && now - wallpaperAt > 15.0) {
+    // Loading and unloading KWin scripts can block. Only replace a silent
+    // observer after the new one has actually matched a panel on this output.
+    if (!docksMissing.load()) {
+      probe.reset();
+      retryAt=now+2;
+      retryDelay=2;
+    } else if (probe) {
+      probe->update();
+      const auto found=PanelLayout::match(panels,probe->docks(),screen);
+      if (found.hidden || !found.visible.empty()) {
+        std::lock_guard<std::mutex> g(lock);
+        if (!replacement) replacement=std::move(probe);
+        retryAt=now+10;
+      } else if (now>=probeUntil) probe.reset();
+    } else if (now>=retryAt && !gamePlaying.load() && !full.load()) {
+      probe=std::make_unique<DesktopPopups>();
+      probe->start();
+      probeUntil=now+1.5;
+      retryAt=now+retryDelay;
+      retryDelay=std::min(60.0,retryDelay*3);
+    }
+    if (screen.w > 0 && staticRelief && !gamePlaying.load() && !full.load() && now - wallpaperAt > 15.0) {
       wallpaperAt = now;
       const auto keys = wallpaper::keysFor(connector, pantallas::lista());
       const std::string path = wallpaper::systemPicture(connector, keys);
@@ -934,7 +1095,10 @@ void Session::give(const Part &part, std::vector<uint8_t> &rgba, int side) {
 }
 
 Session::Session() : d(new Impl) {}
-Session::~Session() { stop(); }
+Session::~Session() {
+  stop();
+  if (d->wake >= 0) ::close(d->wake);
+}
 
 std::string Session::pick(const std::string &asked, bool any, std::string *err) {
   WindowMonitor wm;
@@ -975,6 +1139,7 @@ bool Session::start(const std::string &connector, const std::string &model, int 
   d->busThread = std::thread([this] { d->bus(); });
 #ifdef HAVE_CAPTURE
   d->revealThread = std::thread([this] { d->runReveal(); });
+  d->seeThrough.start(connector, [this] { d->wakeViewer(); });
 #endif
   /* (2.6.17) always: performance mode needs no model, and a missing one is looked for again (net) */
   d->netThread = std::thread([this] { d->net(); });
@@ -992,6 +1157,7 @@ void Session::stop() {
     d->revealWork.notify_one();
   }
   if (d->revealThread.joinable()) d->revealThread.join();
+  d->seeThrough.stop();
 #endif
   {
     std::lock_guard<std::mutex> g(d->lock);
@@ -1012,13 +1178,30 @@ bool Session::misplaced(int &x, int &y, int &w, int &h, int seen[4]) const {
   return true;
 }
 
-bool Session::take(std::vector<uint8_t> &rg, int &w, int &h, std::array<float, 4> &gazeFront) {
+bool Session::take(std::vector<uint8_t> &rg, int &w, int &h, std::array<float, 4> &gazeFront, double *lateMs) {
   std::lock_guard<std::mutex> g(d->lock);
   if (!d->fresh) return false;
   d->fresh = false;
+  if (lateMs) *lateMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - d->freshSince).count();
   rg = d->map, w = d->mw, h = d->mh;
   gazeFront = d->gazeFront;
+#ifdef HAVE_CAPTURE
+  d->takenScene = d->mapScene;
+#endif
   return true;
+}
+
+bool Session::fresh() const {
+  std::lock_guard<std::mutex> g(d->lock);
+  return d->fresh;
+}
+
+int Session::wakeFd() const { return d->wake; }
+
+void Session::drainWake() {
+  if (d->wake < 0) return;
+  uint64_t n = 0;   /* one read empties an eventfd that is not a semaphore */
+  [[maybe_unused]] const ssize_t got = ::read(d->wake, &n, sizeof n);
 }
 
 void Session::gazeTilt(bool on) { d->gazeTilt.store(on); }
@@ -1027,6 +1210,17 @@ std::shared_ptr<const RevealFrame> Session::reveal() const {
 #ifdef HAVE_CAPTURE
   std::lock_guard<std::mutex> g(d->revealLock);
   return d->readyReveal;
+#else
+  return {};
+#endif
+}
+
+std::shared_ptr<const SeeThroughFrame> Session::seeThrough(std::array<float, 8> &rects) const {
+  rects = {};
+#ifdef HAVE_CAPTURE
+  // Only the viewer calls take() and seeThrough(). A video can defer take()
+  // until a fresh capture, so never use the producer's newer position here.
+  return d->seeThrough.frame(d->takenScene.get(), rects);
 #else
   return {};
 #endif

@@ -206,6 +206,7 @@ check "under the tests' guard the compositor is never asked, and the update stil
 # (3.0.34) «si les vas a decir que no puedes, no lo ofrezcas»: Quitar for a tool only where SpatialHub can do it (stand-ins only)
 mkdir -p "$T/home/.local/share/neural-forge/bin"
 printf '#!/bin/sh\n' > "$T/home/.local/share/neural-forge/bin/neural-forge"
+chmod +x "$T/home/.local/share/neural-forge/bin/neural-forge"
 mv "$T/bin/pacman" "$T/pacman.away"   # (the stand-in says every file belongs to gamescope)
 out=$(runp remove neural-forge 2>&1); rc=$?
 check "a detected tool with no package, Flatpak or uninstaller of its own is not removable (exit 1, no command run)" '[ $rc -eq 1 ] && echo "$out" | grep -q "cannot be removed from here" && [ ! -e "$T/pkg/flatpak-calls" ]'

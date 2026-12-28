@@ -91,10 +91,8 @@ static int alDeslizador(const ajuste::Clave &c, double v) {
 
 /* ---------------- the networks on the disk ---------------- */
 
-/* A network and what it is called in the list. `nativa` is the one installed on the machine
-   (~/.local/share/odysseyvk/models, or the program's own `modelos` folder): they are the ones we have tried here and the
-   ones the converter uses by default. The rest —the USB stick, loose folders, whatever ODYSSEYVK_MODELOS says— comes out
-   under `Otros`, just in case: we do not know whether they open or how they fit. */
+/* Models installed in the user's default folder sort ahead of external models.
+   The file name determines the model type independently of that order. */
 struct Red {
   QString ruta;
   bool nativa = false;
@@ -128,20 +126,10 @@ static bool esNativa(const QString &ruta, const QStringList &carpetasNativas) {
   return false;
 }
 
-/* The folders we count as "our own". */
-static QStringList carpetasNativas() {
-  const char *home = std::getenv("HOME");
-  const std::string h(home ? home : "/home");
-  return QStringList()
-         << QString::fromStdString(h + "/.local/share/odysseyvk/models")
-         << QString::fromStdString(h + "/Documentos/LU agent/odysseyvk-linux/modelos");
-}
-
 /* The networks' paths, sorted and with the group marked, for the drop-down list. */
 static QList<Red> redesDelDisco(const std::string &modeloEnUso) {
-  const QStringList nativas = carpetasNativas();
+  const QStringList nativas{QDir::home().filePath(".local/share/odysseyvk/models")};
   QStringList dirs = nativas;
-  dirs << "/run/media/rodolfo/067ABD417ABD2DF5/AnalisisOdyssey/modelos";
   if (const char *e = entornoOdyssey("ODYSSEYVK_MODELOS"))
     for (const QString &d : QString(e).split(':', Qt::SkipEmptyParts)) dirs << d;
   if (!modeloEnUso.empty()) {

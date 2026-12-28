@@ -66,7 +66,7 @@ inline const std::string &distroTag() {
 }
 
 /* ---------------------------------------------------------------- a command run apart */
-enum class Apart { None, Running, Done, Failed };
+enum class Apart { None, Running, Done, Failed, Cancelled };
 struct ApartJob {
   pid_t pid = 0;
   Apart state = Apart::None;
@@ -121,7 +121,8 @@ inline Apart apartState(const std::string &id) {
   const pid_t r = ::waitpid(job.pid, &status, WNOHANG);
   if (r == 0) return Apart::Running;
   job.pid = 0;
-  job.state = r > 0 && WIFEXITED(status) && WEXITSTATUS(status) != 0 ? Apart::Failed : Apart::Done;
+  if (r > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 3 && id == ".zip-import") job.state = Apart::Cancelled;
+  else job.state = r > 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0 ? Apart::Done : Apart::Failed;
   return job.state;
 }
 

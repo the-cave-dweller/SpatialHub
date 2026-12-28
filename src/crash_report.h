@@ -650,10 +650,16 @@ inline std::vector<Record> records() {
   return v;
 }
 
-/* the last ten crashes stay, with their files */
-inline void prune(size_t keep = 10) {
+// Automatic reports share the panel's five-record, seven-day retention.
+inline void prune(size_t keep = 5) {
+  std::error_code ec;
+  if (std::filesystem::is_symlink(crashDir(), ec)) return;
   const std::vector<Record> all = records();
-  for (size_t i = keep; i < all.size(); i++) {
+  const auto cutoff = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24 * 7);
+  for (size_t i = 0; i < all.size(); i++) {
+    if (!validId(all[i].id)) continue;
+    const auto stamp = std::filesystem::last_write_time(recordPath(all[i].id), ec);
+    if (ec || (i < keep && stamp >= cutoff)) continue;
     std::remove(recordPath(all[i].id).c_str());
     std::remove(sessionLogPath(all[i].id).c_str());
     std::remove(draftPath(all[i].id).c_str());

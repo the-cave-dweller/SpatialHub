@@ -4,6 +4,7 @@
 #pragma once
 
 #include "calib.h"
+#include "face_choice.h"
 
 #include <array>
 #include <cmath>
@@ -254,6 +255,9 @@ private:
   double last_[3] = {0, 0, 0};
   double lastTime_ = 0;
   int misses_ = 0;
+  /* (4.0) the face being followed, as last measured in the left (or only) view, and when: face_choice.h */
+  facechoice::Lock followed_;
+  double followedAt_ = -1.0;
   int saltos_ = 0;   /* consecutive frames rejected for jumping (see reengancheCuadros) */
   FiltroEuro euro_[3];
   double reloj_ = -1.0;

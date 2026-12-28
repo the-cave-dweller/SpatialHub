@@ -18,10 +18,14 @@ Rules first, then the measurements behind them. Interface and safety rules are i
   screen), the viewer asks the layer for 4 copies a second. *Why:* the same result at a fraction of
   the cost.
 - **Offload one way when render ≠ output.** With the monitor on one card and games on the other,
-  Automático keeps the viewer, Weft, effects, ShaderBeam and neural display on the output card, so
+  Automático keeps the viewer, Weft, viewer effects, ShaderBeam and neural display on the output card, so
   each frame crosses once and none comes back. A round trip is marked «ida y vuelta, más caro» with
   its figures, and an x4 link «no recomendado». *Why:* measured PCIe x4 traffic leaves little room
   for frames going back. [offload.h](../src/offload.h)
+- **Keep ReShade passes in order.** A game layer can run compatible passes before capture on
+  the render GPU. Once a pass needs the viewer, keep all later passes there. Check this boundary
+  even for an inherited game route. Direct capture and protected games keep the viewer path.
+  ShaderBeam shares the final weave pass and its GPU. [efectos.cpp](../src/efectos.cpp)
 - **Use the output card's copy engine for crossings** when it has a copy-only queue. *Why:* the copy
   then takes no drawing time from the card. [vkdev.h](../src/vkdev.h) · [fgvideo.cpp](../src/fgvideo.cpp)
 - **Keep blocking I/O and library scans out of the frame loop**, reuse buffers once their consumers
@@ -38,6 +42,16 @@ Rules first, then the measurements behind them. Interface and safety rules are i
 - **Run `tools/smoke_games.py` before a release** that touches the layer, the launcher or the game
   path. *Why:* it launches real games and fails on low FPS, stalls or a Smoke decision.
   [Local game smoke check](../CONTRIBUTING.md#local-game-smoke-check-before-a-release)
+
+## Motion edit reuse
+
+Video defaults to reusing edits on alternate frames. A saved choice on the video page or for a specific output wins
+and stays in effect when switching between the official model and Re-Detailer. Desktop and game defaults are unchanged.
+This preference alone never enables neural rendering.
+
+Re-Detailer requires Neural 0.5.29.4, enabled history and usable motion. Only the edit follows the motion.
+A cut, frame gap or change in the depth grid requires fresh inference. Compare the increase in `cached` and `ran`
+over a stable video segment. The counter measures avoided model runs. Measure frame rate separately.
 
 ## Reference measurements
 
@@ -117,6 +131,12 @@ The `tools/check_capture_memory.cpp` fixture exercises the real PipeWire
 callback and a simulated upload and presentation sequence. A private KWin smoke
 can use numbered test frames and `ctl capture-rate` as a preflight. A software
 compositor that rejects screencasting can only validate the synthetic path.
+
+Closing a capture returns its PipeWire context together with its loop. A context has a data loop of
+its own with two descriptors. Full 3D reopens its picture of the desktop about once a second, so a
+context left behind per capture filled the viewer's 1024 descriptors in six minutes. The driver then
+reported the failed DMA-BUF imports as missing video memory and the watchdog restarted the viewer.
+`tools/test_capture_close.cpp` counts the descriptors after twelve closed captures.
 
 Candidate `cb81eb2` keeps owned CPU frame snapshots so a consumer can upload pixels
 while PipeWire fills another slot. In a 4K simulation with a consumer blocked for

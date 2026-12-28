@@ -10,7 +10,7 @@ namespace hudmask {
 // Individual glyphs and small markers must be classified at their original size.
 inline void excludeTextAndMarkers(std::vector<float> &mask, int width, int height) {
   struct Span { int left, right, row, parent; };
-  struct Bounds { int left, right, top, bottom, pixels, longestRun; };
+  struct Bounds { int left, right, top, bottom, pixels, longestRun; bool grouped = false; };
   std::vector<Span> spans;
   auto root = [&](int i) {
     while (spans[i].parent != i) {
@@ -49,8 +49,37 @@ inline void excludeTextAndMarkers(std::vector<float> &mask, int width, int heigh
     b.pixels += run;
     b.longestRun = std::max(b.longestRun, run);
   }
+  // An icon and its adjacent digits can be separate alpha components. Filtering
+  // one but not the other puts them at different depths as the head moves.
+  // Only use substantial shapes in a corner as anchors. Do not grow the group
+  // recursively through a line of text or into a world-space marker.
+  struct Cluster { int left, right, top, bottom; };
+  std::vector<Cluster> anchors;
+  for (const auto &b : bounds) {
+    if (!b.pixels || (b.left < width * 2 / 3 && b.right > width / 3) ||
+        (b.top < height * 3 / 4 && b.bottom > height / 4)) continue;
+    const int w = b.right - b.left + 1, h = b.bottom - b.top + 1;
+    if (w <= std::max(3, width / 25) && h <= std::max(3, height / 20)) continue;
+    if (w < std::max(8, width / 28) || h < std::max(4, height / 44) ||
+        w > width / 5 || h > height / 6 || b.longestRun * 2 < w ||
+        b.pixels * 6 < w * h) continue;
+    const int reach = std::min(width / 16, 2 * h);
+    anchors.push_back({b.left - reach, b.right + reach, b.top, b.bottom});
+    if (anchors.size() == 32) break;
+  }
+  for (auto &b : bounds) {
+    if (!b.pixels) continue;
+    const int middle = (b.top + b.bottom) / 2;
+    for (const auto &a : anchors) {
+      if (middle >= a.top && middle <= a.bottom && b.left >= a.left && b.right <= a.right) {
+        b.grouped = true;
+        break;
+      }
+    }
+  }
   for (const auto &s : spans) {
     const auto &b = bounds[s.parent];
+    if (b.grouped) continue;
     const int w = b.right - b.left + 1, h = b.bottom - b.top + 1;
     const bool small = w <= std::max(3, width / 25) && h <= std::max(3, height / 20);
     const bool lettering = h <= std::max(3, height / 10) &&

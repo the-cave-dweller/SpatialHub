@@ -57,9 +57,11 @@
 
 #include "json_mini.h"
 #include "plugin_catalog.h"
+#include "plugin_zip_reader.h"
 #include "version_compare.h"
 
 namespace pluginupdates {
+
 
 /* ---------------------------------------------------------------- the setting */
 enum class Mode { Auto, Ask, Off };
@@ -557,35 +559,75 @@ struct Release {
   std::string digest;          /* «sha256:…» from the API, or "" */
   std::string sumUrl;          /* its .sha256 asset, or "" */
 };
-inline bool assetOf(const json::Value &rel, Release *r) {
-  const json::Value *assets = rel.get("assets");
+// A shared repository may ship several plugins and platforms together.
+// Match the installed ID, prefer a native ZIP, then keep legacy tar support.
+inline bool assetOf(const json::Value &rel, Release *r, const std::string &id = {}) {
+  const auto *assets = rel.get("assets");
   if (!assets || !assets->isArray()) return false;
   struct utsname u {};
-  const std::string end = std::string("-") + (::uname(&u) == 0 ? u.machine : "x86_64") + ".tar.zst";
-  for (const json::Value &a : assets->items) {   /* the first one, as install.sh takes it */
-    const std::string n = a.text("name");
-    if (n.size() > end.size() && n.compare(n.size() - end.size(), end.size(), end) == 0) {
-      r->asset = n, r->url = a.text("browser_download_url"), r->digest = a.text("digest");
-      break;
+  const std::string arch = ::uname(&u) == 0 ? u.machine : "x86_64";
+  const auto matches = [&](const std::string &name, const std::string &suffix) {
+    for (const auto &base : {id, "spatialhub-" + id}) {
+      if (name == base + suffix || name == base + "-" + r->version + suffix || name == base + "-v" + r->version + suffix)
+        return true;
     }
+    return false;
+  };
+  int best = 0;
+  bool ambiguous = false;
+  for (const auto &a : assets->items) {
+    const auto name = a.text("name");
+    const auto tar = "-" + arch + ".tar.zst";
+    int score = 0;
+    if (!id.empty()) {
+      if (matches(name, "-linux-" + arch + ".zip")) score = 6;
+      else if (matches(name, "-" + arch + ".zip")) score = 5;
+      else if (matches(name, ".zip")) score = 4;
+      else if (matches(name, tar)) score = 3;
+    }
+    if (!score && name.size() > tar.size() && name.compare(name.size() - tar.size(), tar.size(), tar) == 0) score = 1;
+    if (score == 0 || score < best) continue;
+    if (score == best) { ambiguous = true; continue; }
+    best = score;
+    ambiguous = false;
+    r->asset = name;
+    r->url = a.text("browser_download_url");
+    r->digest = a.text("digest");
+    r->sumUrl.clear();
   }
-  if (r->asset.empty()) return false;
-  for (const json::Value &a : assets->items)
+  if (!best || ambiguous) return false;
+  for (const auto &a : assets->items)
     if (a.text("name") == r->asset + ".sha256") r->sumUrl = a.text("browser_download_url");
   return sameKind(r->url) && (r->sumUrl.empty() || sameKind(r->sumUrl));
 }
 /* the release to compare with: ours releases/latest; a third party's highest version among its releases (not drafts nor
    pre-releases), or among its tags when it publishes none (gamescope) */
-inline bool latestRelease(const Source &src, Release *r, std::string *err) {
+inline bool latestRelease(const Source &src, Release *r, std::string *err, const std::string &id = {}) {
   std::string text;
   json::Value doc;
   const std::string base = apiBase() + "/" + src.repo;
+  if (src.ours && src.installable && src.tagPrefix != "v") {
+    // Per-plugin tags (for example hello-v1.2.0) in a shared repository.
+    if (capture(curl() + " " + quote(base + "/releases"), &text) != 0 || !json::parse(text, doc) || !doc.isArray())
+      return *err = "could not read the release list", false;
+    for (const auto &candidate : doc.items) {
+      if (candidate.flag("draft") || candidate.flag("prerelease")) continue;
+      Release next;
+      next.tag = candidate.text("tag_name");
+      next.version = versioncmp::fromTag(next.tag, src.tagPrefix);
+      if (next.version.empty() || (!r->version.empty() && !versioncmp::newer(next.version, r->version))) continue;
+      if (assetOf(candidate, &next, id)) *r = next;
+    }
+    if (r->version.empty()) return *err = "no matching stable plugin package", false;
+    return true;
+  }
   if (src.ours) {
     if (capture(curl() + " " + quote(base + "/releases/latest"), &text) != 0 || !json::parse(text, doc) || !doc.isObject())
       return *err = "could not read the latest release", false;
     r->tag = doc.text("tag_name"), r->version = versioncmp::fromTag(r->tag, src.tagPrefix);
     if (r->version.empty()) return *err = "the latest release's tag is not a version: " + r->tag, false;
-    if (src.installable && !assetOf(doc, r)) return *err = "the latest release has no package for this machine", false;
+    if (doc.flag("draft") || doc.flag("prerelease")) return *err = "expected a stable release", false;
+    if (src.installable && !assetOf(doc, r, id)) return *err = "the latest release has no package for this machine", false;
     return true;
   }
   auto best = [&](const json::Value &list, const char *field, bool releases) {
@@ -623,6 +665,22 @@ inline bool readPackage(const std::string &root, Package *p) {
   }
   return true;
 }
+// `min_neo` is the name `min_spatialhub` had in preview builds.
+inline bool needsNewerHost(const Package &p, State *st) {
+  const auto it = p.manifest.other.find("min_neo");
+  if (it == p.manifest.other.end()) return false;
+  if (versioncmp::fromTag(it->second, "").empty()) {
+    st->status = "failed";
+    st->detail = "invalid min_neo in plugin.conf";
+    st->staged.clear();
+    return true;
+  }
+  if (!versioncmp::newer(it->second, pluginzip::hostVersion)) return false;
+  st->status = "needs-host";
+  st->needs = it->second;
+  st->detail = "requires SpatialHub " + it->second;
+  return true;
+}
 inline std::string stagedVersion(const std::string &root) {
   Package p;
   return !root.empty() && readPackage(root, &p) ? p.manifest.version : std::string();
@@ -641,13 +699,26 @@ inline bool stage(const std::string &id, const Release &r, const std::string &ho
   if (r.asset.find('/') != std::string::npos || r.asset.empty()) return fail("failed", "bad asset name");
   const std::string file = dir + "/" + r.asset;
   std::string out;
-  if (capture(curl() + " -o " + quote(file) + " " + quote(r.url), &out) != 0) return fail("failed", "download failed: " + r.url);
+  const bool zip = r.asset.size() >= 4 && r.asset.compare(r.asset.size() - 4, 4, ".zip") == 0;
+  if (capture(curl() + (zip ? " --max-filesize 545259520" : "") + " -o " + quote(file) + " " + quote(r.url), &out) != 0) return fail("failed", "download failed: " + r.url);
   std::string want;
   if (r.digest.rfind("sha256:", 0) == 0) want = r.digest.substr(7);
   else if (!r.sumUrl.empty() && capture(curl() + " " + quote(r.sumUrl), &out) == 0) want = out.substr(0, out.find_first_of(" \t\n"));
   if (!isHex(want, 64)) return std::filesystem::remove(file, ec), fail("bad-checksum", "the release has no SHA-256 to check it against");
   if (capture("sha256sum -- " + quote(file), &out) != 0 || out.substr(0, 64) != want)
     return std::filesystem::remove(file, ec), fail("bad-checksum", "the download does not match its SHA-256");
+  if (zip) {
+    const auto folder = dir + "/unpacked";
+    std::string err;
+    const bool ready = pluginzip::prepare(file, folder, id, r.version, host, &err);
+    std::filesystem::remove(file, ec);
+    if (!ready) return fail("failed", err);
+    st->staged = folder;
+    st->status = "available";
+    st->needs.clear();
+    st->detail.clear();
+    return true;
+  }
   /* nothing outside its folder: no absolute names, no «..» */
   if (capture("tar -tf " + quote(file), &out) != 0) return fail("failed", "cannot list " + r.asset + " (needs zstd)");
   {
@@ -678,6 +749,7 @@ inline bool stage(const std::string &id, const Release &r, const std::string &ho
     st->status = "needs-host", st->needs = p.minHost, st->detail = "it needs SpatialHub " + p.minHost;
     return false;
   }
+  if (needsNewerHost(p, st)) return false;
   st->status = "available", st->needs.clear(), st->detail.clear();
   return true;
 }
@@ -901,7 +973,7 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
       std::string err;
       rp.looked = true;
       st.checked = now, st.inUse.clear();
-      if (!latestRelease(rp.source, &r, &err)) {
+      if (!latestRelease(rp.source, &r, &err, rp.id)) {
         st.status = "failed", st.detail = err;
       } else {
         st.latest = r.version;
@@ -920,12 +992,15 @@ inline std::vector<Report> run(const std::vector<plugins::Item> &items, const Op
       Package p;
       const std::vector<std::pair<long, std::string>> users = processesUsing(it.installed->dir);
       if (explicitApply) st.waitsFor.clear();   /* asked again: the service is asked again */
-      if (!readPackage(st.staged, &p) || p.manifest.id != rp.id) {
+      if (!readPackage(st.staged, &p) || p.manifest.id != rp.id || p.manifest.version != st.latest) {
         st.status = "failed", st.detail = "the fetched release is gone", st.staged.clear(), st.checked = 0;
       } else if (p.manifest.abi != SHP_ABI_VERSION) {
         st.status = "abi", st.needs = p.minHost;
       } else if (!p.minHost.empty() && versioncmp::newer(p.minHost, o.host)) {
         st.status = "needs-host", st.needs = p.minHost;
+      } else if (needsNewerHost(p, &st)) {
+        // A different SpatialHub version may have populated this cache.
+        st.pending = false;
       } else if (!users.empty()) {
         st.status = "deferred", st.inUse = users.front().second, st.inUseKind = holderKind(users);
         if (explicitApply) st.pending = true;

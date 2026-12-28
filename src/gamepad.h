@@ -28,6 +28,8 @@
 
 namespace pad {
 
+enum class Family { Xbox, PlayStation, Nintendo, DualSense };
+
 /* The buttons by their place, with the Xbox names: A is the bottom one of the four, B the right one (the physical X and Y are
    not told apart: xpad and hid-playstation give their codes the other way round, so nothing important hangs on them) */
 enum Button { A, B, X, Y, LB, RB, LT, RT, View, Menu, Guide, L3, R3, Up, Down, Left, Right, Effects, kButtons };
@@ -270,8 +272,12 @@ public:
   bool takenElsewhere();
   /* nothing held, on any of them */
   bool idle() const;
+  bool guideDown() const;
   int count() const;
+  // Detect an unplug and replacement even if the controller count stayed the same.
+  unsigned deviceRevision() const;
   std::string names() const;
+  pad::Family family(pad::Family previous = pad::Family::Xbox) const;
   pad::Snapshot snapshot() const;
   bool testRumble();
   void setBindings(const pad::Bindings &bindings);

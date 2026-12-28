@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -39,9 +40,15 @@
 namespace gamemotion {
 
 inline float halfToFloat(uint16_t v) {
-  const int e = (v >> 10) & 31, m = v & 1023;
-  const float f = e == 0 ? std::ldexp((float)m, -24) : e == 31 ? 0.0f : std::ldexp((float)(m + 1024), e - 25);
-  return v & 0x8000 ? -f : f;
+  // A field has up to 259,200 components. Rebase the normal exponents
+  // directly and keep the reader's signed zero for infinities and NaNs.
+  const uint32_t magnitude = v & 0x7fffu;
+  if (magnitude < 0x400u) return (v & 0x8000u ? -0x1p-24f : 0x1p-24f) * float(magnitude);
+  const uint32_t sign = (v & 0x8000u) << 16;
+  const uint32_t bits = sign | (magnitude < 0x7c00u ? (magnitude << 13) + (112u << 23) : 0u);
+  float value;
+  std::memcpy(&value, &bits, sizeof value);
+  return value;
 }
 /* rounded to nearest; what is under half's smallest normal (6e-5, far under a thousandth of a pixel here) goes to zero, and
    what is over its largest to the largest */
@@ -106,13 +113,21 @@ struct Verdict {
   int axisBest[2] = {-1, -1};
 };
 inline float axisScale(int unit, uint32_t renderSize) { return unit == 0 ? 1.0f / (float)std::max(1u, renderSize) : unit == 1 ? 1.0f : 0.5f; }
-inline Verdict judge(const Field &f, float steps, const float *flow, int lw, int lh) {
+namespace detail {
+inline Verdict judgeReadings(const Field &f, float steps, const float *flow, int lw, int lh, int current, bool verticalKnown) {
   Verdict out;
   if (!f.valid() || !flow || lw <= 0 || lh <= 0) return out;
   auto median = [](std::vector<float> &v) {
     std::nth_element(v.begin(), v.begin() + (long)v.size() / 2, v.end());
     return v[v.size() / 2];
   };
+  // After learning the horizontal reading we only need its agreement
+  // with the picture. While the vertical sign is still undecided, score
+  // both signs (bit 1) because this pair may settle it before the check.
+  const int firstAxis = current < 0 ? 0 : verticalKnown ? 2 : 1;
+  const int first = current < 0 ? 0 : verticalKnown ? current : current & ~2;
+  const int last = current < 0 ? kReadings - 1 : verticalKnown ? current : first + 2;
+  const int stride = current < 0 ? 1 : 2;
   std::vector<float> speeds, errors[kReadings], axisSpeeds[2], axisErrors[2][kAxisReadings];
   const float minMove[2] = {0.5f / (float)lw, 0.5f / (float)lh};   /* half a coarse texel */
   for (int j = 0; j < lh; j++)
@@ -121,7 +136,7 @@ inline Verdict judge(const Field &f, float steps, const float *flow, int lw, int
       const float fuv[2] = {t[2] / (float)lw, t[3] / (float)lh};
       float raw[2];
       f.at(((float)i + 0.5f) / (float)lw, ((float)j + 0.5f) / (float)lh, &raw[0], &raw[1]);
-      for (int axis = 0; axis < 2; axis++) {
+      for (int axis = firstAxis; axis < 2; axis++) {
         if (std::fabs(fuv[axis]) < minMove[axis]) continue;
         axisSpeeds[axis].push_back(std::fabs(fuv[axis]));
         for (int a = 0; a < kAxisReadings; a++) {
@@ -132,15 +147,15 @@ inline Verdict judge(const Field &f, float steps, const float *flow, int lw, int
       const float speed = std::sqrt(fuv[0] * fuv[0] + fuv[1] * fuv[1]);
       if (speed < std::min(minMove[0], minMove[1])) continue;
       speeds.push_back(speed);
-      for (int r = 0; r < kReadings; r++) {
+      for (int r = first; r <= last; r += stride) {
         float u, v;
         toUv(readingOf(r), raw[0], raw[1], f.renderW, f.renderH, &u, &v);
         u *= steps, v *= steps;
         errors[r].push_back(std::sqrt((u - fuv[0]) * (u - fuv[0]) + (v - fuv[1]) * (v - fuv[1])));
       }
     }
-  const size_t enough = (size_t)(lw * lh) / 6;
-  for (int axis = 0; axis < 2; axis++) {
+  const size_t enough = std::max<size_t>(1, (size_t)lw * lh / 6);
+  for (int axis = firstAxis; axis < 2; axis++) {
     if (axisSpeeds[axis].size() < enough) continue;
     out.axisUsable[axis] = true;
     out.axisMotion[axis] = median(axisSpeeds[axis]);
@@ -154,15 +169,26 @@ inline Verdict judge(const Field &f, float steps, const float *flow, int lw, int
   out.usable = true;
   out.motion = median(speeds);
   float least = 1e9f;
-  for (int r = 0; r < kReadings; r++) {
+  for (int r = first; r <= last; r += stride) {
     out.error[r] = median(errors[r]);
     if (out.error[r] < least) least = out.error[r], out.best = r;
   }
   return out;
 }
 
+}  // namespace detail
+
+inline Verdict judge(const Field &f, float steps, const float *flow, int lw, int lh) {
+  return detail::judgeReadings(f, steps, flow, lw, lh, -1, false);
+}
+
 class Units {
 public:
+  bool compare(const Field &f, float steps, const float *flow, int lw, int lh, const char **said = nullptr) {
+    const Verdict v = detail::judgeReadings(f, steps, flow, lw, lh, index(), verticalKnown());
+    see(v, said);
+    return v.usable;
+  }
   /* A pair's verdict. Per axis, a vote when one unit and sign is clearly the best (under 40 % of that axis's motion, and
      the next one more than 1.5 times further); the horizontal axis decides once it has three, and the vertical one's sign
      when it has three of the same unit (until then it is taken as the horizontal one's, flipped for clip space, whose y
@@ -271,32 +297,71 @@ inline float speedOfFlow(const float *flow, int lw, int lh) {
   std::nth_element(s.begin(), s.begin() + (long)s.size() / 2, s.end());
   return s[s.size() / 2];
 }
+/* (3.6.30) the same from a whole flow as it is read back (RGBA16F, w x h, zw in its own texels), for the flow that comes
+   from another card (weft_remote.h): one texel of each block, in about as many rows as the coarse level has */
+inline float speedOfFlowHalf(const uint16_t *half, int w, int h, bool coarse = false) {
+  if (!half || w <= 0 || h <= 0) return -1.0f;
+  // Local coarse levels already have the right density. Keep every sample.
+  const int step = coarse ? 1 : std::max(1, h / 34);
+  std::vector<float> s;
+  s.reserve((size_t)(w / step + 1) * (size_t)(h / step + 1));
+  for (int j = step / 2; j < h; j += step)
+    for (int i = step / 2; i < w; i += step) {
+      const uint16_t *t = half + ((size_t)j * (size_t)w + (size_t)i) * 4;
+      const float u = halfToFloat(t[2]) / (float)w, v = halfToFloat(t[3]) / (float)w;
+      s.push_back(std::sqrt(u * u + v * v));
+    }
+  if (s.empty()) return -1.0f;
+  std::nth_element(s.begin(), s.begin() + (long)s.size() / 2, s.end());
+  return s[s.size() / 2];
+}
 
 /* ---- fewer generated frames while the picture moves fast ----
    At 26 real frames a second a fast turn moves the picture a tenth of its width or more between two real frames, and every
    generated frame then shows what the flow missed. Past kFrom the count goes down with the speed, to a quarter of it at kTo
    (at least one generated frame: the motion still gets one step between the real ones), by up to two a real frame; it comes
-   back one a real frame once the speed has been under kCalm for four real frames. The speed is the median of the picture's
-   motion, so a small fast object does not trigger it; a turn of the camera moves all of it. */
+   back one at a time when the last four measurements all support that count. The speed is the median of the picture's
+   motion, so a small fast object does not trigger it; a turn of the camera moves all of it.
+   (3.6.30) A cap is only as good as the speed it was made from. One real frame without a speed keeps it; four in a row
+   end it, so a speed that stopped being measured (the analysis moved to another card, Weft opened again) cannot hold the
+   count down for good. */
 class Guard {
 public:
-  static constexpr float kFrom = 0.04f, kTo = 0.12f, kCalm = 0.03f;
+  static constexpr float kFrom = 0.04f, kTo = 0.12f;
   /* the count for this real frame, given what the user's settings would make (`wanted`) and the speed (widths per real
      frame; < 0 = not known, nothing changes). `said` gets a line for the log when the cap starts, changes a lot or ends */
   int count(int wanted, float speed, std::string *said = nullptr) {
     if (said) said->clear();
     if (!on_ || wanted <= 1) {
-      cap_ = -1;
+      resetCap();
       return wanted;
     }
-    if (speed < 0.0f) return cap_ < 0 ? wanted : std::min(wanted, cap_);
+    if (!(speed >= 0.0f)) {
+      clearHistory();
+      if (cap_ >= 0 && ++unknown_ >= kWindow) {
+        if (said) {
+          char line[160];
+          std::snprintf(line, sizeof line, "no speed measured for %d real frames: back to %d generated per real frame", kWindow, wanted), *said = line;
+        }
+        resetCap();
+        return wanted;
+      }
+      return cap_ < 0 ? wanted : std::min(wanted, cap_);
+    }
+    unknown_ = 0;
     const float k = speed <= kFrom ? 1.0f : speed >= kTo ? 0.25f : 1.0f - 0.75f * (speed - kFrom) / (kTo - kFrom);
     const int target = std::max(1, std::min(wanted, (int)std::lround((float)wanted * k)));
-    calm_ = speed < kCalm ? calm_ + 1 : 0;
+    // A sustained pan can be safe at x4 after a fast turn required x2.
+    // Requiring a complete stop here kept the old cap for the entire pan.
+    // Leave a quarter of a frame of hysteresis at each rounding boundary.
+    const int supported = std::max(1, (int)std::floor((float)wanted * k + 0.25f));
+    recent_[next_] = supported;
+    next_ = (next_ + 1) % kWindow;
+    const int recovery = *std::min_element(recent_, recent_ + kWindow);
     const int before = cap_ < 0 ? wanted : cap_;
     int now = before;
     if (target < before) now = std::max(target, before - 2);
-    else if (calm_ >= 4 && before < wanted) now = before + 1;
+    else if (before < recovery) now = before + 1;
     now = std::min(now, wanted);
     if (said) {
       char line[200];
@@ -311,7 +376,7 @@ public:
     return now;
   }
   void enable(bool on) {
-    if (!on) cap_ = -1, calm_ = 0;
+    if (!on) resetCap();
     on_ = on;
   }
   bool enabled() const { return on_; }
@@ -320,7 +385,12 @@ public:
 
 private:
   bool on_ = true;
-  int cap_ = -1, calm_ = 0;
+  static constexpr int kWindow = 4;
+  int cap_ = -1, next_ = 0;
+  int unknown_ = 0;   /* real frames in a row without a speed while a cap holds */
+  int recent_[kWindow] = {};
+  void clearHistory() { std::fill(recent_, recent_ + kWindow, 0); }
+  void resetCap() { cap_ = -1, unknown_ = 0, clearHistory(); }
   long capped_ = 0;
 };
 
@@ -338,18 +408,29 @@ inline std::string shmName() {
 class Reader {
 public:
   ~Reader() { close(); }
+  // The presentation loop also calls this when Weft closes completely.
+  // Do not open a region in a session that never requested vectors.
+  void pause() {
+    if (!lastBeat_) return;
+    auto *h = reinterpret_cast<volatile ShMotionHeader *>(map_);
+    if (h && h->readerBeat == lastBeat_) h->readerWants = 0;
+    lastBeat_ = 0;
+    fields_.clear();
+    lastTaken_ = takenDepth_ = takenPresents_ = 0;
+    takenDepthOld_ = takenPid_ = 0;
+  }
   /* once a turn of the viewer while Weft runs over a game: says it reads, and keeps the fields that became whole.
      `now` is the viewer's clock in seconds */
   void poll(double now, bool wanted) {
+    if (!wanted) return pause();
     if (now - lastOpen_ > 1.0 || now < lastOpen_) {   /* once a second: is it there, or was it made again */
       lastOpen_ = now;
       if (!map_ || stale()) open();
     }
     if (!map_) return;
     volatile ShMotionHeader *h = (volatile ShMotionHeader *)map_;
-    h->readerBeat = monotonicNs();
-    h->readerWants = wanted ? 1u : 0u;
-    if (!wanted) return;
+    h->readerBeat = lastBeat_ = monotonicNs();
+    h->readerWants = 1;
     const uint64_t seq = h->lastSeq;
     const int32_t pid = h->pid;
     if (pid != producer_ || seq < lastSeen_) {
@@ -423,6 +504,7 @@ private:
       return close();
   }
   void close() {
+    pause();
     if (map_) munmap(map_, size_);
     if (fd_ >= 0) ::close(fd_);
     map_ = nullptr, fd_ = -1, size_ = 0;
@@ -474,7 +556,7 @@ private:
   uint8_t *map_ = nullptr;
   size_t size_ = 0;
   double lastOpen_ = -10.0;
-  uint64_t lastSeen_ = 0, lastTaken_ = 0, takenDepth_ = 0;
+  uint64_t lastBeat_ = 0, lastSeen_ = 0, lastTaken_ = 0, takenDepth_ = 0;
   int takenDepthOld_ = 0;
   int32_t producer_ = 0, takenPid_ = 0;
   uint64_t takenPresents_ = 0;

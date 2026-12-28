@@ -44,6 +44,12 @@
 #define SH_DIRECT_DATA 64u            /* each slot's pixels start here; its head is before them */
 #define SH_DIRECT_STALE_NS 2000000000ull   /* the reader's beat older than this: nobody is looking */
 
+/* (4.0) The layer loaded for these frames alone, in a game whose own switch has it off: the launcher exports this variable as 1
+   together with ODYSSEYVK=1 (src/direct_arm.h says when), and the layer then hooks what the direct path needs and nothing
+   else (capa/spatialhub_layer.cpp, bridgeOnly). A layer that carries this name knows the mode: the launcher looks for it in
+   the installed library before it loads one for the frames alone (src/layer_bridge.h) */
+#define SH_DIRECT_BRIDGE_ENV "SPATIALHUB_LAYER_BRIDGE"
+
 /* ShDirectHeader::state, written by the layer */
 #define SH_DIRECT_PASS 0u             /* the game presents to its own window, as always */
 #define SH_DIRECT_ON 1u               /* the game draws into the layer's images and its frames come through here */

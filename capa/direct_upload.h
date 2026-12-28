@@ -141,7 +141,7 @@ inline std::shared_ptr<Region> open(const std::string &name, uint64_t ino, uint6
   const uint64_t maxBytes = SH_DIRECT_HEADER + span(SH_DIRECT_MAX_SIDE, SH_DIRECT_MAX_SIDE);
   void *m = MAP_FAILED;
   if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_ino == ino &&
-      st.st_size > SH_DIRECT_HEADER && uint64_t(st.st_size) <= maxBytes && uint64_t(st.st_size) <= SIZE_MAX)
+      st.st_size > static_cast<off_t>(SH_DIRECT_HEADER) && uint64_t(st.st_size) <= maxBytes && uint64_t(st.st_size) <= SIZE_MAX)
     m = mmap(nullptr, st.st_size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
   close(fd);
   if (m == MAP_FAILED) return {};

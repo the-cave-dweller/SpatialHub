@@ -12,12 +12,21 @@ int main(int argc, char **argv) {
   json::Value result = json::Value::object();
   std::vector<std::string> command;
   std::string error;
-  if (op == "list") {
+  if (op == "default-card") {
+    for (const auto &gpu : integ::tarjetasParaJuego())
+      if (gpu.predeterminada) result.at("pci") = json::Value::str(gpu.pci);
+  } else if (op == "steam-flatpak") {
+    result.at("installed") = json::Value::boolean(stores::steamFlatpakInstalled());
+  } else if (op == "client") {
+    command = stores::clientCommand(stores::storeOf(id));
+  } else if (op == "list" || op == "available") {
     json::Value games = json::Value::array();
-    for (const auto &g : stores::games()) {
+    result.at("revision") = json::Value::str(stores::libraryRevision());
+    for (const auto &g : (op == "list" ? stores::games() : stores::availableGames())) {
       json::Value game = json::Value::object();
       game.at("id") = json::Value::str(g.id);
       game.at("name") = json::Value::str(g.name);
+      if (op == "available" || !g.installed) game.at("installed") = json::Value::boolean(g.installed);
       game.at("cover") = json::Value::str(g.cover);
       games.items.push_back(game);
     }

@@ -4,7 +4,18 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 if [ "${1:-}" = --native ]; then
-  exec sh "$here/tools/install-native.sh" "${2:?Usage: install.sh --native PACKAGE}"
+  sh "$here/tools/install-native.sh" "${2:?Usage: install.sh --native PACKAGE}"
+  # A direct package installation may leave an old user override ahead of /usr.
+  if [[ "${2##*/}" != spatialhub-workshop-* && $EUID != 0 ]]; then
+    helper=/usr/lib/odysseyvk/desktop-migration.sh
+    check=--verify
+    if /usr/bin/spatialhub service status >/dev/null 2>&1; then check=--running; fi
+    # The package is installed. An entry that needs a look is reported, not an error.
+    if ! bash "$helper" --prepare || ! bash "$helper" "$check"; then
+      echo "[install] The menu entries were left as they are. Check them with: bash $helper --verify" >&2
+    fi
+  fi
+  exit 0
 fi
 cd "$here"
 # (2.0) `install.sh --prebuilt DIR`: from a package already built (tools/paquete.sh; `spatialhub update` downloads it from GitHub): no
@@ -233,7 +244,9 @@ mkdir -p "$conf_dir"
 como=$("$prefix/bin/spatialhub" service install --unit "$here/systemd/odysseyvk-serve.service") || true
 # and running already, with the version just installed (v0.97: before, it stayed stopped until the next login or until
 # somebody started it by hand; if it was running, it restarts with the new one)
+desktop_check=--verify
 if "$prefix/bin/spatialhub" service restart >/dev/null 2>&1; then
+  desktop_check=--running
   echo "service installed, enabled and running (${como:-?})"
 else
   echo "service installed and enabled for the next session (it could not be started now: spatialhub service start)"
@@ -244,6 +257,11 @@ fi
 capas=${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/implicit_layer.d
 mkdir -p "$capas"
 cp -f "$capas_de/VkLayer_odysseyvk_capa.json" "$capas/VkLayer_odysseyvk_capa.json"
+if [ -f "$capas_de/VkLayer_odysseyvk_capa32.json" ]; then
+  cp -f "$capas_de/VkLayer_odysseyvk_capa32.json" "$capas/VkLayer_odysseyvk_capa32.json"
+else
+  rm -f "$capas/VkLayer_odysseyvk_capa32.json"
+fi
 # (v1.18) MAKO's frame generation, counted: the counter (explicit: only the meta-layer loads it) and the meta-layer that puts
 # [the layer, MAKO, the counter] with ODYSSEYVK_CONTAR_MAKO=1 (Integraciones writes it with ODYSSEYVK and MAKO set)
 explicitas=${XDG_DATA_HOME:-$HOME/.local/share}/vulkan/explicit_layer.d
@@ -281,9 +299,13 @@ mkdir -p "$datos/applications"
 # The menu launcher opens the settings window. It used to do `spatialhub play %F`, and pressing it without a file behind
 # leaves %F empty: the viewer answers "falta el archivo" and exits with code 2, so the menu icon opened nothing. The
 # association with videos lives apart, in odysseyvk-play.desktop (NoDisplay, it does not appear in the menu).
-cp -f "$here/spatialhub.desktop" "$datos/applications/spatialhub.desktop"
-cp -f "$here/odysseyvk.desktop" "$datos/applications/odysseyvk.desktop"
-cp -f "$here/odysseyvk-play.desktop" "$datos/applications/odysseyvk-play.desktop"
+# Bind both desktop IDs to this prefix, including the legacy taskbar icon.
+# By now the program is installed and its service restarted. An entry that
+# needs a look must not turn that into a failed installation or update.
+if ! bash "$prefix/lib/odysseyvk/desktop-migration.sh" --prepare ||
+   ! bash "$prefix/lib/odysseyvk/desktop-migration.sh" "$desktop_check"; then
+  echo "[install] The menu entries were left as they are. Check them with: bash $prefix/lib/odysseyvk/desktop-migration.sh --verify" >&2
+fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f "$datos/icons/hicolor" || true
 fi

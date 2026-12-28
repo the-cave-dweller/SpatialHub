@@ -1,7 +1,7 @@
 /* prueba_cambio.cpp — reproduces switching networks with the viewer's 1/2 button: opens ours on the graphics card and
    switches to Samsung's, which goes to the CPU when the card is short of memory. It is the path of the 24 Nov hang.
    g++ -O2 -DHAVE_ORT -Isrc -I/usr/include/onnxruntime tools/prueba_cambio.cpp src/depth.cpp \
-       src/util.cpp -lonnxruntime -ldl -o /tmp/cambio && /tmp/cambio OUR_PATH SAMSUNG_PATH   */
+       src/util.cpp -ldl -o /tmp/cambio && /tmp/cambio OUR_PATH SAMSUNG_PATH   (3.6.28: the library is opened at run time) */
 #include "depth.h"
 
 #include <cstdio>

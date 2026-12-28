@@ -1,8 +1,20 @@
 /* preferencias.cpp — see preferencias.h. */
 #include "preferencias.h"
+#include "cover_poster.h"
+#include "store_sync.h"
+#include "image_viewer.h"
+#include "panel_cache.h"
+#include "dashboard_art.h"
+#include "desktop_home.h"
+#include <unordered_map>
+#include <string_view>
+#include "steam_store.h"
+#include "pad_symbols.h"
+#include "console_login.h"
 #include "hub_pages.h"
 #include "plugin_panel.h"   /* (2.8.0) plugins' pages */
 #include "video_profile.h"
+#include "parallax_axes.h"
 #include "priority_choice.h"
 
 #include "monitor.h"
@@ -39,7 +51,10 @@
 #include "teclado.h"     /* (2.0) the controller's on-screen keyboard, KWin's input method */
 #include "depth_memory.h"
 #include "fg_memory.h"
+#include "fg_menu.h"
+#include "fg_video_edit.h"
 #include "option_conflicts_state.h"   /* (3.0.6) options that break each other */
+#include "cpu_placement.h"   /* (3.5.12) the game's CPU cores on a CPU with two L3 sizes */
 #include "fg_pacing.h"
 #include "fg_defaults.h"   /* (3.0.12) the frame generation by default */
 #include "handover.h"
@@ -77,10 +92,12 @@ extern char **environ;
 #include "headshare.h"   /* (3.0.30) Cámara y seguimiento's card: the head as the tracker shares it */
 #include "../capa/feature_guard.h"   /* (3.0.30) Smoke's section: its per-game memory */
 #include "ownlist.h"   /* (v1.18, v1.86) what the user adds in Integraciones: parameters, commands and options */
-#include "mako.h"   /* (v1.18) MAKO FG: its install button, next to ENABLE_MAKO */
+#include "mako.h"
 #include "attract.h"   /* (v1.72) the covers' colour */
 #include "games_order.h"   /* (v1.74) */
+#include "fx_modules.h"
 #include "efectos.h"   /* (v1.18) the ReShade effects: General and each cover's icon */
+#include "forge_presence.h"
 #include "neural_forge_app.h"   /* (2.7.0) Neural Forge's app in the background: its setting */
 #include "neural_forge_ctl.h"   /* (2.6.22) Efectos → Renderizado neuronal: Neural Forge's settings */
 #include "neural_in_game.h"    /* (2.7.1) and what the running game has loaded of either */
@@ -91,13 +108,16 @@ extern char **environ;
 #include "plugin_actions.h"     /* (2.8.0) Ajustes › Complementos: the distribution, commands run apart */
 #include "neural_models.h"      /* (2.7.5) the plugin's own models: the list, importing, downloading, removing */
 #include "neural_plugin_ctl.h"  /* (2.6.31) SpatialHub's own neural rendering inside the game */
+#include "neural_slots.h"
 #include "neural_profiles.h"    /* (2.7.0) and the section's named profiles */
 #include "neural_switch.h"      /* (2.7.3) which of the two acts in a game that runs with both, and the hand-over between them */
 #include "neural_viewer_host.h" /* (2.7.5) the plugin's pass in the viewer: the desktop, videos and any game, with settings of their own */
 #include "neural_fovea.h"       /* (2.7.9) «Detalle donde miras»: the plugin's foveation, steered by the head or the motion */
 #include "neural_compare.h"     /* (2.7.11) «Comparar con»: two models or two looks on the preview's line */
 #include "neural_offload.h"     /* (3.0) which card runs our neural rendering */
+#include "vm_device_bridge.h"   /* (3.6.2) the pads in a Guesthouse Windows VM (vm-device-bridge): its row and its status */
 #include "util.h"
+#include "library_focus.h"
 #include "compositor_card.h"   /* (2.6.20) the card KWin composites on */
 #include "json_mini.h"
 #include "panel_layout.h"
@@ -113,7 +133,7 @@ extern char **environ;
 
 #if defined(HAVE_JPEG)
 #include <jpeglib.h>
-#elif defined(HAVE_OPENCV)
+#elif defined(HAVE_OPENCV_IMAGES)   /* (3.6.28) only without libjpeg: the tracker's OpenCV is in its module (track_module.h) */
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #endif
@@ -172,19 +192,15 @@ std::vector<std::string> todosVdf(const std::string &txt, const std::string &cla
   return sal;
 }
 
-/* A game's vertical cover in Steam's cache: `library_600x900.jpg`, loose or inside a folder named after a hash; otherwise,
-   `library_capsule.jpg`, which in the new cache is the same. */
-std::string coverFile(const std::string &raizSteam, const std::string &id) {
-  const std::string dir = raizSteam + "/appcache/librarycache/" + id;
+// A portrait cannot fill the featured landscape. Its thumbnail stays in the card.
+std::string featuredFile(const std::string &root, const std::string &id) {
+  const auto dir = std::filesystem::path(root)/"appcache"/"librarycache"/id;
   std::error_code ec;
-  std::string mejor, segunda;
-  for (auto it = std::filesystem::recursive_directory_iterator(dir, ec); !ec && it != std::filesystem::recursive_directory_iterator();
-       it.increment(ec)) {
-    const std::string n = it->path().filename().string();
-    if (n == "library_600x900.jpg") mejor = it->path().string();
-    else if (n == "library_capsule.jpg") segunda = it->path().string();
+  for (std::filesystem::recursive_directory_iterator it(dir,ec),end; !ec && it!=end; it.increment(ec)) {
+    if (it.depth()>=2) it.disable_recursion_pending();
+    if (it->path().filename()=="library_hero.jpg" && coverart::readable(it->path())) return it->path().string();
   }
-  return !mejor.empty() ? mejor : segunda;
+  return {};
 }
 #if defined(HAVE_JPEG)
 /* `whole`: as it is, and not at half or less */
@@ -213,6 +229,9 @@ bool readJpeg(const std::string &ruta, bool whole, std::vector<uint8_t> &src, in
     while (!whole && cinfo.scale_denom < 8 && (int)cinfo.image_width / (int)(cinfo.scale_denom * 2) >= 280 &&
            (int)cinfo.image_height / (int)(cinfo.scale_denom * 2) >= 420)
       cinfo.scale_denom *= 2;
+    jpeg_calc_output_dimensions(&cinfo);
+    if (uint64_t(cinfo.output_width)*cinfo.output_height > (32u<<20))
+      throw std::runtime_error("Image exceeds the cover pixel limit");
     jpeg_start_decompress(&cinfo);
     sw = (int)cinfo.output_width, sh = (int)cinfo.output_height;
     src.resize((size_t)sw * sh * 3u);
@@ -261,11 +280,8 @@ bool readPng(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h
 #endif
 /* (1.98) a cover to the list's 280 x 420 (2:3): what does not fit is cut from the middle (Steam's already come at 2:3, Heroic's and
    Lutris's at 3:4) and each block becomes its average, like the earlier INTER_AREA. `ch`: 3 (RGB) or 4 (RGBA) */
-std::shared_ptr<std::vector<uint8_t>> fitCover(const std::vector<uint8_t> &src, int sw, int sh, int ch) {
-  const int dw = 280, dh = 420;
-  int cx = 0, cy = 0, cw = sw, chh = sh;
-  if ((long long)sw * dh > (long long)sh * dw) cw = (int)((long long)sh * dw / dh), cx = (sw - cw) / 2;
-  else chh = (int)((long long)sw * dh / dw), cy = (sh - chh) / 2;
+static std::shared_ptr<std::vector<uint8_t>> shrinkCover(const std::vector<uint8_t> &src, int sw, int ch,
+                                                           int cx, int cy, int cw, int chh, int dw, int dh) {
   auto px = std::make_shared<std::vector<uint8_t>>((size_t)dw * dh * 4u);
   for (int y = 0; y < dh; y++) {
     const int y0 = cy + y * chh / dh, y1 = std::max(y0 + 1, cy + (y + 1) * chh / dh);
@@ -282,6 +298,22 @@ std::shared_ptr<std::vector<uint8_t>> fitCover(const std::vector<uint8_t> &src, 
   }
   return px;
 }
+std::shared_ptr<std::vector<uint8_t>> fitCover(const std::vector<uint8_t> &src, int sw, int sh, int ch, Juego &game) {
+  const int dw = 280, dh = 420;
+  int cx = 0, cy = 0, cw = sw, chh = sh;
+  if ((long long)sw * dh > (long long)sh * dw) cw = (int)((long long)sh * dw / dh), cx = (sw - cw) / 2;
+  else chh = (int)((long long)sw * dh / dw), cy = (sh - chh) / 2;
+  // Retain the original aspect for the desktop without changing legacy
+  // thumbnails, the controller carousel or the image used for colour sampling.
+  if (cw != sw || chh != sh) {
+    const float scale = std::min(280.f/sw,420.f/sh);
+    game.originalW = std::max(1,int(std::round(sw*scale)));
+    game.originalH = std::max(1,int(std::round(sh*scale)));
+    game.originalAspect = shrinkCover(src,sw,ch,0,0,sw,sh,game.originalW,game.originalH);
+  }
+  return shrinkCover(src,sw,ch,cx,cy,std::max(1,cw),std::max(1,chh),dw,dh);
+}
+
 /* (1.98) an image file read whole, whichever of the two it is (by its first bytes: Heroic's cache has no extension); RGBA */
 bool readImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int &h, bool whole) {
   unsigned char head[8] = {0};
@@ -305,50 +337,138 @@ bool readImage(const std::string &path, std::vector<uint8_t> &rgba, int &w, int 
 #if defined(HAVE_PNG)
   if (head[0] == 0x89 && head[1] == 'P' && head[2] == 'N' && head[3] == 'G') return readPng(path, rgba, w, h);
 #endif
+#if defined(HAVE_OPENCV_IMAGES) && !defined(HAVE_JPEG)
+  try {
+    const cv::Mat image = cv::imread(path,cv::IMREAD_COLOR);
+    if (image.empty() || image.cols<16 || image.rows<16 || image.total()>(32u<<20)) return false;
+    cv::Mat converted;
+    cv::cvtColor(image,converted,cv::COLOR_BGR2RGBA);
+    w=image.cols; h=image.rows;
+    rgba.assign(converted.datastart,converted.dataend);
+    return true;
+  } catch (const cv::Exception &) { return false; }
+#endif
   (void)whole, (void)w, (void)h, (void)rgba;
   return false;
 }
+// Keep just the last featured landscape, at its original quality. The card can
+// be rebuilt a second time when its portrait finishes loading.
+bool featuredImage(const std::string &file,std::vector<uint8_t> &pixels,int &w,int &h) {
+  constexpr size_t maxBytes=16u<<20;
+  const auto version=panelcache::stamp(file);
+  const auto slot=panelcache::slot("featured.rgba");
+  std::string data;
+  if (!version.empty() && panelcache::read(slot,maxBytes+512,data)) {
+    const auto end=data.find('\n');
+    if (end<512) {
+      std::istringstream header(data.substr(0,end));
+      std::string key;
+      if ((header>>key>>w>>h) && key==version && w>1 && h>1 && w<=16384 && h<=16384 &&
+          data.size()-end-1==size_t(w)*h*4) {
+        pixels.assign(data.begin()+end+1,data.end());
+        if (panelcache::tracing()) std::fprintf(stderr,"[cache] featured landscape reused\n");
+        return true;
+      }
+    }
+  }
+  if (!readImage(file,pixels,w,h,true)) return false;
+  if (!slot.empty() && !version.empty() && pixels.size()<=maxBytes && version==panelcache::stamp(file)) {
+    data=version+" "+std::to_string(w)+" "+std::to_string(h)+"\n";
+    data.append(reinterpret_cast<const char*>(pixels.data()),pixels.size());
+    panelcache::save(slot,data);
+  }
+  return true;
+}
+
+// Only thumbnail workers use the disk cache. Full-size previews still load on demand.
+// Standard portraits retain their existing cache keys. The other candidates
+// can contain a small icon, whose derived poster depends on the game title.
+std::string posterRecipe(const std::string &path,const Juego &game) {
+  if (path.find("/library_600x900.")!=path.npos || path.find("/library_capsule.")!=path.npos) return {};
+  return "poster2-"+std::to_string(panelcache::tag(game.id+"|"+game.nombre));
+}
+struct CachedCover {
+  Juego &game;
+  panelcache::Artwork artwork;
+  bool hit = false;
+  CachedCover(const std::string &path,Juego &j,int width=280,int height=420)
+      : game(j), artwork(path,width,height,posterRecipe(path,j)) {
+    if (panelcache::active && (hit=artwork.get(j))) {
+      ++panelcache::active->reused;
+      if (width==280) attract::coverGlow(j.cara->data(),width,height,j.glow);
+    }
+  }
+  ~CachedCover() {
+    if (panelcache::active && !hit && game.cara) {
+      ++panelcache::active->decoded;
+      if (artwork.put(game)) ++panelcache::active->saved;
+    }
+  }
+};
 /* (1.98) the cover of another store's game, from its file */
-void loadCoverFile(const std::string &path, Juego &j) {
+void loadCoverFile(const std::string &path, Juego &j, bool steam = false) {
+  if (path.empty()) return;
+  CachedCover cache(path,j);
+  if (cache.hit) return;
   std::vector<uint8_t> rgba;
   int w = 0, h = 0;
-  if (path.empty() || !readImage(path, rgba, w, h, false)) return;
-  auto px = fitCover(rgba, w, h, 4);
+  if (!readImage(path, rgba, w, h, false)) return;
+  coverart::prepare(rgba,w,h,j.nombre,steam);
+  auto px = fitCover(rgba, w, h, 4, j);
   j.cara = px;
   j.caraW = 280, j.caraH = 420;
   attract::coverGlow(px->data(), 280, 420, j.glow);
+}
+// Called only after every local image candidate failed. A newly available
+// real cover therefore wins even if the title poster is still cached.
+void titlePoster(Juego &game) {
+  if (game.cara || game.id.empty() || game.nombre.empty() || !game.installed) return;
+  CachedCover cache("",game);
+  if (cache.hit) return;
+  auto pixels=std::make_shared<std::vector<uint8_t>>();
+  coverart::poster(*pixels,game.caraW,game.caraH,game.nombre);
+  game.cara=pixels;
+  attract::coverGlow(pixels->data(),game.caraW,game.caraH,game.glow);
 }
 /* (1.98) the other stores' covers by id, for coverWhole (which may go on another thread) */
 std::mutex g_coverPathsMutex;
 std::map<std::string, std::string> g_coverPaths;
-void cargaCaratula(const std::string &raizSteam, Juego &j) {
-#if defined(HAVE_JPEG) || defined(HAVE_OPENCV)
-  const std::string ruta = coverFile(raizSteam, j.id);
-  if (ruta.empty()) return;
-#if defined(HAVE_JPEG)
-  std::vector<uint8_t> src;
-  int sw = 0, sh = 0;
-  if (!readJpeg(ruta, false, src, sw, sh)) return;
-  auto px = fitCover(src, sw, sh, 3);   /* (1.98) the same reduction as the other stores' covers */
-  j.cara = px;
-  j.caraW = 280, j.caraH = 420;
-  attract::coverGlow(px->data(), 280, 420, j.glow);
-#else
-  cv::Mat m = cv::imread(ruta, cv::IMREAD_COLOR);
-  if (m.empty() || m.cols < 16 || m.rows < 16) return;
-  cv::Mat chico, rgba;
-  cv::resize(m, chico, cv::Size(280, 420), 0, 0, cv::INTER_AREA);
-  cv::cvtColor(chico, rgba, cv::COLOR_BGR2RGBA);
-  auto px = std::make_shared<std::vector<uint8_t>>((size_t)rgba.cols * rgba.rows * 4u);
-  for (int y = 0; y < rgba.rows; y++) std::memcpy(px->data() + (size_t)y * rgba.cols * 4u, rgba.ptr(y), (size_t)rgba.cols * 4u);
-  j.cara = px;
-  j.caraW = rgba.cols, j.caraH = rgba.rows;
-  attract::coverGlow(px->data(), rgba.cols, rgba.rows, j.glow);
-#endif
-#else
-  (void)raizSteam;
-  (void)j;
-#endif
+// Use the same fallback order for grid thumbnails and full-size previews.
+// Read the game's own installation folder only when the client has no usable image.
+template<class Load>
+bool steamPicture(const std::string &root, const std::string &id, Load load, bool installed = true) {
+  if (root.empty() || !coverart::appId(id)) return false;
+  if (coverart::steam(root,id,integ::rutaLocalconfig(),load)) return true;
+  if (const auto *home=std::getenv("HOME")) {
+    std::error_code ec;
+    for (const auto *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
+      const auto other=std::string(home)+rel;
+      if (other==root || !fileExists(other+"/steamapps/libraryfolders.vdf") ||
+          std::filesystem::equivalent(root,other,ec)) continue;
+      if (coverart::steam(other,id,{},load)) return true;
+    }
+  }
+  if (!installed) return false;
+  std::string vdf;
+  leeTexto(root+"/steamapps/libraryfolders.vdf",vdf);
+  auto folders=todosVdf(vdf,"path");
+  if (std::find(folders.begin(),folders.end(),root)==folders.end()) folders.push_back(root);
+  for (const auto &library:folders) {
+    const auto apps=std::filesystem::path(library)/"steamapps";
+    const auto file=apps/("appmanifest_"+id+".acf");
+    std::string text;
+    if (coverart::readable(file) && leeTexto(file.string(),text) && valorVdf(text,"appid")==id &&
+        coverart::installIcon(apps,valorVdf(text,"installdir"),load)) return true;
+  }
+  return false;
+}
+void cargaCaratula(const std::string &root, Juego &game) {
+  if (game.cara) return;
+  steamPicture(root,game.id,[&](const std::string &path) {
+    loadCoverFile(path,game,true);
+    return bool(game.cara);
+  });
+  titlePoster(game);
 }
 
 /* (v1.16, from Noa3's PR #2) whether a game goes into 3D: what it has noted (the last one, as the service reads it) or,
@@ -508,12 +628,17 @@ bool leerPortapapeles(std::string &texto) {
 }  // namespace
 
 bool excludedFrom3D(const Valores &values, const std::string &app) {
+  if (imageviewer::matches(app)) return true;
   const auto it = std::find_if(values.recordadas.rbegin(), values.recordadas.rend(),
                                [&](const auto &rule) { return rule.first == app; });
   return it != values.recordadas.rend() && it->second == "flat";
 }
 
 bool toggleDesktop3D(const std::string &app, std::string *notice) {
+  if (imageviewer::matches(app)) {
+    if (notice) *notice = idioma::trf("{} se queda en 2D", {app});
+    return false;
+  }
   if (app.empty() || app.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos) return false;
   const bool restore = excludedFrom3D(leer(), app);
   std::string err;
@@ -529,37 +654,65 @@ bool readWallpaperImage(const std::string &path, std::vector<uint8_t> &rgba, int
   return readImage(path, rgba, w, h, false);
 }
 
-bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h) {
+bool coverWhole(const std::string &id, std::vector<uint8_t> &rgba, int &w, int &h, const std::string &name) {
+  const auto fallback=[&] {
+    if (id.empty() || name.empty()) return false;
+    rgba.clear();
+    w=h=0;
+    coverart::poster(rgba,w,h,name);
+    return true;
+  };
   if (stores::isOther(id)) {   /* (1.98) another store's, from the file allGames found */
     std::string path;
     {
       std::lock_guard<std::mutex> lock(g_coverPathsMutex);
       if (const auto it = g_coverPaths.find(id); it != g_coverPaths.end()) path = it->second;
     }
-    return !path.empty() && readImage(path, rgba, w, h, true);
-  }
-#if defined(HAVE_JPEG)
-  const char *home = std::getenv("HOME");
-  if (!home) return false;
-  for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
-    std::error_code ec;
-    if (!std::filesystem::exists(std::string(home) + rel + "/steamapps/libraryfolders.vdf", ec)) continue;
-    const std::string file = coverFile(std::string(home) + rel, id);   /* Steam's cache is in the first one, as in juegosSteam */
-    std::vector<uint8_t> rgb;
-    if (file.empty() || !readJpeg(file, true, rgb, w, h)) return false;
-    rgba.resize((size_t)w * h * 4u);
-    for (size_t k = 0; k < (size_t)w * h; k++) rgba[4 * k] = rgb[3 * k], rgba[4 * k + 1] = rgb[3 * k + 1], rgba[4 * k + 2] = rgb[3 * k + 2], rgba[4 * k + 3] = 255;
+    if (path.empty() || !readImage(path,rgba,w,h,true)) return fallback();
+    coverart::prepare(rgba,w,h,name,false);
     return true;
   }
-#else
-  (void)id, (void)rgba, (void)w, (void)h;
-#endif
-  return false;
+  const auto root=integ::raizSteam();
+  return steamPicture(root,id,[&](const std::string &file) {
+    if (!readImage(file,rgba,w,h,true)) return false;
+    coverart::prepare(rgba,w,h,name,true);
+    return true;
+  }) || fallback();
 }
 
 static bool g_seeHidden = false;   /* (v1.74) Juegos shows the hidden ones */
 static int g_storeView = -1;       /* (1.98) Juegos shows only that store's games (stores::kSteam...); -1 = all of them, mixed */
+// Account management must never replace the library when a filter changes.
+static int g_accountPage = -1;
+void accountView(int store) {
+  g_accountPage = store >= stores::kEpic && store <= stores::kAmazon ? store : int(stores::kCount);
+}
+
+static int heroicSource(const Juego &j) {
+  if (j.store == stores::kHeroic) {
+    if (j.id.rfind("heroic:legendary:",0)==0) return stores::kEpic;
+    if (j.id.rfind("heroic:gog:",0)==0) return stores::kGog;
+    if (j.id.rfind("heroic:nile:",0)==0) return stores::kAmazon;
+  }
+  return -1;
+}
+
+bool inStore(const Juego &game, int store) {
+  return store < 0 || store == game.store || store == heroicSource(game);
+}
+
+static std::array<int, stores::kCount> installedCounts(const std::vector<Juego> &games) {
+  std::array<int, stores::kCount> counts{};
+  for (const auto &j : games) {
+    if (!j.installed || j.store < 0 || j.store >= stores::kCount) continue;
+    ++counts[j.store];
+    // A Heroic game is visible by launcher or original store, once in All.
+    if (int source = heroicSource(j); source >= 0) ++counts[source];
+  }
+  return counts;
+}
 static bool g_seeNotInstalled = true;   /* (1.98) Juegos' «No instalados» section, unfolded */
+static std::string g_librarySearch;
 static std::string g_gameSearch;        /* (1.98) what is looked for among them */
 
 /* (1.98) a store's icon for Juegos, 48 x 48 RGBA from its PNG in the icon theme, read once (empty: its initial is drawn) */
@@ -596,7 +749,29 @@ static Hud::State::Store storeFor(int t) {
   return s;
 }
 
-std::vector<Juego> juegosSteam(bool conCaratulas) {
+// Decode a private copy. The panel publishes a batch only for its original catalogue.
+void loadPanelCover(Juego &game) {
+  if (game.store == stores::kSteam) {
+    if (const char *home = std::getenv("HOME")) {
+      for (const char *rel : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
+        const auto root = std::string(home) + rel;
+        if (!fileExists(root + "/steamapps/libraryfolders.vdf")) continue;
+        cargaCaratula(root, game);
+        break;
+      }
+    }
+  } else {
+    std::string path;
+    {
+      std::lock_guard<std::mutex> lock(g_coverPathsMutex);
+      if (const auto it = g_coverPaths.find(game.id); it != g_coverPaths.end()) path = it->second;
+    }
+    if (!path.empty()) loadCoverFile(path, game);
+    titlePoster(game);
+  }
+}
+
+std::vector<Juego> juegosSteam(bool conCaratulas, const std::atomic<bool> *cancelled) {
   std::vector<Juego> sal;
   const char *home = std::getenv("HOME");
   if (!home) return sal;
@@ -608,30 +783,44 @@ std::vector<Juego> juegosSteam(bool conCaratulas) {
     raices.push_back(base);
     for (const std::string &p : todosVdf(vdf, "path")) raices.push_back(p);
   }
+  panelcache::Index index;
   std::vector<std::string> vistas, ids;
   for (const std::string &r : raices) {
     std::error_code ec;
+    if (cancelled && *cancelled) return {};
     const std::filesystem::path real = std::filesystem::weakly_canonical(r, ec);
     const std::string clave = ec ? r : real.string();
     if (std::find(vistas.begin(), vistas.end(), clave) != vistas.end()) continue;
     vistas.push_back(clave);
-    for (const auto &e : std::filesystem::directory_iterator(clave + "/steamapps", ec)) {
+    // A removable library may disappear during the scan. Keep the remaining libraries.
+    for (std::filesystem::directory_iterator it(clave + "/steamapps", ec), end; !ec && it != end; it.increment(ec)) {
+      if (cancelled && *cancelled) return {};
+      const auto &e = *it;
       const std::string n = e.path().filename().string();
       if (n.rfind("appmanifest_", 0) != 0 || n.size() < 17 || n.substr(n.size() - 4) != ".acf") continue;
-      std::string txt;
-      if (!leeTexto(e.path().string(), txt)) continue;
       Juego j;
-      j.id = valorVdf(txt, "appid");
-      j.nombre = valorVdf(txt, "name");
-      j.ultimaVez = std::atoll(valorVdf(txt, "LastPlayed").c_str());
-      /* StateFlags 4 = fully installed; half downloaded it is not offered */
-      if (j.id.empty() || esHerramienta(j.nombre) || !(std::atoi(valorVdf(txt, "StateFlags").c_str()) & 4)) continue;
+      panelcache::Title title;
+      if (!index.get(e.path().string(),title,[&](panelcache::Title &t) {
+        std::string txt;
+        if (!leeTexto(e.path().string(),txt)) return false;
+        t.id = valorVdf(txt,"appid");
+        t.name = valorVdf(txt,"name");
+        t.last = std::atoll(valorVdf(txt,"LastPlayed").c_str());
+        t.flags = std::atoi(valorVdf(txt,"StateFlags").c_str());
+        return !t.id.empty() && !t.name.empty();
+      },j.manifestRevision)) continue;
+      if (title.id.find_first_not_of("0123456789") != std::string::npos ||
+          title.id.empty() || esHerramienta(title.name) || !(title.flags & 4)) continue;
+      j.id=std::move(title.id);
+      j.nombre=std::move(title.name);
+      j.ultimaVez=title.last;
       if (std::find(ids.begin(), ids.end(), j.id) != ids.end()) continue;
       ids.push_back(j.id);
       if (conCaratulas) cargaCaratula(raices.front(), j);
       sal.push_back(j);
     }
   }
+  if (!cancelled || !*cancelled) index.finish();
   std::sort(sal.begin(), sal.end(), [](const Juego &a, const Juego &b) {
     if (a.ultimaVez != b.ultimaVez) return a.ultimaVez > b.ultimaVez;
     return a.nombre < b.nombre;
@@ -639,23 +828,88 @@ std::vector<Juego> juegosSteam(bool conCaratulas) {
   return sal;
 }
 
+std::shared_ptr<const std::vector<Juego>> steamHistory(std::set<std::string> installed) {
+  auto results = std::make_shared<std::vector<Juego>>();
+  const auto root = integ::raizSteam();
+  panelcache::BatchScope cache;
+  size_t thumbnails = 0;
+  auto append = [&](Juego game, const std::string &path) {
+    game.installed = false;
+    // Keep the history cache local and bounded regardless of account size.
+    auto decode=[&](const std::string &candidate) {
+      CachedCover thumbnail(candidate,game,144,216);
+      if (thumbnail.hit) return true;
+      std::vector<uint8_t> rgba;
+      int w=0,h=0;
+      if (!readImage(candidate,rgba,w,h,false) || w<=0 || h<=0) return false;
+      coverart::prepare(rgba,w,h,game.nombre,game.store==stores::kSteam);
+      game.caraW=144;
+      game.caraH=216;
+      game.cara=shrinkCover(rgba,w,4,0,0,w,h,game.caraW,game.caraH);
+      return true;
+    };
+    if (thumbnails<384 && (game.store==stores::kSteam ? steamPicture(root,game.id,decode,false) :
+                           !path.empty() && decode(path))) ++thumbnails;
+    results->push_back(std::move(game));
+  };
+  if (!root.empty()) for (const auto &[id,name] : integ::steamPlayHistory()) {
+    if (esHerramienta(name) || !installed.insert(id).second) continue;
+    Juego game;
+    game.id = id;
+    game.nombre = name;
+    append(std::move(game), {});
+  }
+  for (const auto &o : stores::availableGames()) {
+    if (!installed.insert(o.id).second) continue;
+    Juego game;
+    game.id = o.id;
+    game.store = o.store;
+    game.nombre = o.name;
+    game.detail = o.detail;
+    game.ultimaVez = o.lastPlayed;
+    if (const int t = heroicSource(game); t >= 0) {
+      const auto key = std::string(accounts::key(t-stores::kEpic)) + ":" + o.id.substr(o.id.find(':',7)+1);
+      if (installed.count(key)) continue; // Prefer the native account installation action.
+    }
+    append(std::move(game), o.cover);
+  }
+  return results;
+}
+
 std::vector<Juego> allGames(bool withCovers) {
-  std::vector<Juego> all = juegosSteam(withCovers);
+  return includeOtherStores(juegosSteam(withCovers), withCovers);
+}
+
+// Launchers without a last-played field can still participate in Recents.
+// Only remember successful local launches, never an install or a store visit.
+static std::string recentPath(const std::string &id) {
+  return panelcache::slot(std::to_string(panelcache::tag(id)) + ".played");
+}
+
+std::vector<Juego> includeOtherStores(std::vector<Juego> all, bool withCovers) {
   std::map<std::string, std::string> paths;
   const std::vector<stores::Game> others = stores::games();
-  /* a game of the account in Epic, GOG or Amazon that Heroic already lists (same store, same id) goes once: Heroic's */
+  std::set<std::string> heroic;
+  for (const auto &g : others)
+    if (g.store == stores::kHeroic) heroic.insert(g.id);
+  // Prefer the installed launcher when the native account lists the same game.
   auto inHeroic = [&](const stores::Game &g) {
     const int a = accounts::ofId(g.id);
     if (a < 0) return false;
     static const char *kRunner[accounts::kCount] = {"legendary", "gog", "nile"};
     const std::string twin = std::string("heroic:") + kRunner[a] + ":" + g.id.substr(std::strlen(accounts::key(a)) + 1);
-    return std::any_of(others.begin(), others.end(), [&](const stores::Game &o) { return o.id == twin; });
+    return heroic.count(twin) != 0;
   };
   for (const stores::Game &g : others) {
     if (inHeroic(g)) continue;
     Juego j;
     j.id = g.id, j.nombre = g.name, j.ultimaVez = g.lastPlayed, j.store = g.store, j.detail = g.detail, j.installed = g.installed;
-    if (withCovers) loadCoverFile(g.cover, j);
+    if (j.installed) {
+      std::string when;
+      if (panelcache::read(recentPath(j.id), 32, when))
+        j.ultimaVez = std::max(j.ultimaVez, std::atoll(when.c_str()));
+    }
+    if (withCovers) { loadCoverFile(g.cover, j); titlePoster(j); }
     if (!g.cover.empty()) paths[g.id] = g.cover;
     all.push_back(std::move(j));
   }
@@ -686,7 +940,10 @@ bool lanzarJuego(const std::string &id, std::string *err, const std::string &con
     else if (!handover::noteLaunch(target)) std::fprintf(stderr, "[launch] Could not record the selected output %s\n", target.output.c_str());
   }
   if (external) {
-    if (stores::launch(id, err)) return true;
+    if (stores::launch(id, err)) {
+      panelcache::save(recentPath(id), std::to_string(::time(nullptr)));
+      return true;
+    }
     if (err && err->empty()) *err = idioma::tr("no se pudo arrancar");
     return false;
   }
@@ -742,6 +999,8 @@ Valores leer() {
   v.enBarraTareas = si(de("barra_tareas"), true);
   v.fondos = si(de("fondos"), true);   /* (2.2) on unless turned off: Rodolfo, «que los fondos de pantalla esten activos por default» */
   v.animaciones = si(de("animaciones"), true);
+  v.startupMode = consolestart::parse(de("startup_mode"));
+  v.gameIntro = si(de("game_intro"), true);
   v.mando = si(de("mando"), true);
   v.mandoDerecha = de("mando_confirmar") == "derecha";
   v.guiaASteam = si(de("guia_a_steam"), false);
@@ -1632,16 +1891,39 @@ struct NeuralHandOver {
   neuralswitch::Done done;
 };
 NeuralHandOver g_neuralHandOver;
-static const char *forgeRouteReason() {
-  return idioma::tr("Neural Forge está desactivado mientras se usan dos GPU juntas.");
+/* (3.5.6) why Neural Forge's route is blocked (launch_decision.h, ForgeWhy), in the menu's words; one-GPU blocks keep the old sentence */
+static std::string forgeWhyText(launchdecision::ForgeWhy why) {
+  using W = launchdecision::ForgeWhy;
+  switch (why) {
+    case W::OldLayer: return idioma::tr("Neural Forge necesita la versión 4.8 o posterior para usar dos GPU.");
+    case W::NoLayer: return idioma::tr("No se encontró la capa de Neural Forge.");
+    case W::Gamescope: return idioma::tr("Con dos GPU, Neural Forge no funciona dentro de gamescope.");
+    case W::Hdr: return idioma::tr("Con dos GPU, Neural Forge no admite HDR.");
+    case W::InGameGenerator: return idioma::tr("Con dos GPU, Neural Forge no funciona con un generador de cuadros dentro del juego.");
+    case W::ViewerStageMoved: return idioma::tr("Con dos GPU, Neural Forge necesita el visor en la tarjeta del monitor.");
+    case W::OtherOffloadTarget: return idioma::tr("La línea del juego manda Neural Forge a otra tarjeta.");
+    case W::OutputNotNvidia: return idioma::tr("Con dos GPU, Neural Forge necesita una tarjeta NVIDIA en el monitor.");
+    case W::NoViewer: return idioma::tr("Con dos GPU, Neural Forge necesita que el visor muestre el juego.");
+    case W::UserSaid: return idioma::tr("La línea del juego desactiva la entrega a la segunda GPU.");
+    default: return idioma::tr("Neural Forge está desactivado mientras se usan dos GPU juntas.");
+  }
 }
+/* (3.5.6) the note of a route that hands the finished frame to the viewer: the monitor's card by name */
+static std::string forgeSinkNote(const integ::ForgeRoute &route) {
+  return idioma::trf("Neural Forge entrega el cuadro terminado al visor en {}.", {route.outputName.empty() ? std::string("GPU") : route.outputName});
+}
+static integ::ForgeRoute forgeRouteForGame(const std::string &app);
 static bool forgeBlockedForGame(const std::string &app);
+/* why Neural Forge is blocked for that game (empty: the panel's own game) */
+static std::string forgeRouteReason(const std::string &app = std::string()) { return forgeWhyText(forgeRouteForGame(app).why); }
 nfctl::Status neuralNfStatus(double every = 2.0) {
+  if (!forgepresence::available()) return {};
   static nfctl::Status last;
   if (!g_neuralSwitchBusy.load(std::memory_order_acquire)) last = nfctl::status(every);
   return last;
 }
 nfctl::Saved neuralNfSaved(const std::string &game) {
+  if (!forgepresence::available()) return {};
   if (!g_neuralSwitchBusy.load(std::memory_order_acquire)) return nfctl::saved(game);
   /* the files are read here, not through nfctl::saved's kept copy, which the other thread's change may be rewriting */
   nfctl::Saved s;
@@ -2059,7 +2341,7 @@ void filasRendimiento(Hud::State &st, const Valores &v, std::vector<std::string>
   };
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("VISOR 3D");
-  if (!st.sin3D) pon(s, "");   /* (v1.18) on a 2D monitor the 3D viewer's part does not come out */
+  if (!st.sin3D) pon(s, "");
   const auto hub = ajuste::leerEstadoHub();
   const auto ses = hub.find("sesion");
   const bool abierta = ses != hub.end() && !ses->second.empty() && ses->second != "ninguna" && ses->second != "full3d";
@@ -2190,11 +2472,20 @@ void filasPerfilMako(Hud::State &st, std::vector<std::string> &ids, const std::s
                      const optconflict::State *loaded = nullptr, const optconflict::State *now = nullptr);
 /* (3.0.12) a game's frame-generation model (its own or the games' default) and, with Weft, Weft's rows */
 static void filasModeloJuego(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const optconflict::State *loaded,
-                             const optconflict::State *now);
+                             const optconflict::State *now, bool viewerOnly);
 static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<Juego> &juegos, std::string *aviso);
 static std::string appidOfExe(const std::string &exe);   /* (3.2.18) */
 static std::string fgScreenKey();
 static std::string fgModelName(fgdefaults::Model m, bool full);
+
+static fgmenu::Choices fgChoices() {
+  const bool layer = mako::instalado();
+  return {layer, mako::generadorInstalado(), layer && !mako::dllLossless().empty()};
+}
+
+static bool gameGeneratorAvailable() {
+  return mako::instalado() && (mako::generadorInstalado() || !mako::dllLossless().empty());
+}
 /* (2.6.25) see preferencias.h. A second card named by hand with Neural Forge's trial left on (what `nf_offload = 1` always
    wrote) is Automatic where the layer has the trial, as it does the same there; without the trial it is the round trip */
 int nfSecondCardOption(const launchdecision::NfInput &in) {
@@ -2269,6 +2560,7 @@ void nfSecondCardRows(const NfSecondCard &c, Hud::ItemPanel &choice, Hud::ItemPa
 
 namespace {
 std::string g_integJuego;     /* the game whose integrations are shown (empty = everybody's) */
+static bool windowsSupport = false;
 bool g_integFromGames = false; /* (v1.77) it was opened from a cover's gear */
 int g_pestanaPedida = -1;
 bool g_browser = false;   /* (v1.88) see takeBrowser() */
@@ -2641,9 +2933,14 @@ static bool cambiarIntegraciones(const std::vector<std::pair<std::string, std::s
   if (integ::leerSteam(steam, nullptr)) integ::sincronizar(e, ids, steam);   /* what was changed from outside, first */
   bool sizes = false;
   for (const auto &[clave, valor] : changes) {
+    if (integ::gameLayerKey(clave) && integ::effectsViewerOnly(e, g_integJuego)) {
+      if (aviso) *aviso = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
+      return false;
+    }
     if ((clave == "neural_forge" && valor == "1" && integ::forgeUsesTwoCards(integ::efectivo(e, g_integJuego))) ||
         (clave == "nf_offload" && valor == "1")) {
-      if (aviso) *aviso = forgeRouteReason();
+      if (aviso) *aviso = clave == "nf_offload" ? forgeWhyText(launchdecision::ForgeWhy::OneCardBlocked)
+                                                : forgeWhyText(integ::forgeRoute(integ::efectivo(e, g_integJuego)).why);
       return false;
     }
     integ::fijar(e, g_integJuego, clave, valor);
@@ -2718,6 +3015,16 @@ static std::vector<std::string> exesDeMako(const integ::Estado &e, const std::st
   return v;
 }
 
+/* (3.5.12) why a game's CPU cores cannot be chosen: GameMode or the user's taskset or numactl in its commands decides them (the
+   launch stands aside for them, cpu_placement.h); empty when they can */
+static std::string cpuCoresHeldBy(const std::string &commands) {
+  if (commands.find("gamemoderun") != std::string::npos)
+    return idioma::tr("GameMode fija los núcleos de este juego: SpatialHub solo mueve sus procesos al otro lado");
+  if (commands.find("taskset") != std::string::npos || commands.find("numactl") != std::string::npos)
+    return idioma::tr("Tu taskset o numactl decide los núcleos de este juego: SpatialHub no los toca");
+  return {};
+}
+
 void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
@@ -2729,6 +3036,62 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (j.id == g_integJuego) nombreJuego = j.nombre;
   if (nombreJuego.empty()) g_integJuego.clear();
   const std::string &jid = g_integJuego;
+  const bool vmGame = stores::storeOf(jid) == stores::kGuesthouse;
+  if (jid.empty() || vmGame) {
+    const bool present = stores::installed(stores::kGuesthouse);
+    if (!present) windowsSupport = false;
+    if (present && jid.empty()) {
+      Hud::ItemPanel tabs;
+      tabs.tipo = Hud::ItemPanel::Opciones;
+      tabs.tabs = true;
+      tabs.opciones = {idioma::tr("Juegos"), idioma::tr("Soporte de Windows")};
+      tabs.elegido = windowsSupport ? 1 : 0;
+      pon(tabs, "guesthouse:tabs");
+    }
+    if (vmGame) {
+      Hud::ItemPanel back;
+      back.tipo = Hud::ItemPanel::Boton;
+      back.rotulo = nombreJuego;
+      back.nota = "Guesthouse";
+      back.valorTexto = idioma::tr("Todos los juegos");
+      back.valor = true;
+      pon(back, "integ:volver");
+    }
+    if (!present || vmGame || windowsSupport) {
+      st.virtualSurface = vmGame || (present && windowsSupport);
+      Hud::ItemPanel setup;
+      setup.tipo = Hud::ItemPanel::Boton;
+      setup.rotulo = present ? "Guesthouse" : idioma::tr("Soporte de Windows");
+      setup.nota = present ? idioma::tr("Administrar Guesthouse y Windows 11 Pro") : "Guesthouse";
+      setup.valorTexto = idioma::tr(present ? "Abrir" : "Instalar");
+      setup.valor = true;
+      pon(setup, "guesthouse:setup");
+      if (present || vmGame) {
+        Hud::ItemPanel note;
+        note.tipo = Hud::ItemPanel::Nota;
+        note.rotulo = idioma::tr("Los accesos de juegos publicados en Guesthouse aparecen en Juegos.");
+        pon(note, "");
+        for (const auto &game : juegos) {
+          if (game.store != stores::kGuesthouse || (vmGame && game.id != jid)) continue;
+          Hud::ItemPanel row;
+          row.tipo = Hud::ItemPanel::Info;
+          row.rotulo = game.nombre;
+          row.nota = game.detail;
+          pon(row, "");
+        }
+        return;
+      }
+    }
+  }
+  // Never expose controls based on partially checked Steam options.
+  if (st.steamLibraryPending) {
+    st.steamChecksRequested = true;  // The editor always needs live checks.
+    Hud::ItemPanel status;
+    status.tipo = Hud::ItemPanel::Nota;
+    status.rotulo = idioma::tr("Actualizando…");
+    pon(std::move(status), "");
+    return;
+  }
   /* what there is now: integraciones.conf with what was changed in Steam from outside (without saving: it is only looked
      at) */
   integ::Estado e = integ::cargar();
@@ -2747,6 +3110,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   };
   /* (v1.18) Rodolfo: «los juegos con dlss que tienen anticheat deberían usar una alternativa para la profundidad y que no
      se detecte»: this game's anticheat, if it carries one (anticheat.h) */
+  const bool hideGameLayers = integ::effectsViewerOnly(e, jid);
   const std::string anticheatJuego = jid.empty() ? std::string() : integ::sinCapa(jid);
   /* (3.0.6) what in this game breaks what (option_conflicts.h): as its files say it, and with the inactive side off */
   const std::pair<optconflict::State, optconflict::State> conf = gameConflicts(e, jid);
@@ -2761,6 +3125,9 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     if (!integ::instalado(clave)) {
       it.apagado = true, it.pastilla = idioma::tr("No instalada");
       it.ayuda = std::string(idioma::tr("Esta herramienta no está instalada en el equipo")) + (ayuda.empty() ? "" : " · " + ayuda);
+    } else if (integ::gameLayerKey(clave) && integ::effectsViewerOnly(e, jid)) {
+      it.apagado = true, it.pastilla = idioma::tr("Anticheat");
+      it.nota = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
     } else if (!anticheatJuego.empty() && std::strcmp(clave, "odysseyvk") == 0) {
       /* (v1.18) with anticheat our layer does not go into the game, however the switch is (integ::efectivo) */
       it.apagado = true, it.pastilla = idioma::tr("Anticheat");
@@ -2922,8 +3289,11 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     const int noGs = integ::instalado("gamescope") || conGs || native ? 0 : 2;
     r.estadosOpc = {0, noGs, noGs, conMako || (mako::instalado() && !exeEsc.empty()) ? 0 : 2};
     if (noGs) r.ayudas[1] = r.ayudas[2] = idioma::tr("Hace falta tener gamescope instalado");
-    if (r.estadosOpc[3])
-      r.ayudas[3] = mako::instalado() ? idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).") : idioma::tr("Con MAKO: hace falta tener MAKO instalado.");
+    if (!conMako && !mako::instalado()) {
+      r.opciones.pop_back(), r.ayudas.pop_back(), r.estadosOpc.pop_back();
+    } else if (r.estadosOpc[3]) {
+      r.ayudas[3] = idioma::tr("Ábrelo una vez con el 3D para saber su ejecutable (el perfil de MAKO va por él).");
+    }
     if (se.valor) pon(r, "integ:reescalar");
     /* (1.98) Rodolfo: «aqui en resolucion, no es la del juego, es a la que quieres escalar, si gustas separa una seccion para la del juego».
        Here, the one it is upscaled to; the game's, in a section of its own below. With «Gamescope nativo», no size at all */
@@ -3067,14 +3437,20 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
      header */
   auto esAjena = [](const char *clave) { return std::strcmp(clave, "vkdaedalus") == 0 || std::strcmp(clave, "vkbasalt") == 0; };
   for (const Var &v : vars) {
-    if (esAjena(v.clave)) continue;
+    if (hideGameLayers || esAjena(v.clave)) continue;
+    if (std::strcmp(v.clave, "neural_forge") == 0 && !forgepresence::available()) continue;
     const bool puesto = val(v.clave) == "1";
     const size_t k = interruptor(v.clave, idioma::tr(v.claro), idioma::tr(v.ayuda));
-    if (std::strcmp(v.clave, "neural_forge") == 0 && integ::forgeUsesTwoCards(ef)) {
-      st.items[k].apagado = true;
-      st.items[k].valor = false;
-      st.items[k].nota = forgeRouteReason();
-      continue;
+    if (std::strcmp(v.clave, "neural_forge") == 0) {
+      /* (3.5.6) with two GPUs, only the route that hands the finished frame to the viewer: the switch then says on which card */
+      const integ::ForgeRoute route = integ::forgeRoute(ef);
+      if (!route.allowed) {
+        st.items[k].apagado = true;
+        st.items[k].valor = false;
+        st.items[k].nota = forgeWhyText(route.why);
+        continue;
+      }
+      if (route.sink) st.items[k].nota = forgeSinkNote(route);   /* a game's own executable, below, still says itself */
     }
     if (st.items[k].nota.empty()) st.items[k].nota = std::string(v.nombre) + (puesto ? "=1" : "");
     /* (v1.18) turned off here because the game crashed with it (spatialhub game): it comes out off, with the time */
@@ -3163,7 +3539,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   }
 
   /* (v1.18) vkDaedalus and vkBasalt, folded. With any on the section comes out open: what is on is not hidden */
-  {
+  if (!hideGameLayers) {
     const bool algunaPuesta = val("vkdaedalus") == "1" || val("vkbasalt") == "1" || val("vkdaedalus_run") == "1";
     Hud::ItemPanel sp;
     sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = "vkDaedalus · vkBasalt", sp.talCual = true, sp.plegable = true;
@@ -3204,10 +3580,11 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       pon(ne, "");
     } else {
       /* (v1.25) with gamescope MAKO only comes in with the generation on: it is said */
-      ne.rotulo = exe + (val("gamescope") != "1" || !mako::instalado() ? std::string() : " · " + std::string(idioma::tr("con gamescope, MAKO solo entra en el juego con la generación encendida")));
+      const bool weftOnly = hideGameLayers || !gameGeneratorAvailable();
+      ne.rotulo = exe + (weftOnly || val("gamescope") != "1" ? std::string() : " · " + std::string(idioma::tr("con gamescope, MAKO solo entra en el juego con la generación encendida")));
       pon(ne, "");
-      filasModeloJuego(st, ids, exe, &confLoaded, &confNow);
-      if (mako::instalado() && !weftprofile::rules(weftprofile::of(exe, fgScreenKey()))) filasPerfilMako(st, ids, exe, jid, &confLoaded, &confNow);
+      filasModeloJuego(st, ids, exe, &confLoaded, &confNow, weftOnly);
+      if (!weftOnly && !weftprofile::rules(weftprofile::of(exe, fgScreenKey()))) filasPerfilMako(st, ids, exe, jid, &confLoaded, &confNow);
     }
   }
   /* (v1.18) the game's card, with the 3D monitor on another one (Rodolfo: «haz una opcion de offload con el monitor
@@ -3243,7 +3620,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       pon(tj, "integ:tarjeta_render");
       juego = draws;   /* below, where Neural Forge's model runs: against the card that draws */
       integ::Secundaria s;
-      if (val("neural_forge") == "1" && integ::secundariaNf(s, juego->pci)) {
+      if (forgepresence::available() && val("neural_forge") == "1" && integ::secundariaNf(s, juego->pci)) {
         /* (2.6.25) the ways Neural Forge has of using that card (nfSecondCardRows). Whether it shows the frame itself and where
            the model acts are settings Neural Forge keeps: read from its files, for this game or for all */
         const bool steamGame = jid.empty() || !stores::isOther(jid);
@@ -3267,11 +3644,50 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
         nf.estadosOpc[2] = nf.estadosOpc[3] = 2;
         nf.ayudas.resize(4);
         nf.ayudas[0] = idioma::trf("Usa la tarjeta del juego: {}.", {c.gameCard});
-        nf.nota = integ::forgeUsesTwoCards(ef) ? forgeRouteReason() : nf.ayudas[0];
-        nf.ayudas[2] = nf.ayudas[3] = forgeRouteReason();
+        const integ::ForgeRoute route = integ::forgeRoute(ef);
+        nf.nota = !route.allowed ? forgeWhyText(route.why) : nf.ayudas[0];
+        nf.ayudas[2] = nf.ayudas[3] = forgeWhyText(launchdecision::ForgeWhy::OneCardBlocked);
+        if (route.sink) {   /* (3.5.6) the route decides the card: the row only says which */
+          nf.nota = forgeSinkNote(route);
+          for (size_t o = 0; o < nf.estadosOpc.size(); o++) nf.estadosOpc[o] = 2, nf.ayudas[o] = nf.nota;
+        }
         pon(nf, "integ:nf_tarjeta");
 
       }
+    }
+  }
+  /* (3.5.12) the game's CPU cores (cpu_placement.h), only on a CPU with two L3 sizes, where it applies (Rodolfo: options only
+     where they apply). `spatialhub game` pins the game once at its start and serve moves our helpers to the other side while
+     it runs; everything goes back when it ends. (3.6.2) Only while serve.conf turns CPU placement on (cpu_placement = on), as
+     it is off by default: with it off the row would change nothing */
+  static const cpuplace::Topology cpus = cpuplace::readTopology();
+  if (cpus.split() && cpuplace::placementOn(ajuste::leerServeConf())) {
+    sec.rotulo = idioma::tr("PROCESADOR");
+    pon(sec, "");
+    const std::string cache = cpuplace::listText(cpus.cache), other = cpuplace::listText(cpus.other);
+    Hud::ItemPanel cc;
+    cc.tipo = Hud::ItemPanel::Opciones, cc.rotulo = idioma::tr("Núcleos del juego"), cc.propio = propio("cpu_cores");
+    cc.elegido = (int)cpuplace::coresOf(val("cpu_cores"));
+    cc.opciones = {idioma::tr("Automático"), idioma::tr("Caché 3D"), idioma::tr("Frecuencia"), idioma::tr("Sin cambiar")};
+    cc.ayudas = {idioma::trf("Mientras juegas, el juego va a los núcleos con más caché ({}) y los procesos de SpatialHub a los demás ({}). Al cerrarlo, todo vuelve a todos los núcleos.", {cache, other}),
+                 idioma::trf("El juego, en los núcleos con caché 3D ({}, {}); los procesos de SpatialHub, en los otros. Vale al volver a abrir el juego.", {cache, cpuplace::sizeText(cpus.cacheKiB)}),
+                 idioma::trf("Para juegos que prefieren reloj: el juego, en los núcleos de más frecuencia ({}); los procesos de SpatialHub, en los de caché. Vale al volver a abrir el juego.", {other}),
+                 idioma::tr("SpatialHub no toca los núcleos de este juego.")};
+    /* GameMode's own pinning, or a taskset of the user's, comes first, as the launch stands aside for them: the two sides cannot
+       be chosen then, with the reason on them and under the row (a row of options this wide has no room for a note under its name) */
+    std::string held = cpuCoresHeldBy(val("comando"));
+    if (!held.empty()) cc.estadosOpc = {0, 2, 2, 0}, cc.ayudas[1] = cc.ayudas[2] = held;
+    /* a game whose line goes without `spatialhub game` (nothing else needs it) is pinned by nobody: Automático cannot keep its
+       promise there, and is greyed with the reason; Caché 3D or Frecuencia bring the wrapper into the line */
+    else if (cpuplace::coresOf(val("cpu_cores")) == cpuplace::Cores::Auto && !integ::recipeOf(e, jid).gameWrapper) {
+      held = idioma::tr("Este juego se abre sin el lanzador de SpatialHub: en Automático sus núcleos no cambian. Con Caché 3D o Frecuencia, SpatialHub lo añade a su línea y coloca el juego.");
+      cc.estadosOpc = {2, 0, 0, 0}, cc.ayudas[0] = held;
+    }
+    pon(cc, "integ:cpu_cores");
+    if (!held.empty()) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = held;
+      pon(n, "");
     }
   }
   /* (v1.18) HDR. Rodolfo: «añade el poder activar y apagar hdr con un boton, detecta en automatico si activas el de
@@ -3415,7 +3831,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::trf("Nada: {} arranca el juego tal cual", {store});
       pon(n, "");
     }
-    if (accounts::ofId(jid) >= 0) {   /* (1.98) installed from here: and removed from here */
+    if (accounts::ofId(jid) >= 0 && accounts::available(accounts::ofId(jid))) {   /* installed from here: and removed from here */
       bool inst = false;
       for (const Juego &j : juegos)
         if (j.id == jid) inst = j.installed;
@@ -3520,7 +3936,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   }
   /* (1.98) everybody's also goes to the other stores' games, each one in its store's file: how each store is */
   if (jid.empty()) {
-    for (int t = stores::kHeroic; t < stores::kCount; t++) {
+    for (int t = stores::kHeroic; t <= stores::kAmazon; t++) {
       std::vector<std::string> ofStore;
       for (const Juego &j : juegos)
         if (j.store == t) ofStore.push_back(j.id);
@@ -3623,7 +4039,11 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
     return true;
   }
   if (que == "nf_tarjeta" && sub >= 2) {
-    if (aviso) *aviso = forgeRouteReason();
+    if (aviso) *aviso = forgeWhyText(launchdecision::ForgeWhy::OneCardBlocked);
+    return false;
+  }
+  if (que == "nf_tarjeta" && forgeRouteForGame(g_integJuego).sink) {   /* (3.5.6) the two-GPU route decides the card */
+    if (aviso) *aviso = forgeSinkNote(forgeRouteForGame(g_integJuego));
     return false;
   }
   if (que == "nf_tarjeta") {
@@ -3766,10 +4186,15 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
   }
   /* (1.98) and the code of a store's sign in (accounts.h) */
   /* (2.7.0) and the name of a profile of the neural rendering section (neural_profiles.h) */
-  if (que == "perfil" || que.rfind("perfil_juego:", 0) == 0 || que.rfind("perfil_neural:", 0) == 0 || que == "app" || que == "games_search" ||
+  if (que == "perfil" || que.rfind("perfil_juego:", 0) == 0 || que.rfind("perfil_neural:", 0) == 0 || que == "app" || que == "games_search" || que == "library_search" ||
       que.rfind("account_code_", 0) == 0) {
     g_edit = Edicion{};
     g_edit.id = "integ:" + que;
+    if (que == "games_search" || que == "library_search") {
+      g_edit.texto = que == "library_search" ? g_librarySearch : g_gameSearch;
+      g_edit.cursor = g_edit.texto.size();
+      g_edit.todo = !g_edit.texto.empty();
+    }
     if (aviso) *aviso = idioma::tr("escribe y pulsa Intro para guardarlo (Esc lo deja como estaba)");
     return true;
   }
@@ -4038,6 +4463,18 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
       if (!shows.empty() && x.pci != shows) row.push_back(x.pci);
     if (sub < 0 || (size_t)sub >= row.size()) return false;
     nuevo = row[(size_t)sub];
+  } else if (que == "cpu_cores") {   /* (3.5.12) the row's order is cpuplace::Cores' */
+    static const char *const kCores[] = {"auto", "cache", "frequency", "off"};
+    if (sub < 0 || sub > 3) return false;
+    nuevo = kCores[sub];
+    if (nuevo == ahora) return false;
+    if (const std::string held = cpuCoresHeldBy(ef.count("comando") ? ef.at("comando") : std::string()); !held.empty() && (sub == 1 || sub == 2)) {
+      if (aviso) *aviso = held;
+      return false;
+    }
+    const bool done = cambiarIntegracion(que, nuevo, juegos, nullptr);
+    if (done && aviso) *aviso = idioma::tr("Núcleos del juego: vale al volver a abrir el juego");
+    return done;
   } else if (que == "juego_tarjeta") {   /* (v1.18) the default (where Proton puts it) is empty */
     const std::vector<integ::TarjetaJuego> &tjs = integ::tarjetasParaJuego();
     if (sub < 0 || (size_t)sub >= tjs.size()) return false;
@@ -4073,6 +4510,7 @@ bool aplicarIntegracion(const std::string &que, int sub, const std::vector<Juego
 bool editandoTexto() { return !g_edit.id.empty(); }
 const std::string &idEditando() { return g_edit.id; }
 void cancelarTexto() { g_edit = Edicion{}; }
+void clearLibrarySearch() { cancelarTexto(); g_librarySearch.clear(); }
 
 namespace {
 std::string efectosDeQuien();   /* (v1.18) whose effects the tab shows (defined further down) */
@@ -4099,7 +4537,7 @@ static int ownPlacementOfShown(int shown) { return shown == 0 ? 3 : shown - 1; }
 /* (2.7.0) Efectos › Renderizado neuronal: is SpatialHub's own renderer the one a page edits (neural_plugin_ctl.h)? Else it
    is Neural Forge's settings the page shows */
 static bool neuralPageIsOurs(const std::string &game) {
-  return !neuralown::installedLibrary().empty() && neuralown::read(game).enabled;
+  return !forgepresence::available() || (!neuralown::installedLibrary().empty() && neuralown::read(game).enabled);
 }
 /* what a page shows now, kept under a name (neural_profiles.h): the game's own profile, or one for all games */
 static std::string neuralViewerOwner(const std::string &section);
@@ -4146,6 +4584,16 @@ static std::vector<neuralprofiles::Pick> neuralPicks(const std::string &game) {
     return neuralprofiles::picks(neuralprofiles::kViewer, owner, neuralviewer::baseOf(section).rfind("viewer:", 0) == 0 ? neuralprofiles::kEveryone : "");
   }
   return neuralprofiles::picks(neuralProfileBackend(game), neuralprofiles::ownerOf(game), game.empty() ? "" : neuralprofiles::kEveryone);
+}
+static std::vector<neuralprofiles::Pick> visibleNeuralProfiles(const std::string &game) {
+  auto out = neuralPicks(game);
+  if (std::string(neuralProfileBackend(game)) != neuralprofiles::kForge) {
+    for (const auto &p : neuralprofiles::builtins(neuralown::profilesDir())) {
+      if (std::none_of(out.begin(), out.end(), [&](const auto &candidate) { return candidate.name == p.name; }))
+        out.push_back({neuralprofiles::kBuiltin, p.name});
+    }
+  }
+  return out;
 }
 static bool saveNeuralProfile(const std::string &game, const std::string &name, std::string *err) {
   /* (2.7.5) «@section»: a page of the viewer's own pass, whose profiles are its own (the desktop's, the videos', the viewer's games') */
@@ -4216,6 +4664,10 @@ bool terminarTexto(const std::vector<Juego> &juegos, std::string *aviso) {
     }
     return true;
   }
+  if (clave == "library_search") {
+    g_librarySearch = strTrim(ed.texto);
+    return true;
+  }
   if (clave == "games_search") {   /* (1.98) what is looked for among the not installed games: it stays */
     g_gameSearch = strTrim(ed.texto);
     return true;
@@ -4275,8 +4727,9 @@ bool teclaTexto(const std::string &combo, const std::string &texto, const std::v
   auto insertar = [&](std::string t) {
     for (char &c : t)
       if (c == '\n' || c == '\r' || c == '\t') c = ' ';
+    // A refused or empty paste must not erase the current selection.
+    if (t.empty() || (ed.todo ? 0 : ed.texto.size()) + t.size() > 1000) return;
     if (ed.todo) ed.texto.clear(), ed.cursor = 0, ed.todo = false;
-    if (ed.texto.size() + t.size() > 1000) return;
     ed.texto.insert(ed.cursor, t);
     ed.cursor += t.size();
   };
@@ -4337,6 +4790,79 @@ int takeHeadCalibration() {
 }
 
 bool reportOpen() { return g_informe; }
+
+void cleanAutomaticReports() {
+  informe::pruneReports();
+  crashreport::prune();
+  namespace fs = std::filesystem;
+  const auto dir = fs::path(rutaConfigOdyssey("backups"));
+  std::error_code ec;
+  if (fs::is_symlink(dir, ec)) return;
+  std::vector<fs::path> backups;
+  const auto cutoff = fs::file_time_type::clock::now() - std::chrono::hours(24 * 7);
+  const std::string prefix = "before-import-", suffix = ".tar.zst";
+  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+    const auto &e = *it;
+    const auto name = e.path().filename().string();
+    if (name.size() != prefix.size() + 19 + suffix.size() || name.rfind(prefix, 0) ||
+        name.substr(name.size() - suffix.size()) != suffix ||
+        name.find_first_not_of("0123456789", prefix.size()) != prefix.size() + 19 ||
+        !fs::is_regular_file(e.symlink_status(ec))) continue;
+    const auto stamp = e.last_write_time(ec);
+    if (ec) continue;
+    if (stamp < cutoff) fs::remove(e.path(), ec);
+    else backups.push_back(e.path());
+  }
+  std::sort(backups.begin(), backups.end());
+  for (size_t i = 0; i + 5 < backups.size(); ++i) fs::remove(backups[i], ec);
+}
+
+static pid_t archivePid = -1;
+static std::string archiveAction;
+bool archiveRunning() { return archivePid > 0; }
+bool windowsSetupRunning() { return archiveRunning() && archiveAction == "guesthouse"; }
+static bool startArchive(const std::string &action, std::string *notice) {
+  if (archiveRunning() || (action != "import" && action != "settings" && action != "diagnostic")) return false;
+  const std::string helper = versiones::prefijo() + "/lib/odysseyvk/settings_archive.py";
+  const auto executable = rutaProgramaPrincipal();
+  const char *title = action == "import" ? idioma::tr("Importar configuración") :
+                      action == "settings" ? idioma::tr("Exportar configuración") : idioma::tr("Guardar diagnóstico");
+  const char *args[] = {"python3", "-I", helper.c_str(), action.c_str(), title, executable.c_str(), nullptr};
+  pid_t child = -1;
+  if (::access(helper.c_str(), R_OK) != 0 || ::posix_spawnp(&child, args[0], nullptr, nullptr, (char *const *)args, environ) != 0) {
+    if (notice) *notice = idioma::tr("Hace falta Python 3, zstd y KDialog o Zenity.");
+    return false;
+  }
+  archiveAction = action;
+  archivePid = child;
+  return true;
+}
+
+bool takeArchiveResult(std::string *notice) {
+  if (!archiveRunning()) return false;
+  int status = 0;
+  const auto ended = ::waitpid(archivePid, &status, WNOHANG);
+  if (!ended || (ended < 0 && errno == EINTR)) return false;
+  archivePid = -1;
+  const int result = ended > 0 && WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+  if (archiveAction == "guesthouse") {
+    windowsSupport = stores::installed(stores::kGuesthouse);
+    if (notice) *notice = result ? idioma::tr("No se pudo abrir el asistente. Comprueba Python 3 y PySide6.") : "";
+    return true;
+  }
+  if (!result && archiveAction == "import") {
+    cleanAutomaticReports();
+    integ::ponerMarca();
+  }
+  if (notice) {
+    if (result == 2) notice->clear();
+    else if (result == 3) *notice = idioma::tr("Hace falta Python 3, zstd y KDialog o Zenity.");
+    else if (result) *notice = idioma::tr("No se pudo procesar el archivo. Revisa el formato y los permisos.");
+    else *notice = archiveAction == "import" ? idioma::tr("Se importó la configuración. Reinicia SpatialHub para aplicar todos los cambios.") :
+                   archiveAction == "settings" ? idioma::tr("Se exportó la configuración.") : idioma::tr("Se guardó el diagnóstico. Revísalo antes de compartirlo.");
+  }
+  return true;
+}
 int tomarPestana() {
   const int p = g_pestanaPedida;
   g_pestanaPedida = -1;
@@ -4359,7 +4885,8 @@ std::string firmaEfectos() {
   }
   /* (2.6.25) and, with RENDERIZADO NEURONAL open, what Neural Forge is doing and what it has saved: «Ahora» and «Dónde actúa»
      follow the game that runs and what is changed from Neural Forge's own window */
-  if (g_efectosTab == 1 && !nfctl::cli().empty()) {   /* (2.7.0) with that tab in sight */
+  if (g_efectosTab == 1) f += forgepresence::available() ? "|nf1" : "|nf0";
+  if (g_efectosTab == 1 && forgepresence::available() && !nfctl::cli().empty()) {   /* (2.7.0) with that tab in sight */
     const nfctl::Now n = nfctl::nowOf(neuralNfStatus());
     f += "nf" + std::to_string((int)n.acting) + "," + std::to_string(n.placement) + "," + std::to_string(n.composing) + "," + n.words + "," + n.secondCard;
     for (const char *file : {"/config.ini", "/games.ini"}) {
@@ -4377,17 +4904,18 @@ std::string firmaEfectos() {
 }
 
 std::string firmaIntegraciones() {
-  /* (v1.18) and MAKO FG's installation: how far it is (its file changes while downloading) and whether it is there
-     already */
+  // Include external installs and removals in the existing two-second panel refresh.
+  const auto providers = fgChoices();
   std::string mfg;
   struct stat sb {};
   if (::stat(rutaEstadoOdyssey("mako-fg").c_str(), &sb) == 0) mfg = std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string(sb.st_mtim.tv_nsec);
   /* (2.6.25) and what Neural Forge has saved: «Neural Forge procesa en» reads its Placement and whether its second card
      shows the frame, which may be changed from Efectos or from its own window */
-  std::string nf;
+  std::string nf = forgepresence::available() ? "|nf1" : "|nf0";
   for (const char *file : {"/config.ini", "/games.ini"})
     if (::stat((nfctl::configDir() + file).c_str(), &sb) == 0) nf += "|" + std::to_string((long long)sb.st_mtim.tv_sec) + "." + std::to_string(sb.st_mtim.tv_nsec);
-  return integ::firma() + (ahoraSeg() < g_copiadoHasta ? "|copiado" : "") + "|" + mfg + (mako::hostPropio().empty() ? "" : "|fg") + nf;
+  return integ::firma() + (ahoraSeg() < g_copiadoHasta ? "|copiado" : "") + "|" + mfg +
+         (providers.layer ? "|layer" : "") + (providers.host ? "|fg" : "") + (providers.lossless ? "|lsfg" : "") + nf;
 }
 
 void probarEdicion(const std::string &clave, const std::string &texto) {
@@ -4395,10 +4923,7 @@ void probarEdicion(const std::string &clave, const std::string &texto) {
   g_edit.id = "integ:" + clave, g_edit.texto = texto, g_edit.cursor = texto.size();
 }
 
-/* ---- (v1.18) the FG tab: MAKO's frame generation ---- Rodolfo: «quiero una pestaña de framegen aqui arriba», «que diga FG
-   y en base a la activa cambie a X2 X3 y X4», «que dentro de su menu se instalen» and «puedes poner solo mako?». The tile
-   says the running game's multiplier; inside, MAKO, its generator (MAKO FG, with its install button) and the game's
-   profile, like the right edge's menu in the 3D. The game comes from the viewer's `estado` (fg_exe) */
+// Frame generation controls share the current game and provider choices with the edge menu.
 namespace {
 struct JuegoFg {
   std::string exe;
@@ -4419,7 +4944,7 @@ JuegoFg juegoFg() {
 int fgVideoMasAlto() {
   const auto sc = ajuste::leerServeConf();
   const auto vm = sc.find("fg_video_modelo");
-  return vm == sc.end() || vm->second != "mako" ? fgpacing::kWeftMost : 4;   /* (3.0.12) «Automático» or nothing said: Weft */
+  return vm == sc.end() || vm->second != "mako" || !mako::generadorInstalado() ? fgpacing::kWeftMost : 4;   /* (3.0.12) «Automático» or nothing said: Weft */
 }
 int fgVideoMultiplicador() {
   const auto sc = ajuste::leerServeConf();
@@ -4429,6 +4954,7 @@ int fgVideoMultiplicador() {
 }
 int fgVideoPuesta() {
   const auto sc = ajuste::leerServeConf();
+  if (fgmenu::missingVideoHost(sc)) return 0;
   const auto it = sc.find("fg_video");
   const auto ia = sc.find("fg_video_activo");
   const int m = it == sc.end() ? 0 : std::atoi(it->second.c_str());
@@ -4436,64 +4962,97 @@ int fgVideoPuesta() {
   return activa ? fgVideoMultiplicador() : 0;
 }
 
+static double adaptivePanelHz();
+static void updateBeamDisplay(const Hud::State &st);
+static void adaptiveOptions(const Hud::State &st, Hud::ItemPanel &row, int saved) {
+  // The game and default pages can open before the display effects page.
+  updateBeamDisplay(st);
+  const double hz = adaptivePanelHz();
+  row.opciones = {""};
+  row.elegido = -1;
+  row.estadosOpc.clear();
+  row.ayudas = {idioma::tr("Enciende o apaga la generación adaptativa.")};
+  if (!weftlimit::maximum(hz)) return;
+  row.opciones = {"", "-", std::to_string(weftlimit::display(saved, hz)) + " FPS", "+"};
+  row.estadosOpc = {0, weftlimit::enabled(saved, hz, weftlimit::minus) ? 0 : 2, 2,
+                    weftlimit::enabled(saved, hz, weftlimit::plus) ? 0 : 2};
+  row.ayudas.resize(4, idioma::tr("Ajusta el límite de FPS con − y +. Al máximo, el objetivo sigue el refresco de la pantalla. Solo se aplica en Adaptativo."));
+}
+static bool stepAdaptiveLimit(int sub, int &saved, std::string &said) {
+  const int code = sub == 1 ? weftlimit::minus : sub == 3 ? weftlimit::plus : -1;
+  const double hz = adaptivePanelHz();
+  if (!weftlimit::enabled(saved, hz, code)) return false;
+  saved = weftlimit::adjust(saved, hz, code);
+  said = std::to_string(weftlimit::display(saved, hz)) + " FPS";
+  return true;
+}
+
 /* (3.0.12) a game's frame-generation model on its page: «Por defecto» (it follows «Juegos (por defecto)»: no line of its own),
    Weft, MAKO FG or LSFG, by their full names; with Weft, its power and multiplier, presentation and target, as the right edge's
    menu has them. A choice of its own says «propio»; «Por defecto» is going back to the default */
 static void filasModeloJuego(Hud::State &st, std::vector<std::string> &ids, const std::string &exe, const optconflict::State *loaded,
-                             const optconflict::State *now) {
+                             const optconflict::State *now, bool viewerOnly) {
   (void)loaded;
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
     st.items.push_back(std::move(it));
     ids.push_back(id);
   };
   const std::string screen = fgScreenKey();
-  const weftprofile::Game w = weftprofile::of(exe, screen);
-  const fgdefaults::Scope d = fgdefaults::of(false, screen);
-  const mako::Perfil p = mako::instalado() ? mako::leer(exe) : mako::Perfil{};
-  Hud::ItemPanel model;
-  model.tipo = Hud::ItemPanel::Desplegable, model.rotulo = idioma::tr("Modelo");
-  model.opciones = {idioma::trf("Por defecto · {}", {fgModelName(d.model, false)}), fgModelName(fgdefaults::Model::Weft, true),
-                    fgModelName(fgdefaults::Model::Mako, true), fgModelName(fgdefaults::Model::Lsfg, true)};
-  model.elegido = !w.stored ? 0 : w.selected ? 1 : p.modelo == "lossless-scaling" ? 3 : 2;
-  model.valorTexto = model.opciones[(size_t)model.elegido];
-  model.nota = w.stored ? idioma::tr("propio · «Por defecto» vuelve a lo de todos los juegos") : idioma::tr("sigue a «Juegos (por defecto)»");
-  model.ayuda = idioma::tr("Weft (generación de cuadros de SpatialHub) es el recomendado: genera en el visor, en vivo, sin tocar el juego. MAKO FG y LSFG generan dentro del juego con la capa de MAKO y valen al volver a abrirlo.");
-  model.estadosOpc = {0, 0, 0, 0};
-  optconflict::State other = now ? *now : optconflict::State();
-  other.set(optconflict::kWeftModel, false);
-  model.ayudas.assign(4, "");
-  /* (3.2.18) what MAKO's generation cannot work with and SpatialHub turns off and puts back by itself (fg_next_launch_state.h: the
-     game's HDR) no longer holds it in grey; and in a game it can never run in (32 bits, MAKO's 64-bit layer) it is not selectable */
-  for (int o = 0; o < optconflict::kCount; o++)
-    if (!fgnext::keysOf((optconflict::Opt)o).empty()) other.set((optconflict::Opt)o, false);
-  const fgnext::Verdict inGame = fgnext::whenForGame(launchdecision::Generator::MakoFg, fgnext::bitsOf(exe), mako::instalado() && mako::capa32());
-  const std::string neverWhy = inGame.when == fgnext::When::Never ? std::string(idioma::tr(fgnext::reason(inGame.why))) : std::string();
-  if (!(mako::instalado() && mako::generadorInstalado())) model.estadosOpc[2] = 2, model.ayudas[2] = idioma::tr("hace falta MAKO FG, que no está instalado");
-  else if (!neverWhy.empty()) model.estadosOpc[2] = 2, model.ayudas[2] = neverWhy;
-  else if (const std::string why = conflictWhy(other, optconflict::kMakoFg); !why.empty()) model.estadosOpc[2] = 2, model.ayudas[2] = why;
-  if (!(mako::instalado() && !mako::dllLossless().empty())) model.estadosOpc[3] = 2, model.ayudas[3] = idioma::tr("hace falta Lossless Scaling en Steam y MAKO");
-  else if (!neverWhy.empty()) model.estadosOpc[3] = 2, model.ayudas[3] = neverWhy;
-  else if (const std::string why = conflictWhy(other, optconflict::kLsfg); !why.empty()) model.estadosOpc[3] = 2, model.ayudas[3] = why;
-  pon(model, "fgw:model:" + exe);
-  /* (3.2.18) chosen with the game open and waiting for its next launch: said under the row, with why, until that run ends. And what
-     was turned off in this game for MAKO's generation, which comes back by itself */
-  const auto note = [&](const std::string &text) {
-    Hud::ItemPanel n;
-    n.tipo = Hud::ItemPanel::Nota, n.rotulo = text;
-    pon(n, "");
-  };
-  if (const fgnext::Pending waits = fgnext::pendingOf(exe); waits.valid && !weftprofile::rules(w))
-    note(idioma::trf("Pendiente hasta que vuelvas a abrir el juego. {}", {idioma::tr(fgnext::reason(waits.why))}) +
-         (waits.weftRuns && waits.running.on ? std::string(" ") + idioma::tr("Mientras, Weft sigue generando en el visor hasta que cierres el juego.") : std::string()));
-  if (const std::string appid = appidOfExe(exe); !appid.empty() && fgnext::holds(appid, optconflict::kHdrGamescope))
-    note(idioma::tr("El HDR queda apagado en este juego mientras MAKO genere en él, y vuelve solo después."));
-  if (!weftprofile::rules(w)) return;
+  weftprofile::Game w = weftprofile::of(exe, screen);
+  if (viewerOnly) {
+    // Never silently switch on a replacement for an in-game generator.
+    if (!w.selected) w.on = false;
+  } else {
+    const fgdefaults::Scope d = fgdefaults::of(false, screen);
+    const mako::Perfil p = mako::instalado() ? mako::leer(exe) : mako::Perfil{};
+    Hud::ItemPanel model;
+    model.tipo = Hud::ItemPanel::Desplegable, model.rotulo = idioma::tr("Modelo");
+    model.opciones = {idioma::trf("Por defecto · {}", {fgModelName(d.model, false)}), fgModelName(fgdefaults::Model::Weft, true),
+                      fgModelName(fgdefaults::Model::Mako, true), fgModelName(fgdefaults::Model::Lsfg, true)};
+    model.elegido = !w.stored ? 0 : w.selected ? 1 : p.modelo == "lossless-scaling" ? 3 : 2;
+    model.valorTexto = model.opciones[(size_t)model.elegido];
+    model.nota = w.stored ? idioma::tr("propio · «Por defecto» vuelve a lo de todos los juegos") : idioma::tr("sigue a «Juegos (por defecto)»");
+    model.ayuda = idioma::tr("Weft (generación de cuadros de SpatialHub) es el recomendado: genera en el visor, en vivo, sin tocar el juego. MAKO FG y LSFG generan dentro del juego con la capa de MAKO y valen al volver a abrirlo.");
+    model.estadosOpc = {0, 0, 0, 0};
+    optconflict::State other = now ? *now : optconflict::State();
+    other.set(optconflict::kWeftModel, false);
+    model.ayudas.assign(4, "");
+    /* (3.2.18) what MAKO's generation cannot work with and SpatialHub turns off and puts back by itself (fg_next_launch_state.h: the
+       game's HDR) no longer holds it in grey; and in a game it can never run in (32 bits, MAKO's 64-bit layer) it is not selectable */
+    for (int o = 0; o < optconflict::kCount; o++)
+      if (!fgnext::keysOf((optconflict::Opt)o).empty()) other.set((optconflict::Opt)o, false);
+    const fgnext::Verdict inGame = fgnext::whenForGame(launchdecision::Generator::MakoFg, fgnext::bitsOf(exe), mako::instalado() && mako::capa32());
+    const std::string neverWhy = inGame.when == fgnext::When::Never ? std::string(idioma::tr(fgnext::reason(inGame.why))) : std::string();
+    if (!(mako::instalado() && mako::generadorInstalado())) model.estadosOpc[2] = 2, model.ayudas[2] = idioma::tr("hace falta MAKO FG, que no está instalado");
+    else if (!neverWhy.empty()) model.estadosOpc[2] = 2, model.ayudas[2] = neverWhy;
+    else if (const std::string why = conflictWhy(other, optconflict::kMakoFg); !why.empty()) model.estadosOpc[2] = 2, model.ayudas[2] = why;
+    if (!(mako::instalado() && !mako::dllLossless().empty())) model.estadosOpc[3] = 2, model.ayudas[3] = idioma::tr("hace falta Lossless Scaling en Steam y MAKO");
+    else if (!neverWhy.empty()) model.estadosOpc[3] = 2, model.ayudas[3] = neverWhy;
+    else if (const std::string why = conflictWhy(other, optconflict::kLsfg); !why.empty()) model.estadosOpc[3] = 2, model.ayudas[3] = why;
+    pon(model, "fgw:model:" + exe);
+    /* (3.2.18) chosen with the game open and waiting for its next launch: said under the row, with why, until that run ends. And what
+       was turned off in this game for MAKO's generation, which comes back by itself */
+    const auto note = [&](const std::string &text) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota, n.rotulo = text;
+      pon(n, "");
+    };
+    if (const fgnext::Pending waits = fgnext::pendingOf(exe); waits.valid && !weftprofile::rules(w))
+      note(idioma::trf("Pendiente hasta que vuelvas a abrir el juego. {}", {idioma::tr(fgnext::reason(waits.why))}) +
+           (waits.weftRuns && waits.running.on ? std::string(" ") + idioma::tr("Mientras, Weft sigue generando en el visor hasta que cierres el juego.") : std::string()));
+    if (const std::string appid = appidOfExe(exe); !appid.empty() && fgnext::holds(appid, optconflict::kHdrGamescope))
+      note(idioma::tr("El HDR queda apagado en este juego mientras MAKO genere en él, y vuelve solo después."));
+    if (!weftprofile::rules(w)) return;
+  }
   Hud::ItemPanel o;
   o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Generación de cuadros"), o.power = true;
   o.opciones = {"", "x2", "x3", "x4", "x5", "x6"};
   o.valor = w.on, o.elegido = std::clamp(w.multiplier - 1, 1, fgpacing::kWeftMost - 1);
   o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
-  pon(o, "fgw:mult:" + exe);
+  if (w.target == 3) {
+    adaptiveOptions(st, o, w.adaptiveFps);
+  }
+  pon(o, (w.target == 3 ? "fgw:limit:" : "fgw:mult:") + exe);
   Hud::ItemPanel pr;
   pr.tipo = Hud::ItemPanel::Opciones, pr.rotulo = idioma::tr("Presentación"), pr.opciones = {"FIFO", idioma::tr("Justo a tiempo"), "Mailbox"};
   pr.elegido = w.justInTime ? 1 : w.mailbox ? 2 : 0;
@@ -4521,6 +5080,10 @@ static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<J
   const std::string que = what.substr(0, colon), exe = what.substr(colon + 1);
   if (exe.empty()) return false;
   weftprofile::Game w = weftprofile::of(exe, fgScreenKey());
+  if (integ::effectsViewerOnly(integ::cargar(), appidOfExe(exe)) || !gameGeneratorAvailable()) {
+    if (que == "model") return false;
+    if (!w.selected) w.selected = true, w.on = false;
+  }
   std::string said;
   bool lines = false;
   if (que == "model") {
@@ -4553,6 +5116,12 @@ static bool aplicarFgJuego(const std::string &what, int sub, const std::vector<J
       return false;
     }
     lines = true;
+  } else if (que == "limit") {
+    if (w.target != 3 || !w.selected) return false;
+    if (sub == 0) {
+      w.on = !w.on;
+      said = idioma::tr(w.on ? "Generación encendida" : "Generación apagada");
+    } else if (!stepAdaptiveLimit(sub, w.adaptiveFps, said)) return false;
   } else if (que == "mult") {
     if (sub == 0) w.on = !w.on;
     else if (sub >= 1 && sub <= fgpacing::kWeftMost - 1) w.on = true, w.multiplier = sub + 1;
@@ -4793,6 +5362,7 @@ static YoutubeFrames youtubeFrames(const std::map<std::string, std::string> &con
     if (kept >= 2 && kept <= fgpacing::kWeftMost) f.mult = kept;
   }
   f.mult = std::min(f.mult, fgVideoMasAlto());
+  if (fgmenu::missingVideoHost(config)) f.on = false;
   return f;
 }
 
@@ -4897,17 +5467,6 @@ static void appendMakoRemovalButtons(Hud::State &st, std::vector<std::string> &i
   }
 }
 
-static void appendMakoInstaller(Hud::State &st, std::vector<std::string> &ids) {
-  Hud::ItemPanel item;
-  item.tipo = Hud::ItemPanel::Boton;
-  item.rotulo = "MAKO Renderer";
-  item.nota = idioma::tr("Instala la capa de Vulkan para juegos desde la distribución oficial de MAKO.");
-  item.valorTexto = idioma::tr("Instalar");
-  item.valor = true;
-  st.items.push_back(std::move(item));
-  ids.emplace_back("fg:install_layer");
-}
-
 static void filasFgVideosYJuego(Hud::State &st, std::vector<std::string> &ids);
 static void filasFgEstado(Hud::State &st, std::vector<std::string> &ids);
 /* (3.0.12) the models by their full names: the short one where room is tight, the full one in lists and help lines */
@@ -4931,7 +5490,7 @@ static void filasFgPorDefecto(Hud::State &st, std::vector<std::string> &ids) {
     ids.push_back(id);
   };
   const std::string screen = fgScreenKey();
-  const bool makoFg = mako::instalado() && mako::generadorInstalado(), lsfg = mako::instalado() && !mako::dllLossless().empty();
+  const auto choices = fgChoices();
   Hud::ItemPanel sec;
   sec.tipo = Hud::ItemPanel::Seccion, sec.rotulo = idioma::tr("GENERACIÓN DE CUADROS · POR DEFECTO");
   pon(sec, "");
@@ -4941,30 +5500,35 @@ static void filasFgPorDefecto(Hud::State &st, std::vector<std::string> &ids) {
   pon(intro, "");
   auto scopeRows = [&](bool videos) {
     Hud::ItemPanel head;
-    head.tipo = Hud::ItemPanel::Nota, head.rotulo = idioma::tr(videos ? "Vídeos (por defecto)" : "Juegos (por defecto)");
+    // Headings of their own on the desktop, so a wide page sets them side by side.
+    head.tipo = st.dashboardChild || st.controllerLayout || st.pad ? Hud::ItemPanel::Nota : Hud::ItemPanel::Seccion;
+    head.rotulo = idioma::tr(videos ? "Vídeos (por defecto)" : "Juegos (por defecto)");
     pon(head, "");
     const std::string pre = videos ? "fgdef:videos:" : "fgdef:games:";
     fgdefaults::Scope d = fgdefaults::of(videos, screen);
+    if (!videos) d = choices.gameDefaults(d);
     const auto sc = ajuste::leerServeConf();
     if (videos) {   /* the videos' model, power and multiplier are serve.conf's, as the right edge's menu writes them */
       const auto vm = sc.find("fg_video_modelo");
-      d.model = vm == sc.end() || vm->second == "auto" ? fgdefaults::Model::Auto : vm->second == "weft" ? fgdefaults::Model::Weft : fgdefaults::Model::Mako;
+      d.model = !choices.host || vm == sc.end() || vm->second == "auto" ? fgdefaults::Model::Auto : vm->second == "weft" ? fgdefaults::Model::Weft : fgdefaults::Model::Mako;
       if (!d.screenOwn) {
         const auto vp = sc.find("fg_video_presentacion"), vo = sc.find("fg_video_objetivo");
         d.present = vp == sc.end() ? 2 : vp->second == "justo" ? 2 : vp->second == "mailbox" ? 1 : 0;
         d.target = vo == sc.end() ? 0 : vo->second == "refresco" ? 1 : vo->second == "mitad" ? 2 : vo->second == "adaptativo" ? 3 : 0;
       }
     }
-    Hud::ItemPanel model;
-    model.tipo = Hud::ItemPanel::Desplegable, model.rotulo = idioma::tr("Modelo");
-    for (fgdefaults::Model m : {fgdefaults::Model::Auto, fgdefaults::Model::Weft, fgdefaults::Model::Mako, fgdefaults::Model::Lsfg})
-      if (!(videos && m == fgdefaults::Model::Lsfg)) model.opciones.push_back(fgModelName(m, true));
-    model.elegido = (int)d.model, model.valorTexto = model.opciones[(size_t)model.elegido];
-    model.ayuda = idioma::tr("Automático elige el generador por ti: hoy es Weft (generación de cuadros de SpatialHub), el recomendado. MAKO FG y LSFG van dentro del juego, con la capa de MAKO, y valen al volver a abrirlo.");
-    model.estadosOpc.assign(model.opciones.size(), 0);
-    if (!makoFg) model.estadosOpc[2] = 2;
-    if (!videos && !lsfg) model.estadosOpc[3] = 2;
-    pon(model, pre + "model");
+    if (choices.selector(videos)) {
+      Hud::ItemPanel model;
+      model.tipo = Hud::ItemPanel::Desplegable, model.rotulo = idioma::tr("Modelo");
+      for (fgdefaults::Model m : {fgdefaults::Model::Auto, fgdefaults::Model::Weft, fgdefaults::Model::Mako, fgdefaults::Model::Lsfg})
+        if (!(videos && m == fgdefaults::Model::Lsfg)) model.opciones.push_back(fgModelName(m, true));
+      model.elegido = (int)d.model, model.valorTexto = model.opciones[(size_t)model.elegido];
+      model.ayuda = idioma::tr("Automático elige el generador por ti: hoy es Weft (generación de cuadros de SpatialHub), el recomendado. MAKO FG y LSFG van dentro del juego, con la capa de MAKO, y valen al volver a abrirlo.");
+      model.estadosOpc.assign(model.opciones.size(), 0);
+      if (!choices.host) model.estadosOpc[2] = 2;
+      if (!videos && !choices.lossless) model.estadosOpc[3] = 2;
+      pon(model, pre + "model");
+    }
     const bool weft = fgdefaults::weftModel(d.model);
     if (videos) {   /* the videos' power and multiplier: «Activar en vídeos», as before */
       Hud::ItemPanel o;
@@ -4973,7 +5537,10 @@ static void filasFgPorDefecto(Hud::State &st, std::vector<std::string> &ids) {
       o.valor = fgVideoPuesta() > 0, o.elegido = fgVideoMultiplicador() - 1;
       o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
       if (fgVideoMasAlto() < 6) o.estadosOpc = {0, 0, 0, 0, 2, 2}, o.ayudas.resize(6), o.ayudas[4] = o.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
-      pon(o, "fg:video");
+      if (weft && d.target == 3) {
+        adaptiveOptions(st, o, d.adaptiveFps);
+      }
+      pon(o, weft && d.target == 3 ? pre + "limit" : "fg:video");
     } else {
       Hud::ItemPanel o;
       o.tipo = Hud::ItemPanel::Opciones, o.rotulo = idioma::tr("Generación de cuadros"), o.power = true;
@@ -4981,7 +5548,10 @@ static void filasFgPorDefecto(Hud::State &st, std::vector<std::string> &ids) {
       o.valor = d.on, o.elegido = std::clamp(d.multiplier - 1, 1, weft ? 5 : 3);
       o.ayudas = {idioma::tr("Enciende o apaga la generación sin perder el multiplicador elegido. Elegir un multiplicador también la enciende.")};
       if (!weft) o.estadosOpc = {0, 0, 0, 0, 2, 2}, o.ayudas.resize(6), o.ayudas[4] = o.ayudas[5] = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
-      pon(o, pre + "mult");
+      if (weft && d.target == 3) {
+        adaptiveOptions(st, o, d.adaptiveFps);
+      }
+      pon(o, pre + (weft && d.target == 3 ? "limit" : "mult"));
     }
     if (!weft) return;
     Hud::ItemPanel pr;
@@ -4997,15 +5567,15 @@ static void filasFgPorDefecto(Hud::State &st, std::vector<std::string> &ids) {
     tg.ayudas = {idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x6), repartidos en su intervalo."),
                  idioma::tr("Un cuadro para cada refresco de la pantalla, hecho para ese instante, venga el juego al ritmo que venga. Va algo más de un cuadro del juego por detrás."),
                  idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla."),
-                 idioma::tr("Adaptativo: el multiplicador se elige en cada momento para llegar al refresco de la pantalla, como mucho el elegido. Si el juego ya pasa del refresco, solo cuadros de verdad; tras un tirón o un menú vuelve con calma.")};
+                 idioma::tr("Ajusta el límite de FPS con − y +. Al máximo, el objetivo sigue el refresco de la pantalla. Solo se aplica en Adaptativo.")};
     pon(tg, pre + "target");
-    if (!videos && integ::offloadCards().size() > 1) {
+    if (!videos && offload::opposite(integ::offloadCards(), integ::pciJuego())) {
       /* (3.1) Weft's analysis on the other card is Offload's «Weft: análisis» (one setting, one place: Rodolfo, «cualquier sección que
          tenga cosas duplicadas ya nada más va a aparecer una vez»): here only the way there */
       Hud::ItemPanel wf;
       wf.tipo = Hud::ItemPanel::Boton, wf.rotulo = idioma::tr("Weft: su análisis en la otra tarjeta");
       wf.nota = idioma::tr(offload::of(screen)[offload::kAnalysis] == offload::kOther ? "En la otra tarjeta" : "En la del monitor");
-      wf.valorTexto = idioma::trf("En Ajustes › {}", {"Offload"}), wf.valor = true;
+      wf.valorTexto = idioma::trf("En Ajustes › {}", {idioma::tr("Distribuidor de carga entre tarjetas")}), wf.valor = true;
       pon(wf, "ajustes:abrir:offload");
     }
   };
@@ -5019,6 +5589,7 @@ static bool aplicarFgPorDefecto(const std::string &what, int sub, const std::vec
   const std::string que = what.substr(videos ? 7 : 6);
   const std::string screen = fgScreenKey();
   fgdefaults::Scope d = fgdefaults::of(videos, screen);
+  if (!videos && que != "model") d = fgChoices().gameDefaults(d);
   std::string said, e;
   if (videos) {
     const auto sc = ajuste::leerServeConf();
@@ -5041,6 +5612,12 @@ static bool aplicarFgPorDefecto(const std::string &what, int sub, const std::vec
     if (sub < 0 || sub > 3) return false;
     if ((sub == 2 && !(mako::instalado() && mako::generadorInstalado())) || (sub == 3 && !(mako::instalado() && !mako::dllLossless().empty()))) return false;
     d.model = (fgdefaults::Model)sub, said = fgModelName(d.model, false);
+  } else if (que == "limit") {
+    if (d.target != 3 || (!videos && !fgdefaults::weftModel(d.model))) return false;
+    if (sub == 0 && !videos) {
+      d.on = !d.on;
+      said = idioma::tr(d.on ? "Generación encendida" : "Generación apagada");
+    } else if (!stepAdaptiveLimit(sub, d.adaptiveFps, said)) return false;
   } else if (que == "mult") {
     const bool weft = fgdefaults::weftModel(d.model);
     if (sub == 0) d.on = !d.on;
@@ -5131,12 +5708,6 @@ static void filasFgEstado(Hud::State &st, std::vector<std::string> &ids) {
 /* what each row of the FG tab does: the same as the box's menu (aplicarFg in vkview.cpp) */
 static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
   /* (v1.18) uninstalling MAKO or removing only its MAKO FG: two clicks within 12 s */
-  if (que == "install_layer") {
-    std::string error;
-    const bool started = mako::lanzarOrden("install-layer", &error);
-    if (aviso) *aviso = started ? idioma::tr("Instalando MAKO Renderer…") : error;
-    return started;
-  }
   if (que == "desinstalar" || que == "quitar_fg") {
     long &hasta = que == "desinstalar" ? g_confirmarMako : g_confirmarMakoFg;
     const long ahora = (long)::time(nullptr);
@@ -5153,12 +5724,6 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
     }
     const bool todo = que == "desinstalar";
     if (aviso) *aviso = idioma::tr(todo ? "desinstalando MAKO: se pide tu clave" : "quitando MAKO FG…");
-    return true;
-  }
-  if (que == "instalar") {
-    std::string err;
-    const bool bien = mako::lanzarInstalacion(&err);
-    if (aviso) *aviso = bien ? idioma::tr("instalando MAKO FG…") : idioma::trf("No se pudo instalar MAKO FG: {}", {err});
     return true;
   }
   if (que == "fps_video") {   /* (v1.18) the basic monitor of the videos */
@@ -5178,7 +5743,7 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
   if (que == "video_activo") {
     std::string e;
     const bool poner = fgVideoPuesta() == 0;
-    if (!ajuste::fijarEnServeConf("fg_video_activo", poner ? "si" : "no", &e)) {
+    if (!fgmenu::editVideoPower(false, poner, 0, &e)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
       return true;
     }
@@ -5193,12 +5758,12 @@ static bool aplicarFg(const std::string &que, int sub, std::string *aviso) {
       if (aviso) *aviso = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
       return true;
     }
-    const std::string val = std::to_string(std::max(2, std::min(fgVideoMasAlto(), sub + 1)));
-    if (!ajuste::fijarEnServeConf("fg_video", val, &e) || !ajuste::fijarEnServeConf("fg_video_activo", "si", &e)) {
+    const int multiplier = std::max(2, sub + 1);
+    if (!fgmenu::editVideoPower(false, true, multiplier, &e)) {
       if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
       return true;
     }
-    if (aviso) *aviso = idioma::trf("generación en vídeos: x{}", {val});
+    if (aviso) *aviso = idioma::trf("generación en vídeos: x{}", {std::to_string(multiplier)});
     return true;
   }
   const JuegoFg j = juegoFg();
@@ -5241,7 +5806,7 @@ static bool aplicarPerfilMako(const std::string &exe, const std::string &que, in
   if (que == "puesta") c["frame_generation_enabled"] = on ? "true" : "false";
   else if (que == "modelo") {
     if (sub == 0 ? mako::dllLossless().empty() : !mako::generadorInstalado()) {
-      if (aviso) *aviso = idioma::tr(sub == 0 ? "Lossless Scaling no está en Steam: elige MAKO FG." : "MAKO FG no está instalado: instálalo con el botón (no pide root); mientras, LSFG ya genera.");
+      if (aviso) *aviso = idioma::tr(sub == 0 ? "Lossless Scaling no está en Steam: elige MAKO FG." : "hace falta MAKO FG, que no está instalado");
       return true;
     }
     c["frame_generation_model"] = sub == 0 ? "'lossless-scaling'" : "'mako-fg'";
@@ -5325,19 +5890,20 @@ bool hayQuitado(const std::string &app) {
   return !g_efxQuitado.nombre.empty() && g_efxQuitado.app == app && relojEfx() - g_efxQuitado.cuando < 60.0;
 }
 std::string g_juegoDelPanel;           /* the game the panel was opened over (a button to its effects) */
-static bool forgeBlockedForGame(const std::string &app) {
+static integ::ForgeRoute forgeRouteForGame(const std::string &app) {
   static std::string previous;
   static double until = -1.0;
-  static bool blocked = false;
+  static integ::ForgeRoute route;
   const std::string &key = app.empty() ? g_juegoDelPanel : app;
   const double now = monotonicSeconds();
   if (key != previous || now >= until) {
     previous = key;
     until = now + 0.4;
-    blocked = integ::forgeUsesTwoCards(integ::efectivo(integ::cargar(), key));
+    route = integ::forgeRoute(integ::efectivo(integ::cargar(), key));
   }
-  return blocked;
+  return route;
 }
+static bool forgeBlockedForGame(const std::string &app) { return !forgeRouteForGame(app).allowed; }
 bool g_sobreVideo = false;             /* (v1.18) the panel is over a video: tab 2 is the upscaling one */
 std::string g_perfilBorrar;            /* (v1.18) the effects profile with the delete cross armed, and until when */
 long g_perfilBorrarHasta = 0;
@@ -5365,6 +5931,11 @@ std::string numeroEfecto(float v, const efectos::Control &c) {
 /* a control's default value: Rodolfo's favourites' if they say so, otherwise the .fx's */
 float fabricaDe(const std::string &efecto, const efectos::Control &c, int comp) {
   static const efectos::Ajustes fab = efectos::deFabrica();
+  if (g_efectosDe != efectos::kVideos && g_efectosDe != efectos::kDesktop) {
+    static const auto games = efectos::gameDefaults();
+    for (const auto &e : games.lista)
+      if (e.nombre == efecto) return efectos::valorDe(e, c, comp);
+  }
   for (const efectos::Efecto &e : fab.lista)
     if (e.nombre == efecto) return efectos::valorDe(e, c, comp);
   return c.defecto[std::clamp(comp, 0, 3)];
@@ -5391,10 +5962,14 @@ static std::vector<std::string> nombresBarrido() {
           idioma::tr("De izquierda a derecha"), idioma::tr("De derecha a izquierda")};
 }
 static BeamDisplay g_beamDisplay;
+static double adaptivePanelHz() { return g_beamDisplay.hz; }
+static double g_scanHz = 0, g_bfiHz = -1;
 static void updateBeamDisplay(const Hud::State &st) {
   static BeamDisplayWatch watch;
   const std::string output = conectorDePantalla(st.pantalla);
   g_beamDisplay = watch.poll(output);
+  g_scanHz = 0;
+  g_bfiHz = -1;
   struct stat state {};
   if (::stat(ajuste::rutaEstado().c_str(), &state) != 0 || std::time(nullptr) - state.st_mtime > 3) return;
   const auto settings = ajuste::leerEstado();
@@ -5403,13 +5978,24 @@ static void updateBeamDisplay(const Hud::State &st) {
   if (const auto policy = settings.find("beam_desktop_vrr"); policy != settings.end() &&
       beamRefreshPolicy(policy->second) == BeamRefreshPolicy::Variable)
     g_beamDisplay.refresh = BeamRefreshPolicy::Variable;
+  if (const auto scan = settings.find("shaderbeam_hz"); scan != settings.end() &&
+      settings.count("shaderbeam_mode") && settings.at("shaderbeam_mode") == "auto")
+    g_scanHz = std::atof(scan->second.c_str());
+  if (const auto scan = settings.find("shaderbeam_hz"); scan != settings.end() &&
+      settings.count("shaderbeam_bfi_auto") && settings.at("shaderbeam_bfi_auto") == "1")
+    g_bfiHz = std::atof(scan->second.c_str());
   if (const auto mode = settings.find("hz_panel"); mode != settings.end()) {
     const double hz = std::atof(mode->second.c_str());
     if (hz >= 30.0 && hz <= 1000.0) g_beamDisplay.hz = hz;
   }
 }
+static std::string bfiAutoDicho() {
+  if (g_bfiHz > 0.0) return idioma::trf("BFI · {} Hz", {numeroHaz((float)g_bfiHz, 2)});
+  if (g_bfiHz == 0.0) return idioma::tr("En espera · sin cuadros negros");
+  return idioma::tr("Se activa con una salida estable.");
+}
 static std::string hazAutoDicho() {
-  if (g_beamDisplay.hz > 0.0) return idioma::trf("CRT a {} Hz, los del monitor", {numeroHaz((float)g_beamDisplay.hz, 2)});
+  if (g_scanHz > 0.0) return idioma::trf("CRT · {} Hz", {numeroHaz((float)g_scanHz, 2)});
   return idioma::tr("Sigue el refresco activo del monitor.");
 }
 bool hazALaVista() { return g_hazALaVista; }
@@ -5419,12 +6005,12 @@ std::string hazAutoFirma(const Hud::State &st) {
   updateBeamDisplay(st);
   if (g_beamDisplay.variable()) return "vrr";
   const std::string app = g_efectosDe == "*" ? std::string() : g_efectosDe;
-  const haz::Ajustes beam = efectos::cargar(app).haz.forOutput(g_beamDisplay.defaultOn(), false);
-  return beam.puesto ? (beam.followsOutput() ? hazAutoDicho() : "on") : "off";
+  const haz::Ajustes beam = efectos::cargar(app).haz.forOutput(false);
+  return beam.puesto ? (beam.automaticBfi() ? bfiAutoDicho() : beam.followsOutput() ? hazAutoDicho() : "on") : "off";
 }
 /* (3.0.6) ShaderBeam painting one CRT frame over several refreshes, which keeps FIFO (vkview.cpp beamHoldsFifo) */
 static bool beamRepeats(const haz::Ajustes &h) {
-  if (!h.puesto || h.followsOutput()) return false;
+  if (!h.puesto || h.automaticTiming()) return false;
   if (g_beamDisplay.hz <= 0.0) return true;   /* the monitor's refresh not known: as if it repeated */
   return haz::refrescosDe(h.modo, g_beamDisplay.hz, h.hz) > 1.05f;
 }
@@ -5441,6 +6027,11 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   Hud::ItemPanel s;
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("SHADERBEAM · NITIDEZ EN MOVIMIENTO"), s.talCual = true;
   pon(s, "");
+  Hud::ItemPanel intro;
+  intro.tipo = Hud::ItemPanel::Info;
+  intro.rotulo = idioma::tr("Menos estela en escenas rápidas");
+  intro.nota = idioma::tr("Simula el barrido de un CRT para ver mejor los detalles en movimiento. Funciona mejor si sobran refrescos entre cuadros.");
+  pon(intro, "");
   Hud::ItemPanel p;
   p.tipo = Hud::ItemPanel::Interruptor, p.rotulo = "ShaderBeam", p.valor = h.puesto, p.pildora = true;
   p.apagado = g_beamDisplay.variable();
@@ -5453,13 +6044,19 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
     if (beamRepeats(on)) p.apagado = true, p.nota = repeatWhy;
   }
   pon(p, "haz:puesto");
+  if (h.followsOutput()) {
+    Hud::ItemPanel hint;
+    hint.tipo = Hud::ItemPanel::Nota;
+    hint.rotulo = idioma::tr("Automático ajusta el barrido a los FPS. Si falta margen, muestra el cuadro completo.");
+    pon(hint, "");
+  }
   if (!h.puesto) return;
   Hud::ItemPanel m;
   m.tipo = Hud::ItemPanel::Opciones, m.rotulo = idioma::tr("Modo");
   m.opciones = {idioma::tr("Haz del CRT"), idioma::tr("BFI simple")};
   m.elegido = h.modo == haz::BfiSimple ? 1 : 0;
   m.ayuda = idioma::tr("BFI simple: un refresco con imagen y los demás en negro. Más oscuro y parpadea más; el haz del CRT reparte la luz.");
-  const bool bfiHeld = !repeatWhy.empty() && h.modo != haz::BfiSimple;   /* (3.0.6) BFI always repeats refreshes */
+  const bool bfiHeld = !repeatWhy.empty() && !h.bfiAuto && h.modo != haz::BfiSimple;
   if (bfiHeld) m.estadosOpc = {0, 2}, m.ayudas = {std::string(), repeatWhy};
   pon(m, "haz:modo");
   if (bfiHeld) {
@@ -5471,13 +6068,21 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
     Hud::ItemPanel au;
     au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Automático"), au.valor = h.automatico;
     if (h.automatico) au.nota = hazAutoDicho();
-    au.ayuda = idioma::tr("Iguala el CRT al refresco activo del monitor. El brillo y la gamma se pueden ajustar.");
+    au.ayuda = idioma::tr("Adapta el barrido a los cuadros que se muestran. Si hay pocos refrescos libres, da prioridad a la fluidez.");
     if (!repeatWhy.empty() && h.automatico) {   /* (3.0.6) by hand it would repeat refreshes: held, saying why */
       haz::Ajustes manual = h;
       manual.automatico = false;
       if (beamRepeats(manual)) au.apagado = true, au.nota = repeatWhy;
     }
     pon(au, "haz:auto");
+  } else if (h.modo == haz::BfiSimple) {
+    Hud::ItemPanel au;
+    au.tipo = Hud::ItemPanel::Interruptor, au.rotulo = idioma::tr("Automático"), au.valor = h.bfiAuto;
+    if (h.bfiAuto) au.nota = g_beamDisplay.hz > 0 && g_beamDisplay.hz < 140.0
+        ? idioma::tr("En espera · requiere al menos 140 Hz fijos") : bfiAutoDicho();
+    au.ayuda = idioma::tr("Alterna una imagen y un cuadro negro con refresco fijo de 140 Hz o más. Si se pierden refrescos, continúa sin negro hasta que la salida se estabilice.");
+    if (!repeatWhy.empty() && h.bfiAuto) au.apagado = true, au.nota = repeatWhy;
+    pon(au, "haz:bfi_auto");
   }
   Hud::ItemPanel z;
   z.tipo = Hud::ItemPanel::Deslizador, z.rotulo = idioma::tr("Hz del CRT");
@@ -5487,13 +6092,17 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   const float tope = haz::hzTope(hzPanel);
   z.frac = std::clamp((h.hz - haz::kHzMin) / (tope - haz::kHzMin), 0.0f, 1.0f);
   z.fracDefecto = (60.0f - haz::kHzMin) / (tope - haz::kHzMin);
+  const double effective = haz::manualCrt(hzPanel, h.hz);
   z.valorTexto = numeroHaz(h.hz, 0) + " Hz";
+  if (h.modo == haz::Crt && effective != h.hz)
+    z.valorTexto = numeroHaz((float)haz::hzReales(hzPanel, haz::refrescosPorCrt(hzPanel, effective)), 2) + " Hz";
   if (h.modo == haz::BfiSimple && hzPanel > 0.0) {
     const float n = haz::refrescosDe(haz::BfiSimple, hzPanel, h.hz);
     z.valorTexto = numeroHaz((float)haz::hzReales(hzPanel, n), 1) + " Hz";
   }
   z.ayuda = idioma::tr("Los cuadros por segundo del juego o del vídeo: iguálalos. Llega hasta los Hz del monitor; con 2 o más refrescos por cuadro (a 165 Hz, 82 o menos) es cuando más estela quita. El BFI simple va siempre a un divisor entero de los Hz del monitor.");
-  if (!h.followsOutput()) pon(z, "haz:hz");
+  if (h.modo == haz::BfiSimple) z.rotulo = idioma::tr("Hz del BFI");
+  if (!h.automaticTiming()) pon(z, "haz:hz");
   /* (v1.18) the debug view (haz.h; Rodolfo: «crea un modo de vista de depuracion de shaderbeam en su seccion, que
      haga mas claro si funciona o no, en todos los modos») */
   Hud::ItemPanel dv;
@@ -5514,7 +6123,7 @@ template <class Pon> static void filasHaz(const haz::Ajustes &h, bool debugRow, 
   a.frac = (h.gamma - haz::kGammaMin) / (haz::kGammaMax - haz::kGammaMin);
   a.fracDefecto = (2.2f - haz::kGammaMin) / (haz::kGammaMax - haz::kGammaMin);
   a.valorTexto = numeroHaz(h.gamma, 2);
-  a.ayuda = idioma::tr("Si se ven franjas horizontales que bajan despacio, muévela hasta que se vayan.");
+  a.ayuda = idioma::tr("En SDR, ajusta la gamma si aparecen franjas. La salida HDR10 usa 2.20 antes de convertir a PQ.");
   pon(a, "haz:gamma");
   Hud::ItemPanel b;
   b.tipo = Hud::ItemPanel::Desplegable, b.rotulo = idioma::tr("Barrido");
@@ -5535,13 +6144,17 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
   if (g_beamDisplay.variable()) return false;
   efectos::Ajustes a = efectos::cargar(app);
   haz::Ajustes &h = a.haz;
-  h = h.forOutput(g_beamDisplay.defaultOn(), false);
+  h = h.forOutput(false);
   std::string dicho;
   const float f = std::clamp(frac, 0.0f, 1.0f);
   if (que == "puesto") {
     h.puesto = !h.puesto;
     h.enabledChoice = true;
     dicho = idioma::tr(h.puesto ? "ShaderBeam encendido" : "ShaderBeam apagado");
+  } else if (que == "bfi_auto" && h.modo == haz::BfiSimple) {
+    h.bfiAuto = !h.bfiAuto;
+    h.timingChoice = true;
+    dicho = idioma::tr(h.bfiAuto ? "BFI automático" : "BFI manual");
   } else if (que == "auto") {
     h.automatico = !h.automatico;
     h.timingChoice = true;
@@ -5556,7 +6169,7 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
     dicho = idioma::tr(sub == 1 ? "ShaderBeam: BFI simple" : "ShaderBeam: haz del CRT");
   } else if (que == "hz") {
     h.hz = std::round(haz::kHzMin + f * (haz::hzTope(g_beamDisplay.hz) - haz::kHzMin));   /* (v1.25) up to the monitor's */
-    dicho = std::string(idioma::tr("Hz del CRT")) + " " + numeroHaz(h.hz, 0);
+    dicho = std::string(idioma::tr(h.modo == haz::BfiSimple ? "Hz del BFI" : "Hz del CRT")) + " " + numeroHaz(h.hz, 0);
   } else if (que == "ganancia") {
     h.ganancia = std::round((haz::kGananciaMin + f * (haz::kGananciaMax - haz::kGananciaMin)) * 100.0f) / 100.0f;
     dicho = std::string(idioma::tr("Brillo contra estela")) + " " + numeroHaz(h.ganancia, 2);
@@ -5572,7 +6185,7 @@ static bool aplicarHaz(const std::string &que, int sub, float frac, std::string 
     return false;
   }
   /* (3.0.6) a change that makes ShaderBeam repeat refreshes while this game's Weft presents in Mailbox: refused, with why */
-  if (beamRepeats(h) && !beamRepeats(efectos::cargar(app).haz.forOutput(g_beamDisplay.defaultOn(), false))) {
+  if (beamRepeats(h) && !beamRepeats(efectos::cargar(app).haz.forOutput(false))) {
     if (const std::string why = beamRepeatWhy(); !why.empty()) {
       if (aviso) *aviso = why;
       return false;
@@ -5878,7 +6491,8 @@ struct NeuralModelChoice {
    is a folder before the list is read again). `current`: the one a page has chosen, shown even when it is not there */
 static std::vector<NeuralModelChoice> neuralModelChoices(const std::string &current) {
   std::vector<NeuralModelChoice> out;
-  out.push_back({"official", true, std::string()});
+  const auto installed = neuralmodel::installed();
+  out.push_back({"official", installed.official, installed.official ? "" : "not installed"});
   std::vector<NeuralModelChoice> mine;
   const auto add = [&](const std::string &name, bool usable, const std::string &refusal) {
     if (name.empty() || name == "official" || name == "auto") return;
@@ -5886,9 +6500,14 @@ static std::vector<NeuralModelChoice> neuralModelChoices(const std::string &curr
       if (c.name == name) return;
     mine.push_back({name, usable, refusal});
   };
-  for (const neuralmodels::Model &m : neuralmodels::state().models)
-    if (m.installed) add(m.name, m.usable, m.refusal);
-  for (const std::string &n : neuralmodels::folderNames()) add(n, true, std::string());
+  for (const neuralmodels::Model &m : neuralmodels::state().models) {
+    if (m.name == "official") out.front() = {m.name, m.installed && m.usable, m.refusal};
+    else if (m.installed) add(m.name, m.usable, m.refusal);
+  }
+  for (const std::string &n : neuralmodels::folderNames()) {
+    const bool ready = n != "neural-re-detailer" || installed.detailer;
+    add(n, ready, ready ? "" : "not installed");
+  }
   add(current, false, "not installed");
   std::sort(mine.begin(), mine.end(), [](const NeuralModelChoice &a, const NeuralModelChoice &b) { return a.name < b.name; });
   out.insert(out.end(), mine.begin(), mine.end());
@@ -5899,9 +6518,30 @@ static int neuralModelIndex(const std::vector<NeuralModelChoice> &all, const std
     if (all[i].name == (name.empty() ? std::string(neuralown::kDefaultModel) : name)) return (int)i;
   return -1;
 }
+// The compact header and the expanded model list share a single choice.
+static Hud::ItemPanel modelTabs(const std::string &current) {
+  Hud::ItemPanel tabs;
+  tabs.tipo = Hud::ItemPanel::Opciones;
+  tabs.tabs = true;
+  tabs.opciones = {"Neural Re-Detailer", idioma::tr("Oficial (NVIDIA)")};
+  tabs.badges.resize(2);
+  const auto selected = neuralmodel::effectiveName(current);
+  tabs.elegido = selected == "neural-re-detailer" ? 0 : selected == "official" ? 1 : -1;
+  const auto models = neuralModelChoices(current);
+  for (const char *id : {"neural-re-detailer", "official"}) {
+    const int i = neuralModelIndex(models, id);
+    const bool ready = i >= 0 && models[i].usable;
+    tabs.estadosOpc.push_back(ready ? 0 : 2);
+    tabs.ayudas.push_back(ready ? idioma::tr("Cada modelo recuerda sus ajustes.") :
+        idioma::tr(tabs.estadosOpc.size()==1 ? "Instala Neural Re-Detailer en Descargas." : "Importa tu DLL de NVIDIA en Descargas."));
+  }
+  tabs.ayuda = idioma::tr("Cada modelo recuerda sus ajustes.");
+  return tabs;
+}
 /* the choice row of a model: «Oficial» and the user's ones, those the plugin refuses in grey with its reason in their help. `none`:
    a first option «the picture without a model» (the compare row), which shifts the others by one */
 static void neuralModelRow(Hud::ItemPanel &row, const std::string &current, const char *none) {
+  row.prominentChoice = true;
   const std::vector<NeuralModelChoice> all = neuralModelChoices(current);
   if (none) row.opciones.push_back(none), row.ayudas.push_back(std::string()), row.estadosOpc.push_back(0);
   for (const NeuralModelChoice &c : all) {
@@ -6050,7 +6690,7 @@ static std::string dichoDePase(const neuralown::Later &l, const neuralown::First
 template <class Pon, class Fit, class Mine>
 static void filasPaseAparte(Pon &&pon, Fit &&fit, Mine &&mine, int k, const std::string &prefix, const std::string &tail, const neuralown::Later &l,
                             const neuralown::First &f, double passMs, double atScale, const neuralfovea::Settings *area, const std::string &areaScope,
-                            const std::vector<std::string> &resolutionNames, const std::vector<std::string> &lookNames) {
+                            const std::vector<std::string> &resolutionNames, const std::vector<std::string> &lookNames, const std::string &model) {
   const std::string n = std::to_string(k + 1);
   Hud::ItemPanel head;
   head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::trf("RENDERIZADO NEURONAL · PASE {}", {n});
@@ -6061,6 +6701,14 @@ static void filasPaseAparte(Pon &&pon, Fit &&fit, Mine &&mine, int k, const std:
   if (k > 0) back.nota = idioma::tr("La red otra vez sobre lo que dejó el pase anterior");
   back.valorTexto = idioma::tr("Atrás"), back.valor = true;
   pon(back, prefix + "pass_page0" + tail);
+  // The plugin loads one network for all passes. Both selectors share a setting.
+  Hud::ItemPanel network;
+  pon(modelTabs(model), prefix + "model_tabs" + tail);
+  network.rotulo = idioma::tr("Modelo de todos los pases");
+  neuralModelRow(network, model, nullptr);
+  fit(network, true);
+  network.ayuda = idioma::tr("El modelo cambia en todos los pases. Cada pase conserva sus ajustes.");
+  pon(network, prefix + "shared_model" + tail);
   if (area) {   /* where it runs: the area is the page's, the same for every pass */
     filaCobertura(pon, fit, *area, k, areaScope);
     Hud::ItemPanel same;
@@ -6418,12 +7066,22 @@ struct NeuralMore {
   std::vector<std::pair<Hud::ItemPanel, std::string>> rows;   /* what was put while `on`, in order */
   /* (3.2) «Diagnóstico», folded at the foot of «Más»: what the page says the network does now, what it costs on the card and the
      preview line's compare. Useful for a bug report, not for setting anything up */
-  std::vector<std::pair<Hud::ItemPanel, std::string>> diag;
+  std::vector<std::pair<Hud::ItemPanel, std::string>> diag, comparison;
   bool on = false;
   bool open = seccionesAbiertas().count("efx-nf-more") > 0;
 };
 /* the fold, at the foot of the page, and what it keeps when it is open */
-template <class Pon> static void ponMas(NeuralMore &more, Pon &&pon) {
+template <class Pon, class Side> static void ponMas(NeuralMore &more, Pon &&pon, Side &&side, bool narrow) {
+  // A closed colour section must not hide the separate comparison controls.
+  if (!more.comparison.empty()) more.comparison.front().first.startsGroup = true;
+  for (auto &[row,id] : more.comparison) {
+    const bool choice = id.find("_compare_with:") != std::string::npos;
+    const bool swap = id.find("_compare_swap:") != std::string::npos;
+    side(narrow ? 0 : choice ? 1 : swap ? 2 : 0);
+    row.nested = choice || swap;
+    pon(row,id);
+  }
+  side(0);
   if (more.rows.empty() && more.diag.empty()) return;
   Hud::ItemPanel h;
   h.tipo = Hud::ItemPanel::Seccion, h.plegable = true, h.valor = more.open;
@@ -6456,16 +7114,16 @@ static std::string neuralModelBlocked(const std::string &current) {
 template <class Pon, class Fit> static void filasPerfilesNeural(Pon &&pon, Fit &&fit, const std::string &game) {
   const bool viewer = !game.empty() && game[0] == '@';
   const std::string mine = viewer ? neuralViewerOwner(game.substr(1)) : neuralprofiles::ownerOf(game);
-  const std::vector<neuralprofiles::Pick> all = neuralPicks(game);
-  Hud::ItemPanel sp;
-  sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("PERFILES");
-  sp.nota = all.empty() ? std::string(idioma::tr("ninguno guardado")) : std::to_string(all.size());
-  pon(sp, "");
+  const std::vector<neuralprofiles::Pick> all = visibleNeuralProfiles(game);
+  // The profile picker already labels this group.
   if (!all.empty()) {
     Hud::ItemPanel pk;
     pk.tipo = Hud::ItemPanel::Opciones, pk.rotulo = idioma::tr("Perfil");
     for (const neuralprofiles::Pick &p : all) {
-      pk.opciones.push_back(p.owner == mine ? p.name : p.name + " · " + idioma::tr("todos los juegos"));
+      if (p.owner == neuralprofiles::kBuiltin)
+        pk.opciones.push_back(std::string(idioma::tr(p.name.c_str())) + " · " +
+                              idioma::tr(neuralprofiles::original(p.name) ? "Incluido con el complemento" : "Descargado"));
+      else pk.opciones.push_back(p.owner == mine ? p.name : p.name + " · " + idioma::tr("todos los juegos"));
       pk.ayudas.push_back(std::string());
     }
     pk.elegido = neuralprofiles::shownNow(neuralProfileBackend(game), all, neuralProfileNow(game));
@@ -6478,7 +7136,7 @@ template <class Pon, class Fit> static void filasPerfilesNeural(Pon &&pon, Fit &
   }
   const std::string field = "integ:perfil_neural:" + game;
   Hud::ItemPanel tx;
-  tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
+  tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar perfil"), tx.nota = idioma::tr("Nombre del perfil");
   tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda estos ajustes tal como están");
   if (g_edit.id == field) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
   pon(tx, field);
@@ -6631,7 +7289,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
       i.ayuda = idioma::tr("Una pantalla a la vez: un juego o un vídeo se lo quedan mientras duran, y al terminar vuelve solo a donde estaba.");
     } else if (!now.aside.empty()) {
       const bool ours = now.aside.rfind("ours:", 0) == 0;
-      i.nota = idioma::tr(ours ? "En pausa: ya actúa el renderizado de SpatialHub dentro del juego" : "En pausa: ya actúa Neural Forge dentro del juego");
+      i.nota = idioma::tr(ours || !forgepresence::available() ? "En pausa: ya actúa el renderizado de SpatialHub dentro del juego" : "En pausa: ya actúa Neural Forge dentro del juego");
       i.ayuda = idioma::tr("Nunca dos pasadas neuronales sobre la misma imagen: la del visor se aparta mientras algo actúa dentro del juego y vuelve sola cuando deja de hacerlo.");
     } else if (now.network == "loading") {
       i.nota = idioma::tr("La red se está cargando");
@@ -6664,19 +7322,22 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
     more.diag.push_back({i, ""});
   }
   if (withSwitch) pon(viewerNeuralSwitch(content, s.enabled), "efx:nf:nv_enabled" + tail);
-  filasPerfilesNeural(pon, fit, "@" + section);
-  heading(idioma::tr("ASPECTO"));
   {
     /* (2.7.5) the model of this page: «Oficial», or one of the user's; written to this page's own section. A model trained on one frame
        needs no motion vectors, which the viewer does not have: it goes better here than the official one */
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Opciones, i.rotulo = idioma::tr("Modelo");
+    pon(modelTabs(s.model), "efx:nf:nv_model_tabs" + tail);
     neuralModelRow(i, s.model, nullptr);
     fit(i, true);   /* (3.2) no notes beside the models: one that cannot be used is in grey, and the line below says so if chosen */
     i.ayuda = idioma::tr("El modelo de esta página. Cambia en vivo, en menos de un segundo.");
+    more.on = modelTabs(s.model).elegido >= 0 && neuralModelChoices(s.model).size() <= 2;
     pon(i, "efx:nf:nv_model" + tail);
+    more.on = false;
     reasonRowOf(pon, neuralModelBlocked(s.model));
   }
+  filasPerfilesNeural(pon, fit, "@" + section);
+  heading(idioma::tr("ASPECTO"));
   Hud::ItemPanel fz;
   fz.tipo = Hud::ItemPanel::Opciones, fz.rotulo = idioma::tr("Fuerza");
   fz.opciones = {idioma::tr("Ligera"), idioma::tr("Moderada"), idioma::tr("Referencia"), idioma::tr("Intensa"), "Remix"};
@@ -6764,7 +7425,7 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
         ran.scale = (float)now.modelResolution;
         g_buildingPassEditor = true, g_neuralPassShown = true;
         filasPaseAparte(pon, fit, [](Hud::ItemPanel &) {}, k, "efx:nf:nv_", tail, later, first, measured ? now.passEachMs[k] : 0.0,
-                        measured ? (double)neuralown::laterScale(later, ran) : 0.0, areaHere ? &fv : nullptr, scope, resolutionNames, lookNames);
+                        measured ? (double)neuralown::laterScale(later, ran) : 0.0, areaHere ? &fv : nullptr, scope, resolutionNames, lookNames, s.model);
         g_buildingPassEditor = false;
       }
     }
@@ -6844,12 +7505,12 @@ template <class Pon, class Side> static void filasNeuralVisor(const std::string 
   }
   side(2);
   if (s.enabled && neuralModelChoices(std::string()).size() >= 2)   /* (2.7.11) the preview line's other side, as on a game's page */
-    neuralCompareRows(diag, fit, true, s.model, s.compareModel, s.compareSwap, "efx:nf:nv_compare", tail, false);
+    neuralCompareRows([&](Hud::ItemPanel it, const std::string &id) { more.comparison.push_back({std::move(it),id}); }, fit, true, s.model, s.compareModel, s.compareSwap, "efx:nf:nv_compare", tail, false);
   filasPerfilesNeuralMas(pon, "@" + section, true);
   /* (3.2) no «MODELOS» list and no NVIDIA notices here: the page's model is in sight, and only says something when it cannot be used */
   more.on = false;
   side(0);
-  ponMas(more, ponPage);
+  ponMas(more, ponPage, side, narrow);
 }
 
 /* (2.7.0) what the tab's header says: who renders, where, and whether it is on */
@@ -6862,13 +7523,15 @@ static std::string neuralSaid(const std::string &app, bool specificGame) {
     const char *const ownPlacements[4] = {placements[0], placements[1], placements[2], idioma::tr("Antes y después de DLSS")};
     return std::string("SpatialHub · ") + ownPlacements[ownPlacementShown(own.placement)];
   }
-  if (nfctl::cli().empty()) return idioma::tr("Neural Forge no está instalado");
+  if (!forgepresence::available()) return std::string("SpatialHub · ") + idioma::tr("apagado");
+  if (nfctl::cli().empty()) return "Neural Forge";
   return std::string("Neural Forge · ") +
          (nfctl::number(saved.value("enabled"), 0.0f) >= 0.5f ? placements[nfctl::placementOf(saved.value("placement"))] : idioma::tr("apagado"));
 }
 /* `narrow`: in the column over a game. `side(1)` and `side(2)`: the hub's page puts what follows on its left or right half */
 /* (3.0) the neural section's «Tarjeta»: a game's own choice (true), or a pointer to Ajustes › Offload (false). After the Offload
    section's code, which it shares */
+static bool neuralLocationLabels(Hud::ItemPanel &row, const std::string &app);
 static bool neuralCardRow(const std::string &app, Hud::ItemPanel *row, Hud::ItemPanel *figures);
 static bool setNeuralCard(const std::string &app, int option, std::string *notice);
 static std::pair<optconflict::State, optconflict::State> neuralConflicts(const std::string &app);
@@ -6896,7 +7559,8 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       std::printf("[neural-plugin] could not switch off a permanent compare: %s\n", why.c_str()), std::fflush(stdout);
   }
   settleNeuralFixed();
-  const std::string cli = nfctl::cli();
+  const bool hasForge = forgepresence::available();
+  const std::string cli = hasForge ? nfctl::cli() : std::string();
   const nfctl::Saved saved = neuralNfSaved(specificGame ? app : std::string());
   const auto value = [&](const char *name) { return saved.value(name); };
   const auto on = [&](const char *name) { return nfctl::number(value(name), 0.0f) >= 0.5f; };
@@ -6907,9 +7571,11 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
      Chosen for a game, Neural Forge stays out of that game's launch (launch_decision.h, ownNeural) */
   const std::string ownLibrary = neuralown::installedLibrary();
   const neuralown::Settings own = neuralown::read(specificGame ? app : std::string());
-  const bool viewerRoute = neuralViewerChosen(specificGame ? app : std::string()) ||
+  const bool shield = specificGame && integ::effectsViewerOnly(integ::cargar(), app);
+  const bool viewerRoute = (shield && !own.enabled && own.pausedRoute != "game") ||
+                           neuralViewerChosen(specificGame ? app : std::string()) ||
                            (specificGame && !own.enabled && own.pausedRoute == "viewer");
-  const bool ours = !ownLibrary.empty() && (own.enabled || (specificGame && own.pausedRoute == "game"));
+  const bool ours = !ownLibrary.empty() && (!hasForge || own.enabled || (specificGame && own.pausedRoute == "game"));
   /* (3.0.6) what in SpatialHub's neural rendering breaks what, here (option_conflicts.h) */
   const std::pair<optconflict::State, optconflict::State> nconf = neuralConflicts(specificGame ? app : std::string());
   const auto reasonRow = [&](const std::string &why) {
@@ -6942,11 +7608,16 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
   const nfctl::Now doing = cli.empty() ? nfctl::Now() : nfctl::nowOf(neuralNfStatus());
   /* (2.7.3) SpatialHub's plugin in the game under the panel, and whether this page can hand the game over between the two */
   const NeuralGameNow gameNow = !specificGame || app == g_juegoDelPanel ? neuralGameNow() : NeuralGameNow();   /* another game's page says nothing of this one */
-  const bool live = neuralPageSpeaksForGame(specificGame ? app : std::string()) && gameNow.both();
+  const bool live = hasForge && neuralPageSpeaksForGame(specificGame ? app : std::string()) && gameNow.both();
   /* the A/B row is the game's, on any page over it: a hand-over writes the game's own section, and from then on everybody's page no longer
      speaks for it, but the game still has both loaded */
-  const bool forgeBlocked = forgeBlockedForGame(specificGame ? app : std::string());
-  const bool alternate = !forgeBlocked && gameNow.both() && !g_juegoDelPanel.empty() && (!specificGame || app == g_juegoDelPanel);
+  const bool forgeBlocked = hasForge && forgeBlockedForGame(specificGame ? app : std::string());
+  if (specificGame && integ::effectsViewerOnly(integ::cargar(), app)) {
+    reasonRow(idioma::tr("El escudo de la portada deja los efectos en el visor."));
+    filasNeuralVisor(neuralViewerSection(app), narrow, false, pon, side, app);
+    return;
+  }
+  const bool alternate = hasForge && !shield && !forgeBlocked && gameNow.both() && !g_juegoDelPanel.empty() && (!specificGame || app == g_juegoDelPanel);
   const bool busy = g_neuralSwitchBusy.load(std::memory_order_acquire);
   side(0);
   {
@@ -6960,14 +7631,14 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
                 /* (2.7.5) the plugin's viewer module: any game, with or without DLSS, on the finished frame */
                 idioma::tr("Lo hace el complemento de SpatialHub en el visor, sobre el fotograma terminado: sirve para cualquier juego, con DLSS o sin él. Cuesta más que dentro del juego, porque trabaja a la resolución de la pantalla. Mientras Neural Forge o el renderizado de SpatialHub actúen dentro del juego, el del visor se aparta: nunca dos sobre la misma imagen.")};
     const std::string viewerCannot = neuralViewerCannot();
-    const bool inViewer = viewerRoute;
-    if (forgeBlocked) w.ayudas[0] = forgeRouteReason();
+    const bool inViewer = shield || viewerRoute;
+    if (forgeBlocked) w.ayudas[0] = forgeRouteReason(specificGame ? app : std::string());
     w.estadosOpc = {forgeBlocked ? 2 : 0, ownLibrary.empty() ? 2 : 0, viewerCannot.empty() ? 0 : 2};
     /* (3.0.6) ours inside the game needs our layer there and no anticheat (option_conflicts.h) */
     const std::string oursOff = ownLibrary.empty() ? std::string() : conflictInactive(nconf.first, nconf.second, optconflict::kNeuralOurs);
     const std::string oursWhy = ownLibrary.empty() || ours ? std::string() : conflictWhy(nconf.second, optconflict::kNeuralOurs);
     if (!oursWhy.empty()) w.estadosOpc[1] = 2;
-    w.elegido = inViewer ? 2 : ours ? 1 : 0;
+    w.elegido = inViewer ? 2 : ours || !hasForge ? 1 : 0;
     w.propio = specificGame && own.own;
     /* (2.7.3) in a game that has both loaded the row says who acts NOW, not only what is saved, and while the hand-over runs, where it goes */
     if (live && !inViewer) {
@@ -6975,15 +7646,33 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       else if (gameNow.acting == neuralswitch::Who::Ours) w.elegido = 1;
       else if (gameNow.acting == neuralswitch::Who::Forge) w.elegido = 0;
     }
-    fit(w, false, {forgeBlocked ? forgeRouteReason() : std::string(), ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), viewerCannot});
+    const bool gpuLabels = neuralLocationLabels(w, specificGame ? app : std::string());
+    if (shield) {
+      w.estadosOpc[0] = w.estadosOpc[1] = 2;
+      w.ayudas[0] = w.ayudas[1] = w.nota = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
+      w.apagado = true;
+    }
+    std::vector<std::string> tags{forgeBlocked ? forgeRouteReason(specificGame ? app : std::string()) : std::string(),
+                                  ownLibrary.empty() ? std::string(idioma::tr("sin instalar")) : std::string(), viewerCannot};
+    if (!hasForge) {
+      // Keep the three stable profile values. Only the local menu has two indices.
+      --w.elegido;
+      w.opciones.erase(w.opciones.begin());
+      w.ayudas.erase(w.ayudas.begin());
+      w.estadosOpc.erase(w.estadosOpc.begin());
+      tags.erase(tags.begin());
+      if (!ownLibrary.empty() && !gpuLabels) w.ayudas[0] = idioma::tr("SpatialHub procesa el juego antes o después de DLSS.");
+      w.ayudas[1] = idioma::tr("SpatialHub procesa el cuadro terminado en el visor, con o sin DLSS.");
+    }
+    fit(w, gpuLabels, std::move(tags));
     /* a drop-down shows no note under it: while the hand-over runs, the state goes with what is chosen */
     if (w.tipo == Hud::ItemPanel::Desplegable && !w.nota.empty()) w.valorTexto += " · " + w.nota;
-    pon(w, "efx:nf:donde" + tail);
-    reasonRow(oursOff.empty() ? oursWhy : oursOff);
+    pon(w, (hasForge ? "efx:nf:donde" : "efx:nf:donde_local") + tail);
+    reasonRow(shield ? std::string(idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.")) : oursOff.empty() ? oursWhy : oursOff);
   }
   /* (2.7.5) in the viewer: its own rows, from its own section of the settings, and nothing of the in-game ones */
   if (forgeBlocked && !viewerRoute && !ours) {
-    reasonRow(forgeRouteReason());
+    reasonRow(forgeRouteReason(specificGame ? app : std::string()));
     return;
   }
   if (viewerRoute) {
@@ -6992,7 +7681,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
   }
   /* (3.0) which card runs ours: a game's own here; everybody's is the monitor's, in Ajustes › Offload (neural_offload.h) */
   more.on = true;   /* which card: set once */
-  if (ours && !ownLibrary.empty()) {
+  if (!shield && ours && !ownLibrary.empty()) {
     Hud::ItemPanel t, figures;
     if (neuralCardRow(specificGame ? app : std::string(), &t, &figures)) {
       /* (3.0.6) the round trip carries one pass, one model and no faces (option_conflicts.h) */
@@ -7015,7 +7704,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
   }
   /* (2.7.1) the place chosen here is not loaded in the game that runs under the panel: saved, and it counts when the game is opened
      again. Rodolfo turned Neural Forge on from the column in a game opened with only ours, and nothing said why nothing happened */
-  const bool reopen = neuralChoiceNeeds(specificGame ? app : std::string(), ours) == NeuralNeeds::Reopen;
+  const bool reopen = (hasForge || (ours && own.enabled)) && neuralChoiceNeeds(specificGame ? app : std::string(), ours) == NeuralNeeds::Reopen;
   if (reopen) {
     Hud::ItemPanel i;
     i.tipo = Hud::ItemPanel::Info;
@@ -7038,6 +7727,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     l.nota = idioma::tr(l.valor ? "Copiado" : "Copiar");
     l.ayuda = i.ayuda;
     pon(l, "efx:nf:copy_install" + tail);
+    if (!hasForge) return;
   }
   /* (2.7.3) both renderers loaded in the game under the panel, and only one acting: one row to alternate them, to compare them with the
      same picture, by clicking it, with F9 or with X on the controller (panel_ajustes.cpp). Outside the panel: `spatialhub neural switch toggle` */
@@ -7068,7 +7758,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       const std::string ms = pg.networkMs > 0.0 ? neuralMsText(pg.networkMs) : std::string();
       if (!gameNow.found) {
         i.nota = idioma::tr("Ningún juego con el complemento abierto: lo que cambies se guarda para el siguiente.");
-      } else if (gameNow.acting == neuralswitch::Who::Forge && !pg.holding) {
+      } else if (hasForge && gameNow.acting == neuralswitch::Who::Forge && !pg.holding) {
         i.nota = idioma::tr("Ahora actúa Neural Forge");
       } else if (!pg.modelReason.empty()) {   /* (2.7.5) the model chosen cannot run: the frames stay as they are, and this is why */
         i.nota = idioma::trf("El modelo «{}» no puede correr", {pg.model});
@@ -7106,8 +7796,6 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     more.on = true;   /* (3.2) set once: under «Más» */
     pon(pl, "efx:nf:own_placement" + tail);
     more.on = false;
-    filasPerfilesNeural(pon, fit, profileScope);
-    section(idioma::tr("ASPECTO"));
     {
       /* (2.7.5) SpatialHub's renderer: the model of this page (the default or the game's own section) */
       Hud::ItemPanel mo;
@@ -7116,15 +7804,20 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       mo.tipo = Hud::ItemPanel::Opciones;
       if (!specificGame) mo.rotulo = idioma::tr("Modelo por defecto");
       else mo.rotulo = idioma::trf("Modelo (por defecto: {})", {neuralModelTitle(neuralown::read("").model)});
+      pon(modelTabs(own.model), "efx:nf:own_model_tabs" + tail);
       neuralModelRow(mo, own.model, nullptr);
       fit(mo, true);   /* (3.2) no notes beside the models: one that cannot be used is in grey, and the line below says so if chosen */
       mo.ayuda = idioma::tr(specificGame ? "El modelo de este juego. Cambia en vivo, en menos de un segundo."
                                         : "El modelo de todos los juegos que no eligen uno propio: el Neural Re-Detailer de fábrica, o el que elijas. Cambia en vivo, en menos de un segundo.");
       mo.propio = specificGame && own.own;
+      more.on = modelTabs(own.model).elegido >= 0 && neuralModelChoices(own.model).size() <= 2;
       pon(mo, "efx:nf:own_model" + tail);
+      more.on = false;
       const std::string blocked = neuralModelBlocked(own.model);
       reasonRow(blocked.empty() ? stops : blocked);
     }
+    filasPerfilesNeural(pon, fit, profileScope);
+    section(idioma::tr("ASPECTO"));
     /* the same names and numbers as Neural Forge's, so that the two can be compared side by side (neural_plugin_ctl.h) */
     Hud::ItemPanel fz;
     fz.tipo = Hud::ItemPanel::Opciones, fz.rotulo = idioma::tr("Fuerza");
@@ -7196,7 +7889,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     /* (3.0.6) the round trip carries one pass (option_conflicts.h) */
     const std::string passesWhy = passes > 1 ? std::string() : conflictWhy(nconf.second, optconflict::kExtraPasses);
     if (!passesWhy.empty()) pa.estadosOpc = {0, 2, 2};
-    if (specificGame) gameNeuralSwitch(pon, app, false, own.enabled);
+    if (specificGame || !hasForge) gameNeuralSwitch(pon, specificGame ? app : std::string(), false, own.enabled);
     pon(pa, "efx:nf:own_passes" + tail);
     if (own.passes > 1 && neuralviewer::versionAtLeast(neuralviewer::installedModuleVersion(), 0, 5, 23)) {
       auto blend = passFeedbackSlider(own.passFeedback);
@@ -7219,7 +7912,7 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
       if (g_neuralPassPage == k + 1 && g_neuralPassScope == pageScope) {
         g_buildingPassEditor = true, g_neuralPassShown = true;
         filasPaseAparte(pon, fit, ownMine, k, "efx:nf:own_", tail, later, first, passMs(k), scales[k], areaHere ? &fv : nullptr, fovScope,
-                        resolutionNames, lookNames);
+                        resolutionNames, lookNames, own.model);
         g_buildingPassEditor = false;
       }
     }
@@ -7278,8 +7971,8 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     }
   } else if (cli.empty()) {
     Hud::ItemPanel i;
-    i.tipo = Hud::ItemPanel::Info, i.rotulo = idioma::tr("Neural Forge no está instalado");
-    i.nota = idioma::tr("Instálalo, extrae el modelo en su pestaña Setup y enciéndelo para el juego en Integraciones.");
+    i.tipo = Hud::ItemPanel::Info, i.rotulo = "Neural Forge";
+    i.nota = idioma::tr("La interfaz de comandos no está disponible.");
     pon(i, "");
   } else {
     /* (2.6.25) where the model acts now, in our words, and then Neural Forge's own sentence, as its Status tab has it (it
@@ -7451,18 +8144,19 @@ static void filasNeuralPagina(const std::string &app, bool specificGame, bool na
     }
   }
   if (ours || !cli.empty()) {
-    /* (3.2) the preview line and its compare: in «Diagnóstico» */
+    /* Keep the legacy renderer’s line in diagnostics. SpatialHub exposes comparison above More. */
     const auto diag = [&](Hud::ItemPanel it, const std::string &id) { more.diag.push_back({std::move(it), id}); };
     /* (2.7.0) one line for everything (the headers of neural_plugin_ctl.h and neural_forge_ctl.h). Rodolfo: «revisa que
        funcione y que esté enlazada con los gatillos, para que se aplique junto con nuestros efectos» */
     Hud::ItemPanel ln;
-    ln.tipo = Hud::ItemPanel::Interruptor, ln.rotulo = idioma::tr("La raya de la vista previa parte también el modelo"), ln.valor = neuralLineChosen();
+    ln.tipo = Hud::ItemPanel::Interruptor, ln.rotulo = idioma::tr("Comparar modelos"), ln.valor = neuralLineChosen();
     ln.ayuda = idioma::tr("Con el panel sobre el juego, la raya que mueven los gatillos deja a su izquierda la imagen sin modelo ni efectos y a su derecha con todo. Al cerrar el panel se quita sola.");
-    diag(ln, "efx:nf:line" + tail);
+    if (ours) more.comparison.push_back({ln,"efx:nf:line" + tail});
+    else diag(ln, "efx:nf:line" + tail);
     if (ours) {
       /* (2.7.5) the line's other side: the picture as it came, or the edit of another model, on either side (2.7.11); each runs only
          on its side of the line, with the page's look (3.0.32, neural_compare.h) */
-      neuralCompareRows(diag, fit, neuralLineChosen(), own.model, own.compareModel, own.compareSwap, "efx:nf:own_compare", tail, specificGame && own.own,
+      neuralCompareRows([&](Hud::ItemPanel it, const std::string &id) { more.comparison.push_back({std::move(it),id}); }, fit, neuralLineChosen(), own.model, own.compareModel, own.compareSwap, "efx:nf:own_compare", tail, specificGame && own.own,
                         conflictWhy(nconf.second, optconflict::kCompareModel));
     }
     if (!ours) {
@@ -7492,7 +8186,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
   filasNeuralPagina(app, specificGame, narrow, pon, side, more);
   more.on = false;
   side(0);
-  ponMas(more, pon);
+  ponMas(more, pon, side, narrow);
 }
 
 /* (2.6.22) a click in RENDERIZADO NEURONAL: one change sent to Neural Forge, which checks it. `que` = «name:app» (app empty =
@@ -7503,7 +8197,7 @@ template <class Pon, class Side> static void filasNeural(const std::string &app,
 static bool loadNeuralProfile(const std::string &game, const std::string &owner, const std::string &name, std::string *aviso) {
   const bool ours = neuralPageIsOurs(game), shipped = owner == neuralprofiles::kBuiltin;
   if (!ours && forgeBlockedForGame(game)) {
-    if (aviso) *aviso = forgeRouteReason();
+    if (aviso) *aviso = forgeRouteReason(game);
     return false;
   }
   neuralprofiles::Values profile;
@@ -7525,7 +8219,12 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
   }
   if (ours) {
     neuralown::Settings s = neuralOwnSettings(game);
+    const auto previous = s;
     neuralown::wear(s, profile);
+    if (shipped || std::none_of(profile.begin(),profile.end(),[](const auto &kv) { return kv.first == "model"; }))
+      s.model = previous.model;
+    if (neuralmodel::effectiveName(previous.model) != neuralmodel::effectiveName(s.model) &&
+        !neuralslots::remember(false,game,previous,aviso)) return false;
     s.compare = false;   /* (2.7.1) a profile saved with 2.7.0's compare does not bring a permanent split back */
     std::string why;
     if (!neuralown::write(game, s, &why) || !wearNeuralFovea(game, profile, &why)) {
@@ -7536,7 +8235,10 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
     const nfctl::Saved saved = neuralNfSaved(game);
     /* (2.7.1) a game opened without Neural Forge has none to take it live */
     const bool running = !neuralForgeNotInRunningGame(game) && (game.empty() ? !g_juegoDelPanel.empty() || neuralNfStatus().alive : game == g_juegoDelPanel);
+    const bool sinkRoute = forgeRouteForGame(game).sink;
     for (const auto &[k, v] : neuralprofiles::forgeChanges(profile, [&](const std::string &key) { return saved.value(key); })) {
+      /* (3.5.6) on the two-GPU route the placement and the second card's present belong to the route, not to a profile */
+      if (sinkRoute && (k == "placement" || k == "second_gpu_present")) continue;
       /* its files keep the placement as a number and its command line takes it as a word */
       const std::string value = k == "placement" ? std::string(nfctl::placementWord(nfctl::placementOf(v))) : v;
       const nfctl::Done done = nfctl::change(game, k, value, running);
@@ -7559,7 +8261,12 @@ static bool loadNeuralProfile(const std::string &game, const std::string &owner,
    started (or one was already running) */
 static bool neuralHandOver(bool toOurs, const neuralswitch::Plugin &plugin, bool allGames, std::string *aviso) {
   if (!toOurs && forgeBlockedForGame(plugin.app)) {
-    if (aviso) *aviso = forgeRouteReason();
+    if (aviso) *aviso = forgeRouteReason(plugin.app);
+    return false;
+  }
+  /* (3.5.6) Neural Forge reads its two-GPU route once per process: a game opened without it needs to be opened again */
+  if (!toOurs && forgeRouteForGame(plugin.app).sink && !neuralswitch::canSwitchLive(plugin, true)) {
+    if (aviso) *aviso = idioma::tr("Reinicia el juego para cambiar a Neural Forge con dos GPU.");
     return false;
   }
   if (g_neuralSwitchBusy.exchange(true)) {
@@ -7589,6 +8296,7 @@ static bool neuralHandOver(bool toOurs, const neuralswitch::Plugin &plugin, bool
 }
 /* the other renderer takes over in the game under the panel that has both loaded; false when there is none */
 static bool neuralToggleNow(std::string *aviso) {
+  if (!forgepresence::available()) return false;
   const NeuralGameNow now = neuralGameNow();
   if (!now.both()) {
     if (aviso) *aviso = idioma::tr("No hay un juego abierto con Neural Forge y SpatialHub cargados los dos");
@@ -7623,6 +8331,23 @@ bool takeNeuralNotice(std::string *notice) {
 }
 
 static bool aplicarNeural(const std::string &que, int sub, float frac, bool soltado, std::string *aviso) {
+  for (const std::string prefix : {"own_", "nv_"}) {
+    const std::string tabs = prefix + "model_tabs:";
+    if (que.rfind(tabs, 0) != 0) continue;
+    if (sub != 0 && sub != 1) return false;
+    const std::string scope = que.substr(tabs.size());
+    const auto current = prefix == "own_" ? neuralOwnSettings(scope).model : neuralviewer::read(scope).model;
+    const auto all = neuralModelChoices(current);
+    const int at = neuralModelIndex(all, sub == 0 ? "neural-re-detailer" : "official");
+    if (at < 0 || !all[at].usable) {
+      if (aviso) *aviso = modelTabs(current).ayudas[sub];
+      return false;
+    }
+    return aplicarNeural(prefix + "model:" + scope, at, frac, soltado, aviso);
+  }
+  for (const std::string prefix : {"own_", "nv_"})
+    if (que.rfind(prefix + "shared_model:", 0) == 0)
+      return aplicarNeural(prefix + "model:" + que.substr(prefix.size() + 13), sub, frac, soltado, aviso);
   /* (3.1) a later pass's page opened («…pass_page2», «…pass_page3») or left («…pass_page0»); only the panel changes */
   if (que.rfind("own_pass_page", 0) == 0 || que.rfind("nv_pass_page", 0) == 0) {
     const bool viewer = que[0] == 'n';
@@ -7642,7 +8367,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   }
   if (que.rfind("perfil_elegir|", 0) == 0) {   /* (3.1.2) the picker at the top of the page: option `sub` of neuralPicks, loaded */
     const std::string game = que.substr(14);
-    const std::vector<neuralprofiles::Pick> all = neuralPicks(game);
+    const std::vector<neuralprofiles::Pick> all = visibleNeuralProfiles(game);
     if (sub < 0 || (size_t)sub >= all.size()) return false;
     return aplicarNeural("perfil|" + game + "|" + all[(size_t)sub].owner + "|" + all[(size_t)sub].name, 0, frac, soltado, aviso);
   }
@@ -7696,7 +8421,12 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         if (aviso) *aviso = idioma::trf("no se pudo: {}", {n});
         return false;
       }
+      const auto previous = v;
       neuralviewer::wear(v, profile, shipped);
+      if (std::none_of(profile.begin(),profile.end(),[](const auto &kv) { return kv.first == "model"; }))
+        v.model = previous.model;
+      if (neuralmodel::effectiveName(previous.model) != neuralmodel::effectiveName(v.model) &&
+          !neuralslots::remember(true,game.substr(1),previous,aviso)) return false;
       if (!neuralviewer::write(game.substr(1), v, &why) || !wearNeuralFovea(game, profile, &why)) {
         if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
         return false;
@@ -7709,7 +8439,12 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   const size_t colon = que.find(':');
   if (colon == std::string::npos) return false;
   const std::string name = que.substr(0, colon), game = que.substr(colon + 1);
-  if ((name == "game_render_ours" || name == "game_render_viewer") && !game.empty()) {
+  if (name == "donde_local") {
+    if (sub < 0 || sub > 1 || forgepresence::available()) return false;
+    return aplicarNeural("donde:" + game, sub + 1, frac, soltado, aviso);
+  }
+  if ((name == "game_render_ours" || name == "game_render_viewer") &&
+      (!game.empty() || (name == "game_render_ours" && !forgepresence::available()))) {
     const bool viewer = name == "game_render_viewer";
     std::string original, err;
     if (!neuralown::readFile(neuralown::configPath(), &original) && errno != ENOENT) {
@@ -7731,7 +8466,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
       text = neuralviewer::withSection(text, section, settings);
     } else {
       enabled = !own.enabled;
-      if (enabled) {
+      if (enabled && !integ::effectsViewerOnly(integ::cargar(), game)) {
         const std::string why = neuralRefusal(game, optconflict::kNeuralOurs);
         if (!why.empty()) {
           if (aviso) *aviso = why;
@@ -7739,6 +8474,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         }
       }
       own.enabled = enabled;
+      if (enabled) own.forge = false;
     }
     own.pausedRoute = enabled ? "" : viewer ? "viewer" : "game";
     const bool ok = neuralown::writeWhole(neuralown::withSection(text, game, own), &err);
@@ -7968,7 +8704,13 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         if (aviso && !why.empty()) *aviso = idioma::trf("No se puede usar: {}", {why});
         return false;
       }
-      v.model = chosen;
+      const auto initial = neuralviewer::screenOf(section).empty()
+          ? neuralviewer::starting(neuralViewerContentOf(section),v.reuseEdits)
+          : neuralviewer::startingOn(neuralViewerContentOf(section),g_neuralScreenW,g_neuralScreenH,v.reuseEdits);
+      if (!neuralslots::select(true,section,chosen,v,initial,&why)) {
+        if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+        return false;
+      }
     } else if (name == "nv_pass_feedback") {
       if (!soltado) return false;
       v.passFeedback = std::clamp(frac, 0.0f, 1.0f);
@@ -8001,8 +8743,13 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     const bool installed = !neuralown::installedLibrary().empty();
     neuralown::Settings own = neuralOwnSettings(game);
     if (name == "donde") {
+      if (integ::effectsViewerOnly(integ::cargar(), game)) {
+        if (aviso) *aviso = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
+        return false;
+      }
+      if (sub == 0 && !forgepresence::available()) return false;
       if (sub == 0 && forgeBlockedForGame(game)) {
-        if (aviso) *aviso = forgeRouteReason();
+        if (aviso) *aviso = forgeRouteReason(game);
         return false;
       }
       const bool wasPaused = !own.pausedRoute.empty();
@@ -8044,7 +8791,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         neuralviewer::write(viewerSection, inViewer, &why);
       }
       /* (2.7.3) in the game that runs with both loaded the choice is made now: the hand-over writes it (and the page's, for all games) */
-      if (installed && neuralPageSpeaksForGame(game)) {
+      if (installed && forgepresence::available() && neuralPageSpeaksForGame(game)) {
         const NeuralGameNow now = neuralGameNow();
         if (now.both()) {
           if (now.acting == (sub == 1 ? neuralswitch::Who::Ours : neuralswitch::Who::Forge)) return true;   /* it is acting there already */
@@ -8097,7 +8844,11 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
         if (aviso && !why.empty()) *aviso = idioma::trf("No se puede usar: {}", {why});
         return false;
       }
-      (compare ? own.compareModel : own.model) = chosen;
+      if (compare) own.compareModel = chosen;
+      else if (!neuralslots::select(false,game,chosen,own,neuralown::Settings{},&why)) {
+        if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
+        return false;
+      }
     } else if (name == "own_interval") {   /* (2.7.5) the edit cache: 1, 2 or 3 */
       if (sub < 0 || sub > 2) return false;
       own.modelInterval = sub + 1;
@@ -8134,6 +8885,7 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
     if (aviso) *aviso = idioma::trf("No se pudo guardar: {}", {why});
     return false;
   }
+  if (!forgepresence::available()) return false;
   const nfctl::Saved saved = neuralNfSaved(game);
   std::vector<std::pair<std::string, std::string>> changes;
   const auto flip = [&](const std::string &n) { changes.push_back({n, nfctl::number(saved.value(n), 0.0f) >= 0.5f ? "0" : "1"}); };
@@ -8177,8 +8929,16 @@ static bool aplicarNeural(const std::string &que, int sub, float frac, bool solt
   /* (2.7.1) except in a game that was opened without Neural Forge: there is none in it to take it, so it is saved and counts at its
      next opening, and the log does not say «live» */
   if (forgeBlockedForGame(game)) {
-    if (aviso) *aviso = forgeRouteReason();
+    if (aviso) *aviso = forgeRouteReason(game);
     return false;
+  }
+  /* (3.5.6) on the two-GPU route the finished-frame placement is part of the route: it stays */
+  if (forgeRouteForGame(game).sink) {
+    for (const auto &[n, v] : changes)
+      if (n == "placement" && nfctl::placementOf(v) != 3) {
+        if (aviso) *aviso = forgeSinkNote(forgeRouteForGame(game));
+        return false;
+      }
   }
   const bool notThere = neuralForgeNotInRunningGame(game);
   const bool running = !notThere && (game.empty() ? !g_juegoDelPanel.empty() || neuralNfStatus().alive : game == g_juegoDelPanel);
@@ -8257,6 +9017,7 @@ static constexpr efectos::EffectRoute kEffectRoutes[] = {
     efectos::EffectRoute::Inherit, efectos::EffectRoute::Game, efectos::EffectRoute::Viewer};
 
 struct EffectRouteOptions {
+  bool hasLayer = false;
   efectos::EffectRoute inherited = efectos::EffectRoute::Viewer;
   std::map<std::string, std::string> gameFiles;
   std::set<std::string> depthEffects;
@@ -8267,14 +9028,28 @@ static EffectRouteOptions effectRouteOptions(const std::string &app, const std::
   auto settings = integ::efectivo(integ::cargar(), app);
   if (settings["efectos_juego"] == "1") options.inherited = efectos::EffectRoute::Game;
   settings["efectos_juego"] = "1";
-  if (integ::effectsOf(settings).layer != launchdecision::EffectsLayer::None) options.gameFiles = files;
+  options.hasLayer = integ::effectsOf(settings).layer != launchdecision::EffectsLayer::None;
+  if (options.hasLayer) options.gameFiles = files;
   for (const auto &[name, file] : files)
     if (efectos::usaProfundidad(file)) options.depthEffects.insert(name);
   return options;
 }
 
-static std::string effectRouteReason(efectos::EffectRouteIssue issue) {
-  switch (issue) {
+static EffectRouteOptions activeEffectRoutes(const std::string &app, const efectos::Ajustes &profile) {
+  const auto files = efectos::disponibles();
+  std::map<std::string, std::string> activeFiles;
+  for (const auto &fx : profile.lista)
+    if (fx.activo && files.count(fx.nombre)) activeFiles.emplace(fx.nombre, files.at(fx.nombre));
+  return effectRouteOptions(app, activeFiles);
+}
+
+static std::string effectRouteReason(const efectos::EffectPartition &plan, const EffectRouteOptions &locations) {
+  if (plan.issue == efectos::EffectRouteIssue::GameUnavailable &&
+      (plan.effect == efectos::kReescalado || fxmodules::viewerModule(plan.effect)))
+    return idioma::tr("solo puede ir con el visor");
+  if (plan.issue == efectos::EffectRouteIssue::GameUnavailable && locations.hasLayer)
+    return idioma::trf("No se encuentra el archivo {}", {plan.effect + ".fx"});
+  switch (plan.issue) {
     case efectos::EffectRouteIssue::None: return {};
     case efectos::EffectRouteIssue::GameUnavailable: return idioma::tr("Hace falta vkDaedalus o vkBasalt instalado.");
     case efectos::EffectRouteIssue::ViewerDepth: return idioma::tr("Este efecto requiere la profundidad del visor.");
@@ -8283,6 +9058,25 @@ static std::string effectRouteReason(efectos::EffectRouteIssue issue) {
   }
   return {};
 }
+
+static Hud::ItemPanel effectRouteRow(const efectos::Ajustes &a, size_t i, const EffectRouteOptions &locations) {
+  Hud::ItemPanel where;
+  where.tipo = Hud::ItemPanel::Opciones, where.rotulo = idioma::tr("Dónde corre");
+  where.opciones = {idioma::tr("Ajuste general"), idioma::tr("Tarjeta de render"), idioma::tr("En el visor")};
+  where.elegido = static_cast<int>(a.lista[i].route);
+  where.nota = idioma::tr("Se aplica al volver a abrir el juego");
+  for (const efectos::EffectRoute route : kEffectRoutes) {
+    auto chain = a.lista;
+    chain[i].route = route, chain[i].activo = true;
+    const auto plan = efectos::partitionEffects(chain, locations.inherited, locations.gameFiles, locations.depthEffects);
+    where.estadosOpc.push_back(plan.valid() ? 0 : 2);
+    where.ayudas.push_back(plan.valid() && route == efectos::EffectRoute::Game
+      ? idioma::tr("La tarjeta de render aplica el efecto cuando se captura la ventana del juego. Con captura directa, se queda en el visor.")
+      : effectRouteReason(plan, locations));
+  }
+  return where;
+}
+
 
 static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const std::vector<Juego> &juegos) {
   /* (v1.18) in two halves (Rodolfo: «divide the effect space at the bottom half into two parts, in half», «el menu normal
@@ -8368,7 +9162,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
       }
       if (specificGame && !own) return;
       Hud::ItemPanel tx;
-      tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar lo de ahora como perfil"), tx.nota = idioma::tr("Nombre del perfil");
+      tx.tipo = Hud::ItemPanel::Texto, tx.rotulo = idioma::tr("Guardar perfil"), tx.nota = idioma::tr("Nombre del perfil");
       tx.ayuda = idioma::tr("Escribe un nombre y pulsa Intro: guarda la lista de efectos y sus valores tal como están");
       if (g_edit.id == field) tx.valorTexto = g_edit.texto, tx.cursor = (int)g_edit.cursor, tx.seleccion = g_edit.todo;
       pon(tx, field);
@@ -8421,6 +9215,37 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     tabs.opciones = {idioma::tr("Efectos de shader"), idioma::tr("Renderizado neuronal")};
     tabs.elegido = tab;
     pon(tabs, "efx:tab");
+  }
+  // The viewer's motion policy belongs to the medium, independent of the effect stack and its owner.
+  if (tab == 0 && !callar && !desktopPage && !st.sin3D) {
+    const bool video = app == efectos::kVideos;
+    const std::string scope = video ? "video" : "game";
+    parallaxaxes::Settings settings;
+    settings.update(ajuste::leerServeConf());
+    const auto &policy = video ? settings.video : settings.game;
+    Hud::ItemPanel head;
+    head.tipo = Hud::ItemPanel::Seccion;
+    head.rotulo = idioma::tr("Rendimiento");
+    head.nota = idioma::tr(video ? "Vídeos" : "Todos los juegos");
+    pon(head, "");
+    Hud::ItemPanel axes;
+    axes.tipo = Hud::ItemPanel::Opciones;
+    axes.rotulo = idioma::tr("Paralaje");
+    axes.opciones = {idioma::tr("Apagado"), idioma::tr("Horizontal"), idioma::tr("Ambos ejes")};
+    axes.ayudas = {idioma::tr("Conserva el relieve 3D sin mover la escena con la cabeza."),
+                   idioma::tr("Solo de lado a lado. Usa el mapa de profundidad activo."),
+                   idioma::tr("Añade movimiento vertical con el mapa de profundidad activo.")};
+    axes.elegido = (int)policy.axes;
+    pon(axes, "efx:parallax:" + scope);
+    if (policy.axes != parallaxaxes::Off) {
+      Hud::ItemPanel steady;
+      steady.tipo = Hud::ItemPanel::Interruptor;
+      steady.pildora = true;
+      steady.rotulo = idioma::tr("Estabilizar");
+      steady.nota = idioma::tr("Ignora pequeños movimientos de cabeza en reposo.");
+      steady.valor = policy.steady;
+      pon(steady, "efx:steady:" + scope);
+    }
   }
   if (desktopPage && viewerPage && tab == 0) {
     pon(viewerNeuralSwitch(neuralviewer::Desktop, neuralViewerChosen(app)), "efx:nf:nv_enabled:desktop");
@@ -8517,7 +9342,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   efectos::Ajustes a = efectos::cargar(app);
   if (g_efectosPagina == 1) {
     updateBeamDisplay(st);
-    a.haz = a.haz.forOutput(g_beamDisplay.defaultOn(), g_beamDisplay.variable());
+    a.haz = a.haz.forOutput(g_beamDisplay.variable());
   }
   st.efectosPuestos = a.puestos;   /* (v1.18) the preview says whether they are off */
   g_hazALaVista = !desktopPage && g_efectosPagina == 1 && a.haz.puesto && a.haz.depura;   /* (v1.25) the desktop has no beam debug view */
@@ -8566,7 +9391,7 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   }
   /* The default for effects that inherit their route: in the viewer or in the game through its ReShade layer. */
   bool effectsInGame = false;
-  if (app.empty() || specificGame) {
+  if (!viewerOnly && (app.empty() || specificGame)) {
     const integ::Estado ie = integ::cargar();
     const integ::Ajustes ia = integ::efectivo(ie, app);
     const bool inGame = !viewerOnly && ia.count("efectos_juego") && ia.at("efectos_juego") == "1";
@@ -8759,27 +9584,9 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     }
     pon(p, "efx:on:" + e.nombre);
     if (!abierta || !d.ok) continue;
-    if (canRoute && !d.computo) {
-      Hud::ItemPanel where;
-      where.tipo = Hud::ItemPanel::Opciones, where.rotulo = idioma::tr("Dónde corre");
-      where.opciones = {idioma::tr("Ajuste general"), idioma::tr("Tarjeta de render"), idioma::tr("En el visor")};
-      where.elegido = static_cast<int>(viewerOnly ? efectos::EffectRoute::Viewer : e.route), where.bloque = static_cast<int>(i);
-      where.nota = idioma::tr(viewerOnly ? "El escudo de la portada deja los efectos en el visor." : "Se aplica al volver a abrir el juego");
-      for (const efectos::EffectRoute route : kEffectRoutes) {
-        if (viewerOnly) {
-          const bool game = route == efectos::EffectRoute::Game;
-          where.estadosOpc.push_back(game ? 2 : 0);
-          where.ayudas.push_back(game ? where.nota : std::string());
-          continue;
-        }
-        auto chain = a.lista;
-        chain[i].route = route, chain[i].activo = true;
-        const auto plan = efectos::partitionEffects(chain, locations.inherited, locations.gameFiles, locations.depthEffects);
-        where.estadosOpc.push_back(plan.valid() ? 0 : 2);
-        where.ayudas.push_back(plan.valid() && route == efectos::EffectRoute::Game
-          ? idioma::tr("La tarjeta de render aplica el efecto cuando se captura la ventana del juego. Con captura directa, se queda en el visor.")
-          : effectRouteReason(plan.issue));
-      }
+    if (!viewerOnly && canRoute && !d.computo) {
+      auto where = effectRouteRow(a, i, locations);
+      where.bloque = static_cast<int>(i);
       pon(where, "efx:ruta:" + e.nombre);
     }
     for (const efectos::Control &c : d.controles)
@@ -8913,6 +9720,19 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
     else std::snprintf(t, sizeof t, "%.1f MB", (double)b / (1024.0 * 1024.0));
     return std::string(t);
   };
+  const auto pack = efectos::gamePack();
+  if (pack != efectos::GamePack::Unavailable) {
+    const bool installed = pack == efectos::GamePack::Installed;
+    Hud::ItemPanel item;
+    item.tipo = Hud::ItemPanel::Boton;
+    item.rotulo = "Clarity + RGB Sharpening";
+    item.nota = idioma::tr("Incluido con SpatialHub · solo juegos");
+    item.valorTexto = idioma::tr(installed ? "Ya la tienes" : "Restaurar");
+    item.valor = !installed && !mirando && !baj.enMarcha;
+    item.borrable = installed && !mirando && !baj.enMarcha;
+    item.peligro = g_fuenteQuitar == "games" && (long)std::time(nullptr) < g_fuenteQuitarHasta;
+    pon(item, "efx:game_pack");
+  }
   auto filaFuente = [&](const efectos::Fuente &f) {
     Hud::ItemPanel r;
     r.tipo = Hud::ItemPanel::Boton, r.rotulo = idioma::tr(f.nombre);
@@ -8985,7 +9805,50 @@ static void filasEfectos(Hud::State &st, std::vector<std::string> &ids, const st
   }
 }
 
+// Both the effect editor and GPU settings validate the same chain. The latter
+// always edits the games default, even when the editor still points to a video.
+static bool setEffectRoute(efectos::Ajustes &a, const std::string &app, const std::string &name, int sub, std::string *aviso) {
+  if ((!app.empty() && !isGameEffectTarget(app)) || sub < 0 || sub > 2) return false;
+  efectos::Efecto *effect = a.buscar(name);
+  if (!effect) return false;
+  const efectos::EffectRoute route = kEffectRoutes[sub];
+  const bool viewerOnly = integ::effectsViewerOnly(integ::cargar(), app);
+  if (viewerOnly && route == efectos::EffectRoute::Game) {
+    if (aviso) *aviso = idioma::tr("El escudo de la portada deja los efectos en el visor.");
+    return false;
+  }
+  if (effect->route == route) return false;
+  const bool wasActive = effect->activo;
+  effect->route = route;
+  effect->activo = true;
+  const auto locations = activeEffectRoutes(app, a);
+  const auto plan = efectos::partitionEffects(a.lista, locations.inherited, locations.gameFiles, locations.depthEffects);
+  effect->activo = wasActive;
+  if (!viewerOnly && !plan.valid()) {
+    if (aviso) *aviso = effectRouteReason(plan, locations);
+    return false;
+  }
+  return true;
+}
+
 static bool aplicarEfectos(const std::string &que, int sub, float frac, std::string *aviso) {
+  if (que == "parallax:game" || que == "parallax:video" || que == "steady:game" || que == "steady:video") {
+    const bool video = que == "parallax:video" || que == "steady:video";
+    const bool steady = que.rfind("steady:", 0) == 0;
+    if (g_efectosDe == efectos::kDesktop || video != (g_efectosDe == efectos::kVideos) ||
+        sub < 0 || sub > (steady ? 0 : 2)) return false;
+    parallaxaxes::Settings settings;
+    settings.update(ajuste::leerServeConf());
+    const auto values = parallaxaxes::change(video, video ? settings.video : settings.game, steady ? 3 : sub);
+    if (values.empty()) return false;
+    std::string error;
+    if (!ajuste::fijarEnServeConf(values, &error)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {error});
+      return false;
+    }
+    if (!ajuste::escribir({}, {}, values, &error) && aviso) *aviso = idioma::tr("Al volver a abrir el visor");
+    return true;
+  }
   if (que.rfind("abrir:", 0) == 0) {
     if (sub == 3) {   /* (v1.86) its cross */
       if (!armReset("efx:" + que.substr(6), aviso)) return true;
@@ -8999,6 +9862,23 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
   }
   /* (v1.18) the public sources: look for changes, or download what is missing from one (or look at it again if it gave an
      error) */
+  if (que == "game_pack") {
+    if (efectos::comprobando() || efectos::leerBajada().enMarcha) return false;
+    const bool remove = sub == 3;
+    const auto current = efectos::gamePack();
+    if (current == efectos::GamePack::Unavailable || remove != (current == efectos::GamePack::Installed)) return false;
+    const long time = (long)std::time(nullptr);
+    if (remove && (g_fuenteQuitar != "games" || time >= g_fuenteQuitarHasta)) {
+      g_fuenteQuitar = "games", g_fuenteQuitarHasta = time + 12;
+      if (aviso) *aviso = idioma::tr("Pulsa otra vez para quitar el paquete de juegos. Puedes restaurarlo aquí.");
+      return true;
+    }
+    g_fuenteQuitar.clear(), g_fuenteQuitarHasta = 0;
+    std::string reason;
+    const bool ok = efectos::setGamePack(!remove, &reason);
+    if (!ok && aviso) *aviso = idioma::trf("no se pudo: {}", {reason});
+    return ok;
+  }
   if (que == "fuentes" || que.rfind("fuente:", 0) == 0) {
     if (efectos::comprobando() || efectos::leerBajada().enMarcha) {
       if (aviso) *aviso = idioma::tr("ya hay una en marcha: espera a que acabe");
@@ -9135,26 +10015,7 @@ static bool aplicarEfectos(const std::string &que, int sub, float frac, std::str
     a.puestos = !a.puestos;
     dicho = idioma::tr(a.puestos ? "efectos encendidos" : "efectos apagados");
   } else if (que.rfind("ruta:", 0) == 0) {
-    if ((!app.empty() && !isGameEffectTarget(app)) || sub < 0 || sub > 2) return false;
-    efectos::Efecto *effect = a.buscar(que.substr(5));
-    if (!effect) return false;
-    const efectos::EffectRoute route = kEffectRoutes[sub];
-    const bool viewerOnly = integ::effectsViewerOnly(integ::cargar(), app);
-    if (viewerOnly && route == efectos::EffectRoute::Game) {
-      if (aviso) *aviso = idioma::tr("El escudo de la portada deja los efectos en el visor.");
-      return false;
-    }
-    if (effect->route == route) return false;
-    const bool wasActive = effect->activo;
-    effect->route = route;
-    effect->activo = true;
-    const auto locations = effectRouteOptions(app, efectos::disponibles());
-    const auto plan = efectos::partitionEffects(a.lista, locations.inherited, locations.gameFiles, locations.depthEffects);
-    effect->activo = wasActive;
-    if (!viewerOnly && !plan.valid()) {
-      if (aviso) *aviso = effectRouteReason(plan.issue);
-      return false;
-    }
+    if (!setEffectRoute(a, app, que.substr(5), sub, aviso)) return false;
     dicho = idioma::tr("Se aplica al volver a abrir el juego");
   } else if (que.rfind("on:", 0) == 0 && sub == 1) {
     /* the arrow or the name: it folds or unfolds (it does not change the settings) */
@@ -9441,6 +10302,10 @@ static OffloadView offloadView(const std::string &connector, const std::string &
     return offload::drawingCard(o.cards, it == settings.end() ? std::string() : strTrim(it->second), o.displayPci);
   };
   o.drawingPci = app.empty() ? drawing(saved.todos) : drawing(integ::efectivo(saved, app));
+  if (!app.empty()) {
+    const auto game = neuraloffload::nowOf(app);
+    o.drawingPci = offload::gameDevice(o.cards, game.gamePci, o.drawingPci, "", o.drawingPci);
+  }
   o.layout = offload::layoutOf(o.cards, o.drawingPci, o.displayPci);
   o.neuralSplit = o.layout.split && !neuralviewer::installedModule().empty();
   /* the figures: this screen at its size, the games' frame generation by default on it, 60 real frames and 165 Hz until a
@@ -9450,7 +10315,7 @@ static OffloadView offloadView(const std::string &connector, const std::string &
     o.load.w = o.width > 0 ? o.width : 3840, o.load.h = o.height > 0 ? o.height : 2160;
     o.load.mult = std::max(2, fg.multiplier), o.load.mailbox = fg.present == 1, o.load.weft = true;
     o.load.beamApplies = o.beamApplies;
-    o.load.beam = o.beamApplies && efectos::cargar(std::string()).haz.forOutput(true, false).puesto;
+    o.load.beam = o.beamApplies && efectos::cargar(std::string()).haz.forOutput(false).puesto;
     o.load.effects = efectos::cargar(std::string()).puestos;
   }
   /* the viewer's own word, if it is open on this monitor and its state is fresh (written every half second) */
@@ -9504,7 +10369,7 @@ static std::string offloadReason(offload::Reason r) {
     case offload::kOneCard: return idioma::tr("una sola tarjeta");
     case offload::kOneWay: return idioma::tr("camino de ida: ningún cuadro vuelve");
     case offload::kPicturePerRefresh: return idioma::tr("en la otra, cada imagen cruzaría en cada refresco");
-    case offload::kNarrowLink: return idioma::tr("enlace x4: no compensa");
+    case offload::kNarrowLink: return idioma::tr("Enlace PCIe insuficiente o sin mediciones");
     case offload::kLinkFull: return idioma::tr("llenaría el enlace");
     case offload::kRenderIdle: return idioma::tr("la tarjeta que dibuja no va llena");
     case offload::kOtherBusy: return idioma::tr("la otra tarjeta está ocupada");
@@ -9561,7 +10426,7 @@ static optconflict::State offloadConflicts(const OffloadView &o) {
   s.set(optconflict::kOffBeam, o.choice[offload::kBeam] == offload::kOther);
   s.set(optconflict::kBeamOutput, o.choice[offload::kBeam] == offload::kOutput);
   /* everybody's ShaderBeam painting a frame over several refreshes (beamRepeats): it asks for each refresh's frame at once */
-  s.set(optconflict::kBeamMultiRefresh, o.beamApplies && beamRepeats(efectos::cargar(std::string()).haz.forOutput(true, false)));
+  s.set(optconflict::kBeamMultiRefresh, o.beamApplies && beamRepeats(efectos::cargar(std::string()).haz.forOutput(false)));
   return s;
 }
 static optconflict::Opt offloadOpt(offload::Stage stage, offload::Where w) {
@@ -9581,38 +10446,45 @@ static std::string offloadRefusal(const OffloadView &o, offload::Stage stage, of
 static void offloadStageRow(const OffloadView &o, offload::Stage stage, const optconflict::State &cs, Hud::ItemPanel &r, Hud::ItemPanel *figures) {
   const offload::Layout &l = o.layout;
   const offload::Decision &d = o.plan.decision;
-  r.tipo = Hud::ItemPanel::Desplegable;
+  r.tipo = Hud::ItemPanel::Opciones;
   r.rotulo = stage == offload::kViewer     ? idioma::tr("Visor completo")
              : stage == offload::kAnalysis ? idioma::tr("Weft: análisis")
              : stage == offload::kCompose  ? idioma::tr("Weft: composición")
-             : stage == offload::kEffects  ? idioma::tr("Efectos (ReShade)")
                                            : std::string("ShaderBeam");
   if (!o.second) {
     r.tipo = Hud::ItemPanel::Info, r.nota = idioma::tr("Una sola tarjeta: no hay otra a la que llevarlo"), r.apagado = true;
     return;
   }
   const offload::Where now = d[stage];
-  r.opciones = {idioma::trf("Automático: {}", {offloadRole(l, now)}), offloadRole(l, offload::kOutput), offloadRole(l, offload::kOther)};
+  r.opciones = {idioma::tr("Automático"), offload::cardLabel(o.cards, l.output), offload::cardLabel(o.cards, l.other)};
   r.elegido = (int)o.choice[stage];
   r.estadosOpc = {0, 0, 0};
-  r.ayudas.resize(r.opciones.size());
+  r.ayudas = {idioma::trf("Automático: {}", {offloadRole(l, now)}), offloadRole(l, offload::kOutput), offloadRole(l, offload::kOther)};
   for (int w = 1; w <= 2; w++) {
     const auto opt = offloadOpt(stage, (offload::Where)w);
     if (opt == optconflict::kCount || optconflict::check(cs, opt).allowed) continue;
     r.estadosOpc[(size_t)w] = 2;
     r.ayudas[(size_t)w] = conflictWhy(cs, opt);
   }
-  r.valorTexto = r.rotulo + ": " + r.opciones[(size_t)r.elegido];
   if (stage == offload::kViewer)
     r.ayuda = idioma::tr("El visor entero (la trama, ShaderBeam, los efectos y Weft) en una tarjeta: cada cuadro real cruza a ella y, si no es la de salida, cada imagen terminada cruza de vuelta en cada refresco. Vale desde la siguiente sesión.");
   else if (stage == offload::kAnalysis)
     r.ayuda = idioma::tr("Weft mide el movimiento entre cuadros: va la luminancia del cuadro real (1 MB) y vuelve el flujo (4 MB), una vez por cuadro real. La composición se queda donde esté.");
   else if (stage == offload::kCompose)
     r.ayuda = idioma::tr("Weft entero, análisis y composición: el cuadro real cruza y solo vuelven los cuadros generados que se van a mostrar, como mucho uno por refresco (en Mailbox, el más nuevo; los que Mailbox tiraría no se hacen ni cruzan). Quita a la tarjeta de salida la composición de cada cuadro generado a cambio de subirlo.");
-  else if (stage == offload::kEffects)
-    r.ayuda = idioma::tr("La cadena de ReShade dibuja sobre la imagen y la profundidad del visor: va donde va el visor.");
   else
     r.ayuda = idioma::tr("ShaderBeam es el último paso de la trama y va en cada refresco: corre donde trama el visor. En la otra tarjeta, lleva allí el visor entero mientras ShaderBeam está encendido.");
+  const bool onRestart = stage == offload::kBeam || stage == offload::kViewer;
+  r.nota = idioma::tr(onRestart ? "Al volver a abrir el visor" : "en vivo");
+  if (d.why[stage] == offload::kWithViewer && stage != offload::kBeam)
+    r.nota = idioma::tr("va con el visor");
+  if (d.why[stage] == offload::kWithCompose) r.nota = idioma::tr("va con la composición");
+  if (stage == offload::kBeam)
+    r.nota = idioma::tr("ShaderBeam comparte tarjeta con el visor.");
+  if (stage == offload::kBeam && !o.load.beam)
+    r.nota = std::string(idioma::tr("Apagado")) + " · " + r.nota;
+  else if (o.choice[stage] == offload::kAuto || o.choice[stage] != now)
+    r.nota += " · " + r.opciones[(size_t)now];
   if (!figures) return;
   /* The diagnostics show what each stage would cost on the other card and what Automatic chose. */
   std::string note = offloadRowTraffic(o, offload::rowTraffic(l, stage, o.load), offload::baseTraffic(l, o.load));
@@ -9628,17 +10500,127 @@ static void offloadStageRow(const OffloadView &o, offload::Stage stage, const op
   figures->ayuda = idioma::tr("Lo que elige Automático y por qué, y lo que cruzaría el enlace PCIe con esta fila en la otra tarjeta: cuadros por segundo en cada sentido y la parte del enlace más cargado, ahora y con las dos tarjetas en x8. Con el monitor en la tarjeta de render, todo lo que va a la otra vuelve.");
 }
 
+// A game can run compatible ReShade passes on its render device before capture.
+// This is the same default that Effects and the game overlay inherit. It is
+// independent of the per-monitor Vulkan viewer device and the Weft settings.
+static void offloadGameEffects(const OffloadView &o, Hud::State &st, std::vector<std::string> &ids) {
+  auto add = [&](Hud::ItemPanel row, const std::string &id) {
+    st.items.push_back(std::move(row));
+    ids.push_back(id);
+  };
+  auto settings = integ::efectivo(integ::cargar(), {});
+  const bool inGame = settings["efectos_juego"] == "1";
+  settings["efectos_juego"] = "1";
+  const auto layer = integ::effectsOf(settings).layer;
+  const bool usable = layer != launchdecision::EffectsLayer::None;
+  const auto &viewer = o.plan.viewerMoves ? o.layout.other : o.layout.output;
+  const auto gameName = offload::cardLabel(o.cards, o.layout.render);
+  const auto viewerName = offload::cardLabel(o.cards, viewer);
+  const std::string game = std::string(idioma::tr("En el juego")) + " · " + gameName;
+  const std::string view = std::string(idioma::tr("En el visor")) + " · " + viewerName;
+  Hud::ItemPanel row;
+  row.tipo = Hud::ItemPanel::Opciones;
+  row.rotulo = idioma::tr("Efectos (ReShade)");
+  row.opciones = {view, game};
+  row.elegido = inGame ? 1 : 0;
+  row.estadosOpc = {0, usable ? 0 : 2};
+  row.nota = usable ? idioma::tr("Se aplica al volver a abrir el juego") : idioma::tr("Hace falta vkDaedalus o vkBasalt instalado.");
+  row.ayuda = idioma::tr("Solo los efectos compatibles pueden pasar al juego. Los que usan la profundidad del visor se quedan aquí.");
+  row.ayudas = {idioma::tr("Sobre cada fotograma capturado, con la profundidad de la red o de DLSS y después de generar fotogramas. No se ven si compartes solo la ventana del juego (Discord)."),
+                usable ? idioma::tr("La tarjeta de render aplica el efecto cuando se captura la ventana del juego. Con captura directa, se queda en el visor.") : row.nota};
+  add(row, "offload_game_effects");
+
+  const auto profile = efectos::cargar({});
+  const auto count = std::count_if(profile.lista.begin(), profile.lista.end(), [](const auto &fx) { return fx.activo; });
+  if (!count) return;
+  const bool open = seccionesAbiertas().count("offload-shaders") != 0;
+  Hud::ItemPanel header;
+  header.tipo = Hud::ItemPanel::Seccion;
+  header.plegable = header.talCual = header.nested = true;
+  header.valor = open;
+  header.rotulo = idioma::tr("Tarjeta por efecto");
+  header.nota = std::to_string(count);
+  add(header, "plegar:offload-shaders");
+  if (!open) return;
+
+  const auto locations = activeEffectRoutes({}, profile);
+  const auto plan = efectos::partitionEffects(profile.lista, locations.inherited, locations.gameFiles, locations.depthEffects);
+  std::set<std::string> shown;
+  for (size_t i = 0; i < profile.lista.size(); ++i) {
+    const auto &fx = profile.lista[i];
+    if (!fx.activo || !shown.insert(fx.nombre).second) continue;
+    auto one = effectRouteRow(profile, i, locations);
+    one.rotulo = fx.nombre;
+    one.nested = true;
+    const bool gamePass = std::find(plan.game.begin(), plan.game.end(), fx.nombre) != plan.game.end();
+    one.opciones = {idioma::tr("Ajuste general"), game, view};
+    one.nota = gamePass ? game : view;
+    if (one.estadosOpc[1] == 2) one.nota = one.ayudas[1];
+    if (!profile.puestos) one.nota += " · " + std::string(idioma::tr("efectos apagados"));
+    add(std::move(one), "offload_fx:" + fx.nombre);
+  }
+}
+
 /* (3.0) «Renderizado neuronal: tarjeta» (neural_offload.h): which card runs our own network, with Neural Forge's four ways and
    their help, the figures of the round trip at the network's size on this screen (now, and with both cards at x8), and what
    the plugin in a running game says it does. In the Offload section for the monitor; on a game's page as its own choice */
+static bool neuralLocationLabels(Hud::ItemPanel &row, const std::string &app) {
+  const auto connector = conectorDePantalla(g_pantallaElegida);
+  const auto key = keyOfScreen(g_pantallaElegida);
+  const auto scope = app.empty() && neuralPageSpeaksForGame(app) ? g_juegoDelPanel : app;
+  const auto view = offloadView(connector, key, scope);
+  if (!view.second || row.opciones.size() != 3) return false;
+  const auto choice = neuraloffload::read(scope, key, view.choice.neural, view.neuralSplit);
+  const auto live = scope.empty() ? neuraloffload::Now{} : neuraloffload::nowOf(scope);
+  const offload::Card *viewer = nullptr;
+  bool running = false;
+  for (const auto &claim : neuralviewer::claimsNow()) {
+    if (claim.output != connector || claim.content != neuralviewer::Game || scope.empty() || claim.app != scope) continue;
+    const auto *card = offload::byPci(view.cards, claim.viewerPci);
+    if (!card) continue;
+    viewer = card;
+    const auto now = neuralViewerNow();
+    if (neuralviewer::activeGamePass(now.pid == claim.pid ? now : neuralviewer::statusNow(3.0, claim.pid), claim, scope, connector)) {
+      running = true;
+      break;
+    }
+  }
+  const auto name = [&](const offload::Card &card, bool confirmed) {
+    return " · " + offload::cardLabel(view.cards, card) + (confirmed ? std::string() : " (" + std::string(idioma::tr("Perfil")) + ")");
+  };
+  const auto game = name(view.layout.render, live.gamePci == view.layout.render.pci);
+  const auto &screenCard = viewer ? *viewer : view.plan.viewerMoves ? view.layout.other : view.layout.output;
+  const auto display = name(screenCard, running);
+  row.opciones[0] += game;
+  row.opciones[2] += display;
+  // The game profile may feed the viewer automatically. Keep the saved option
+  // index (editing it would change profiles), label the actual compute route.
+  const bool viaViewer = live.now == "second" ||
+      (live.now.empty() && ((running && row.elegido == 1) ||
+        (view.neuralSplit && !view.plan.viewerMoves &&
+         (choice.mode == neuraloffload::Auto || choice.mode == neuraloffload::SecondShows))));
+  if (viaViewer && row.estadosOpc[1] != 2) {
+    const bool automatic = live.mode.empty() ? choice.mode == neuraloffload::Auto : live.mode == "auto";
+    row.opciones[1] = std::string("SpatialHub · ") + (automatic ? std::string(idioma::tr("Auto")) + " → " : "") +
+                      idioma::tr("En el visor") + display;
+    row.ayudas[1] = idioma::tr("El visor procesa el cuadro con el perfil del juego. La GPU indicada ejecuta el modelo.");
+  } else if (live.now == "roundtrip" && offload::byPci(view.cards, live.cardPci)) {
+    row.opciones[1] = "SpatialHub · " + idioma::trf("{} · ida y vuelta", {offload::cardLabel(view.cards, *offload::byPci(view.cards, live.cardPci))});
+  } else row.opciones[1] += game;
+  if (running && (row.elegido == 1 || row.elegido == 2))
+    row.rotulo = idioma::tr("Ahora");
+  return true;
+}
+
 static Hud::ItemPanel neuralOffloadRow(const OffloadView &o, const neuraloffload::Selection &choice, const std::string &app, bool includeFigures = true) {
   Hud::ItemPanel r;
   r.tipo = Hud::ItemPanel::Opciones, r.rotulo = idioma::tr("Renderizado neuronal: tarjeta"), r.propio = choice.own;
   const offload::Card *game = offload::byPci(o.cards, o.drawingPci);
   const offload::Card *other = offload::opposite(o.cards, o.drawingPci);
   const offload::Card *display = offload::byPci(o.cards, o.displayPci);
-  const std::string gameName = game ? game->name : std::string(idioma::tr("la del juego")), otherName = other ? other->name : std::string("—");
-  const std::string viewerName = o.layout.split ? o.layout.output.name : otherName;
+  const std::string gameName = game ? offload::cardLabel(o.cards, *game) : std::string(idioma::tr("la del juego"));
+  const std::string otherName = other ? offload::cardLabel(o.cards, *other) : std::string("—");
+  const std::string viewerName = o.layout.split ? offload::cardLabel(o.cards, o.layout.output) : otherName;
   r.opciones = {idioma::tr("Automática"), idioma::trf("La del juego · {}", {gameName}), idioma::trf("{} · ida y vuelta", {otherName}),
                 idioma::trf("{} · la muestra ella", {viewerName})};
   r.elegido = choice.mode;
@@ -9702,6 +10684,10 @@ static const char *neuralGameCardHint() {
 }
 static bool setNeuralCard(const std::string &app, int option, std::string *notice) {
   if (option < neuraloffload::Auto || option > neuraloffload::SecondShows) return false;
+  if (!app.empty() && integ::effectsViewerOnly(integ::cargar(), app)) {
+    if (notice) *notice = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
+    return false;
+  }
   if (option == neuraloffload::RoundTrip) {
     if (const std::string why = neuralRefusal(app, optconflict::kRoundTrip); !why.empty()) {
       if (notice) *notice = why;
@@ -10558,7 +11544,7 @@ static std::string crashSuspectText(const std::string &k) {
   if (k == "framegen") return idioma::tr("la generación de cuadros (Weft o MAKO)");
   if (k == "neural-forge") return "Neural Forge";
   if (k == "effects") return idioma::tr("los efectos");
-  if (k == "offload") return idioma::tr("Offload (la segunda tarjeta)");
+  if (k == "offload") return idioma::tr("Distribuidor de carga entre tarjetas");
   if (k == "beam") return "ShaderBeam";
   if (k == "full3d") return "Full 3D";
   if (k == "upscale") return idioma::tr("el reescalado");
@@ -10678,6 +11664,14 @@ static void filasInforme(Hud::State &st, std::vector<std::string> &ids) {
   c.nota = idioma::tr("Para pegarlo donde quieras");
   c.valorTexto = idioma::tr("Copiar"), c.valor = true;
   pon(c, "informe:copiar");
+  Hud::ItemPanel diagnostic;
+  diagnostic.tipo = Hud::ItemPanel::Boton;
+  diagnostic.rotulo = idioma::tr("Guardar diagnóstico");
+  diagnostic.nota = idioma::tr("Sistema, GPU, juego, tiempos del visor y fallos recientes. No se envía nada.");
+  diagnostic.ayuda = idioma::tr("Las copias automáticas se conservan hasta 7 días, con un máximo de 5 por tipo.");
+  diagnostic.valorTexto = idioma::tr("Guardar");
+  diagnostic.valor = true;
+  pon(diagnostic, "archive:diagnostic");
   /* (3.0.14) the game capture: what the real cases needed (a frozen game's threads, its layer's log, the plugin's status, its launch
      environment, the kernel's GPU lines, nvidia-smi, MAKO, Steam's launches, the plugins). Every section and its size in sight, and
      the file is attached by hand */
@@ -11106,7 +12100,8 @@ static void accountRows(Hud::State &st, std::vector<std::string> &ids, int a, in
     b.nota = s.refreshing ? std::string(idioma::tr("Trayendo tu biblioteca y sus carátulas…"))
              : s.updated == 0 ? std::string(idioma::tr("Aún no se ha traído tu biblioteca"))
                               : games == 1 ? std::string(idioma::tr("1 juego en tu biblioteca")) : idioma::trf("{} juegos en tu biblioteca", {std::to_string(games)});
-    b.valorTexto = s.refreshing ? idioma::tr("Trayendo…") : idioma::tr("Actualizar"), b.valor = !s.refreshing;
+    if (s.updated > 0) b.nota += " · " + idioma::trf("Última sincronización · {}", {storesync::stamp(s.updated)});
+    b.valorTexto = s.refreshing ? idioma::tr("Sincronizando…") : idioma::tr("Sincronizar librerías"), b.valor = !s.refreshing;
     pon(b, "account:refresh:" + n);
     Hud::ItemPanel o;
     o.tipo = Hud::ItemPanel::Boton, o.rotulo = idioma::trf("Salir de tu cuenta de {}", {store});
@@ -11123,7 +12118,8 @@ static void accountRows(Hud::State &st, std::vector<std::string> &ids, int a, in
   }
 }
 
-static std::string gamepadButtonName(pad::Button button) {
+static std::string gamepadButtonName(pad::Button button, pad::Family family) {
+  if (family != pad::Family::Xbox && button >= pad::View && button <= pad::Guide) return pad::symbol(family, button);
   switch (button) {
     case pad::View: return idioma::tr("Vista");
     case pad::Menu: return idioma::tr("Menú");
@@ -11131,7 +12127,7 @@ static std::string gamepadButtonName(pad::Button button) {
     case pad::Down: return "↓";
     case pad::Left: return "←";
     case pad::Right: return "→";
-    default: return pad::name(button);
+    default: return pad::symbol(family, button);
   }
 }
 
@@ -11160,6 +12156,33 @@ bool guideWaitsForSteam() {
   return (want == "no" || want == "si") && !integ::steamGuidePending(want).empty();
 }
 
+/* (3.6.2) what vm-device-bridge says, for its row: asked at most every 3 s (a local socket that answers at once) */
+static std::string vmPadNote(const vmbridge::Settings &config) {
+  static double askedAt = -100.0;
+  static bool running = false;
+  static vmbridge::Status status;
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  if (now - askedAt > 3.0) {
+    askedAt = now;
+    running = vmbridge::queryStatus(&status, 20);
+  }
+  if (config.mode == vmbridge::Mode::kOff) return std::string();
+  if (!running) return idioma::tr("El puente de mandos no está en marcha");
+  if (status.forward == 0) return idioma::trf("A la máquina le falta el reenvío del puerto {}", {std::to_string(config.port)});
+  switch (status.notice) {
+    case vmbridge::Notice::kNone: return idioma::tr("La máquina virtual está apagada");
+    case vmbridge::Notice::kStarting: return idioma::tr("Windows está arrancando");
+    case vmbridge::Notice::kReady:
+      if (status.state == vmbridge::State::kForwarding) return idioma::tr("Ahora los mandos van a Windows");
+      return config.mode == vmbridge::Mode::kAlways ? idioma::tr("Listo: van a Windows mientras esté encendida")
+                                                    : idioma::tr("Listo: pasan a Windows cuando su ventana está al frente");
+    case vmbridge::Notice::kMissingBridge: return idioma::tr("Falta el puente del mando en Windows");
+    case vmbridge::Notice::kGuestError: return idioma::tr("El puente del mando en Windows dio un error");
+    case vmbridge::Notice::kPadTaken: return idioma::tr("Otro programa tiene el mando: no pasa a Windows");
+    default: return std::string();
+  }
+}
+
 static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::string> &ids) {
   auto row = [&](Hud::ItemPanel::Tipo type, std::string title, const char *id) -> Hud::ItemPanel & {
     ids.push_back(id);
@@ -11171,13 +12194,16 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
   auto &mode = row(Hud::ItemPanel::Interruptor, idioma::tr("Modo de mando"), "mando");
   mode.valor = v.mando;
   mode.ayuda = idioma::tr("La cruceta navega por el hub y el stick izquierdo mueve el cursor.");
+  const bool pendingGuide = guideWaitsForSteam();
+  if (st.onDesktop && v.mando && !v.guiaASteam && !pendingGuide)
+    mode.nota = idioma::tr("En el escritorio, pulsa Guía para abrir el lanzador o mantén Guía 1,5 s para abrir Consola.");
   auto &guide = row(Hud::ItemPanel::Interruptor, idioma::tr("Abrir Steam Big Picture con Guía"), "guia_a_steam");
   guide.valor = v.guiaASteam;
   guide.ayuda = idioma::tr("Reservar Guía para SpatialHub desactiva los atajos de Guía de Steam. Devolverla a Steam restaura el ajuste de la cuenta. Se aplica con Steam cerrado.");
   /* (3.2.28) the service only writes Steam's Guide settings with Steam closed: while the change waits, the row says so and the
      same «Cerrar y aplicar» as the launch options is offered (Rodolfo: «siempre que haya parámetros pendientes ofrece cerrar y
      aplicar los nuevos») */
-  if (guideWaitsForSteam()) {
+  if (pendingGuide) {
     guide.nota = idioma::tr("Steam está abierto: se aplica solo en cuanto lo cierres");
     const bool gameRunning = !closeapply::runningSteamGames().empty();
     auto &apply = row(Hud::ItemPanel::Boton, idioma::tr("Cerrar Steam y aplicar ya"), "guia_a_steam:apply");
@@ -11189,7 +12215,7 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
   row(Hud::ItemPanel::GamepadTest, !v.mando ? idioma::tr("Apagado") :
       device.name.empty() ? idioma::tr("Sin mando conectado") : device.name, "");
   auto &test = row(Hud::ItemPanel::Boton, idioma::tr("Prueba de botones y ejes"), "gamepad:test");
-  test.nota = st.gamepadTesting ? idioma::tr("Mantén B pulsado para salir") : std::string();
+  test.nota = st.gamepadTesting ? pad::prompt(idioma::tr("Mantén B pulsado para salir"), st.padFamily) : std::string();
   test.valorTexto = st.gamepadTesting ? idioma::tr("Terminar prueba") : idioma::tr("Probar entradas");
   test.valor = v.mando && !device.name.empty();
   auto &rumble = row(Hud::ItemPanel::Boton, idioma::tr("Vibración"), "gamepad:rumble");
@@ -11198,7 +12224,7 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
   if (v.mando && !device.name.empty() && !device.rumble) rumble.nota = idioma::tr("Vibración no disponible en este mando");
 
   auto &confirm = row(Hud::ItemPanel::Opciones, idioma::tr("Botón para elegir"), "mando_confirmar");
-  confirm.opciones = {idioma::tr("A, el de abajo"), idioma::tr("B, el de la derecha")};
+  confirm.opciones = {pad::prompt(idioma::tr("A, el de abajo"), st.padFamily), pad::prompt(idioma::tr("B, el de la derecha"), st.padFamily)};
   confirm.elegido = v.mandoDerecha ? 1 : 0;
   confirm.ayuda = idioma::tr("El de la derecha es como en Nintendo; el otro vuelve atrás.");
 
@@ -11209,7 +12235,12 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
   cursor.elegido = v.cursorEstilo;
   auto &mouse = row(Hud::ItemPanel::Interruptor, idioma::tr("El mando como ratón en el escritorio"), "mando_raton");
   mouse.valor = v.mandoRaton;
-  mouse.ayuda = idioma::tr("El stick izquierdo mueve el cursor, el derecho desplaza la página y la cruceta navega. En vídeos, LT y RT desplazan, LB y RB ajustan el volumen. Pulsa Vista para abrir u ocultar la guía. Durante un juego, el mando es del juego.");
+  mouse.ayuda = pad::prompt(idioma::tr("El stick izquierdo mueve el cursor, el derecho desplaza la página y la cruceta navega. En vídeos, LT y RT desplazan, LB y RB ajustan el volumen. Pulsa Vista para abrir u ocultar la guía. Durante un juego, el mando es del juego."), st.padFamily);
+  if (st.padFamily != pad::Family::Xbox) {
+    const std::string view = idioma::tr("Vista");
+    const auto index = mouse.ayuda.find(view);
+    if (index != std::string::npos && !view.empty()) mouse.ayuda.replace(index, view.size(), pad::symbol(st.padFamily, pad::View));
+  }
   if (v.mandoRaton)
     row(Hud::ItemPanel::Interruptor, idioma::tr("Botones del mando en el borde derecho"), "mando_columna").valor = v.mandoColumna;
 
@@ -11217,12 +12248,24 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
     row(Hud::ItemPanel::Seccion, idioma::tr("Teclado"), "").talCual = true;
     auto &keyboard = row(Hud::ItemPanel::Interruptor, idioma::tr("Teclado en pantalla con el mando"), "teclado_mando");
     keyboard.valor = keyboardOn(v);
-    keyboard.ayuda = idioma::tr("Y abre el teclado en el escritorio. En un juego, usa el botón central + Y. Al desactivarlo se recupera el teclado virtual anterior de KDE.");
+    keyboard.ayuda = pad::prompt(idioma::tr("Y abre el teclado en el escritorio. En un juego, usa el botón central + Y. Al desactivarlo se recupera el teclado virtual anterior de KDE."), st.padFamily);
     if (keyboard.valor) {
       auto &position = row(Hud::ItemPanel::Opciones, idioma::tr("Posición del teclado"), "teclado_lugar");
       position.opciones = {idioma::tr("Abajo"), idioma::tr("Junto al campo")};
       position.elegido = v.tecladoCampo ? 1 : 0;
     }
+  }
+
+  /* (3.6.2) the pads in a Guesthouse Windows VM, only where there is one (or the bridge): vm-device-bridge keeps its own
+     settings file (vm_pad), which it reads again by itself when it changes */
+  if (vmbridge::relevant()) {
+    row(Hud::ItemPanel::Seccion, idioma::tr("Windows en la máquina virtual"), "").talCual = true;
+    const vmbridge::Settings bridge = vmbridge::readSettings();
+    auto &vm = row(Hud::ItemPanel::Opciones, idioma::tr("Mandos en Windows"), "vm_pad");
+    vm.opciones = {idioma::tr("Automático"), idioma::tr("Siempre"), idioma::tr("Apagado")};
+    vm.elegido = bridge.mode == vmbridge::Mode::kAlways ? 1 : bridge.mode == vmbridge::Mode::kOff ? 2 : 0;
+    vm.ayuda = idioma::tr("Tus mandos siguen en Linux: Windows recibe una copia mientras su ventana está al frente. Guía abre siempre el hub, y el menú del mando tiene el botón Xbox de Windows.");
+    vm.nota = vmPadNote(bridge);
   }
 
   auto &section = row(Hud::ItemPanel::Seccion, idioma::tr("Remapeo de botones"), "");
@@ -11233,7 +12276,7 @@ static void gamepadRows(Hud::State &st, const Valores &v, std::vector<std::strin
   if (st.gamepadProfile == padprofiles::Game) view.nota = idioma::tr("Este perfil se aplica mientras el hub tiene el mando en un juego");
   const auto &buttons = padprofiles::kRemappable;
   std::vector<std::string> names;
-  for (pad::Button button : buttons) names.push_back(gamepadButtonName(button));
+  for (pad::Button button : buttons) names.push_back(gamepadButtonName(button, st.padFamily));
   auto indexOf = [&](int button) { return (int)(std::find(buttons.begin(), buttons.end(), button) - buttons.begin()); };
   auto &action = row(Hud::ItemPanel::Desplegable, idioma::tr("Acción original"), "gamepad:action");
   action.opciones = names;
@@ -11440,6 +12483,20 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
   sp.tipo = Hud::ItemPanel::Seccion, sp.rotulo = idioma::tr("COMPLEMENTOS");
   pon(sp, "");
   fillTrace("plugins: start");
+  {
+    using pluginactions::Apart;
+    const auto status = pluginactions::apartState(".zip-import");
+    Hud::ItemPanel zip;
+    zip.tipo = Hud::ItemPanel::Boton;
+    zip.rotulo = idioma::tr("Instalar desde ZIP");
+    zip.valor = status != Apart::Running;
+    zip.valorTexto = idioma::tr(zip.valor ? "Elegir ZIP" : "Instalando…");
+    zip.nota = status == Apart::Done ? idioma::tr("Se aplica al volver a abrir el panel")
+             : status == Apart::Failed ? idioma::trf("No se pudo: mira {}", {pluginactions::installLog(".zip-import")})
+             : idioma::tr("Usa un complemento de SpatialHub de una fuente de confianza.");
+    zip.ayuda = "spatialhub plugin install FILE.zip";
+    pon(zip, "plugin:zip:local");
+  }
   const std::vector<plugins::Installed> inst = plugins::installed();
   const std::vector<plugins::Item> items = plugins::catalogue(inst, pluginFacts(st), plugins::choices());
   const std::string &distro = pluginactions::distroTag();
@@ -11658,7 +12715,7 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
         card.opciones.push_back(label), card.estadosOpc.push_back(kind), acts.push_back(act);
       };
       if (there && en.fixed) {   /* (3.0) part of the core with no switch here (Weft) */
-        card.valorTexto = en.id == "weft" ? stateName + " · " + idioma::tr("recomendado") : stateName;
+        card.valorTexto = stateName;
       } else if (there && it.applies()) {
         card.valorTexto = stateName;
         button(idioma::tr(it.enabled ? "Encendido" : "Apagado"), it.enabled ? 1 : 0, "toggle");   /* (3.0.42) a state, said as one */
@@ -11688,11 +12745,25 @@ static void complementosRows(Hud::State &st, std::vector<std::string> &ids) {
       const bool copiedHere = copiedNow && g_pluginCopyKey == "home:" + en.id;
       if (!en.homepage.empty()) button(idioma::tr(copiedHere ? "Copiado" : "Página del autor"), 0, "copyhome");
       button(idioma::tr(open ? "Menos detalles" : "Detalles"), 0, "more");
+      if (it.recommended()) card.valorTexto += std::string(" · ") + idioma::tr("recomendado");
       g_cardActions[en.id] = acts;
       pon(card, "plugin:card:" + en.id);
       if (!open) continue;
       /* ---- «Más»: what the rows said before, under its card */
       note(help);
+      if (it.installed) {
+        const auto &fields = it.installed->manifest.other;
+        if (!it.applies()) note(applies + " · " + it.unmet);
+        if (fields.count("desktop_target")) note("Desktop adapter · " + fields.at("desktop_target"));
+        if (fields.count("depth_observer")) note("Read-only depth observer");
+        if (fields.count("optional"))
+          for (const auto &part : plugins::words(fields.at("optional")))
+            if (part.rfind("tool:", 0) == 0 && !plugins::hasTool(part.substr(5))) note("Optional tool unavailable · " + part.substr(5));
+        if (const auto author = fields.find("author"); author != fields.end() && !author->second.empty())
+          note(idioma::trf("Autor: {}", {author->second}));
+        if (const auto license = fields.find("license"); license != fields.end() && !license->second.empty())
+          note(idioma::trf("Licencia: {}", {license->second}));
+      }
       if (!there && !it.applies()) note(applies);
       if (!there && en.install != plugins::Install::DetectOnly && (en.downloadHow.empty() || (en.nativeOnly && !isNativePackage())))
         note(std::string(idioma::tr("Se instala con el paquete de tu distribución")) + (en.package.empty() ? std::string() : ": " + en.package));
@@ -11739,6 +12810,12 @@ static bool aplicarComplemento(const std::string &what, std::string *aviso) {
   const size_t colon = what.find(':');
   if (colon == std::string::npos) return false;
   const std::string action = what.substr(0, colon), id = what.substr(colon + 1);
+  if (action == "zip" && id == "local") {
+    std::string error;
+    if (pluginactions::runApart(".zip-import", pluginupdates::quote(rutaProgramaPrincipal()) + " plugin install --choose", &error)) return true;
+    if (aviso) *aviso = idioma::trf("No se pudo: {}", {error});
+    return false;
+  }
   const std::vector<plugins::Installed> inst = plugins::installed();
   const std::vector<plugins::Item> items = plugins::catalogue(inst, plugins::Facts{}, plugins::choices());
   const plugins::Item *it = nullptr;
@@ -12057,7 +13134,8 @@ void pickerFill(Hud::State &st) {
     for (const plugins::Item &it : items) {
       const plugins::Entry &en = it.entry;
       const bool here = pickerGroupOf(en.category) == g.key || std::find(en.alsoIn.begin(), en.alsoIn.end(), std::string(g.key)) != en.alsoIn.end();
-      if (!here || it.hidden) continue;
+      // Third-party providers stay available in Plugins on request.
+      if (!here || it.hidden || en.id == "mako" || en.id == "lsfg" || en.id == "neural-forge") continue;
       if (!titled) heading(g.name), titled = true;
       const std::string key = "p:" + en.id;
       Row r;
@@ -12068,7 +13146,7 @@ void pickerFill(Hud::State &st) {
       if (it.state != plugins::State::NotInstalled && !en.versionOf.empty())
         if (const std::string ver = plugins::programVersion(en.versionOf); !ver.empty()) version = " · " + ver;
       if (it.state == plugins::State::Integrated) {
-        r.badge = en.id == "weft" ? idioma::tr("Integrado · recomendado") : idioma::tr("Integrado"), r.ok = true;   /* (3.0.12) */
+        r.badge = it.recommended() ? idioma::tr("Integrado · recomendado") : idioma::tr("Integrado"), r.ok = true;   /* (3.0.12) */
       } else if (it.state != plugins::State::NotInstalled) {
         r.badge = pluginStateName(it.state == plugins::State::InstalledSystem ? plugins::State::InstalledUser : it.state) + version, r.ok = true;
         /* (3.0.2) a newer version found (plugin_updates.h): the badge says it */
@@ -12098,6 +13176,8 @@ void pickerFill(Hud::State &st) {
       } else {
         r.badge = idioma::tr("Con el paquete de tu distribución");
       }
+      if (it.recommended() && it.state != plugins::State::Integrated && r.percent < 0)
+        r.badge = r.badge.empty() ? idioma::tr("Recomendado") : r.badge + " · " + idioma::tr("recomendado");
       if (!r.active) ref = {};
       add(r, ref);
     }
@@ -12297,7 +13377,10 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   const bool homeOnly = g_settingsSection.empty() && g_onlySection < 0;
   /* (3.1) the old 3D page heads «Pantalla y 3D» (Rodolfo: «integra 3D a la de Pantalla y 3D, pon la última al fondo»): its rows first,
      with «Vista de depuración» at their top, and the section's own after them. One 3D place: its tab («3D») is this section pinned */
-  if (!homeOnly && !st.sin3D) {
+  const auto needs = [&](int section) {
+    return !st.dashboardChild || section == (g_onlySection >= 0 ? g_onlySection : settingssections::byKey(g_settingsSection));
+  };
+  if (!homeOnly && !st.sin3D && needs(settingssections::Display)) {
     markSection(st, settingssections::Display);
     Hud::ItemPanel dbg;
     dbg.tipo = Hud::ItemPanel::Boton, dbg.rotulo = idioma::tr("Vista de depuración"), dbg.valorTexto = idioma::tr("Abrir"), dbg.valor = true;
@@ -12305,7 +13388,8 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     pon(dbg, "debug_view");
     threeDRows(st, v, juegos, ids);
   }
-  if (!homeOnly) filasRendimiento(st, v, ids);
+  if (!homeOnly && (needs(settingssections::Display) || needs(settingssections::Offload) || needs(settingssections::Plugins)))
+    filasRendimiento(st, v, ids);
   fillTrace("cards (nvidia-smi)");
   /* (v1.18) Rodolfo: «quita del modo 2d los ajustes 3d». On a screen without 3D those only valid for the 3D do not come
      out: DLSS's depth and the HUD on the plane, VRR during the 3D, the drag limit, the layer's limit and the head
@@ -12423,52 +13507,27 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     /* (3.1.4) Weft over a game: fewer generated frames while the picture moves fast (src/game_motion.h, Guard) */
     Hud::ItemPanel wg;
     wg.tipo = Hud::ItemPanel::Interruptor, wg.rotulo = idioma::tr("Menos cuadros generados en giros rápidos");
-    wg.ayuda = idioma::tr("Weft sobre un juego: si la imagen se mueve mucho entre dos cuadros reales (un giro rápido de la cámara), genera menos cuadros en medio y vuelve a los tuyos al calmarse. Con pocos cuadros reales, un giro rápido es donde más se notan los fallos.");
+    wg.ayuda = std::string(idioma::tr("Adaptativo")) + " · " + idioma::tr("Weft sobre un juego: si la imagen se mueve mucho entre dos cuadros reales (un giro rápido de la cámara), genera menos cuadros en medio y vuelve a los tuyos al calmarse. Con pocos cuadros reales, un giro rápido es donde más se notan los fallos.");
     wg.valor = v.weftMotionGuard;
     pon(wg, "weft_motion_guard");
     /* (3.0.30) and the frame generation's defaults; (3.0.56) with what the FG tab had besides: the videos' FPS monitor and the game's MAKO
        profile */
     markSection(st, settingssections::Smoothness);
-    if (!homeOnly) filasFgPorDefecto(st, ids), filasFgVideosYJuego(st, ids);
+    if (!homeOnly && needs(settingssections::Smoothness)) filasFgPorDefecto(st, ids), filasFgVideosYJuego(st, ids);
     if (!homeOnly && !g_juegoDelPanel.empty()) {   /* (3.1) the game under the panel: its own generation is on its page, not again here */
       std::string name = g_juegoDelPanel;
       for (const Juego &j : juegos)
         if (j.id == g_juegoDelPanel) name = j.nombre;
       Hud::ItemPanel gj;
       gj.tipo = Hud::ItemPanel::Boton, gj.rotulo = idioma::trf("La generación de cuadros de {}", {name});
-      gj.nota = idioma::tr("La suya propia, y su perfil de MAKO, están en su página");
+      if (gameGeneratorAvailable()) gj.nota = idioma::tr("La suya propia, y su perfil de MAKO, están en su página");
       gj.valorTexto = idioma::tr("Abrir"), gj.valor = true;
       pon(gj, "ajustes:juego");
     }
-    /* (3.0.30) MAKO's installers go with Fluidez, under their own name; (3.0.40) optional, in its «Avanzado»: Weft is the default */
-    markSection(st, settingssections::Smoothness, true);
-    if (!mako::instalado() || !mako::generadorInstalado()) {
-      Hud::ItemPanel mh;
-      mh.tipo = Hud::ItemPanel::Seccion, mh.rotulo = "MAKO", mh.talCual = true;
-      pon(mh, "");
+    if (!homeOnly && needs(settingssections::Smoothness) && (mako::generadorInstalado() || gameGeneratorAvailable())) {
+      markSection(st, settingssections::Smoothness, true);
+      filasFgEstado(st, ids);
     }
-    if (!mako::instalado()) appendMakoInstaller(st, ids);
-    /* (1.98) MAKO FG while it is missing: where the offer of the first opening says it stays (mako_offer.h). The FG tab
-       had the same button (3.0.56: the tab is this section now). The same `fg:instalar`, and its progress like there */
-    if (!mako::generadorInstalado()) {
-      const mako::Instalacion in = mako::leerInstalacion();
-      const long megas = (mako::bytesGenerador() + 999999) / 1000000;
-      Hud::ItemPanel mk;
-      if (in.enMarcha) {
-        mk.tipo = Hud::ItemPanel::Nota;
-        mk.rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string(in.hecho / 1000000), std::to_string(megas)});
-        pon(mk, "");
-      } else {
-        mk.tipo = Hud::ItemPanel::Boton, mk.rotulo = "MAKO FG";
-        mk.nota = !in.error.empty() ? idioma::trf("No se pudo instalar MAKO FG: {}", {in.error})
-                                    : idioma::trf("El modelo propio de MAKO ({} MB, no pide root; uso no comercial, CC BY-NC 4.0)", {std::to_string(megas)});
-        mk.ayuda = idioma::tr(mako::instalado() ? "La generación de cuadros de MAKO en los juegos, y en los vídeos dentro del visor. Se baja de Hugging Face y se comprueba."
-                                                : "La generación de cuadros en los vídeos, dentro del visor; en los juegos hace falta además MAKO (su paquete). Se baja de Hugging Face y se comprueba.");
-        mk.valorTexto = idioma::tr(in.error.empty() ? "Instalar" : "Reintentar"), mk.valor = true;
-        pon(mk, "fg:instalar");
-      }
-    }
-    if (!homeOnly) filasFgEstado(st, ids);   /* (3.0.56) which MAKO FG, and Lossless Scaling's notes, as the FG tab had */
   }
   /* (2.6.20) OFFLOAD. Rodolfo: «que haya un offload section en ajustes, y esa tenga opciones para el offload de crt beam y
      este [Weft], y que en ambos casos unicamente se corran en la tarjeta opuesta a la que hace el render actual, asi se puede
@@ -12476,7 +13535,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
      What each row moves and what it costs is in offload.h. It goes right under FLUIDEZ, whose rows say who goes first on
      the game's card: these say what leaves it. Only with a second dedicated card (or with something left on from when
      there was one, to turn it off): without one there is nothing to choose */
-  {
+  if (needs(settingssections::Offload)) {
     markSection(st, settingssections::Offload);
     const OffloadView o = offloadView(conectorDePantalla(st.pantalla), keyOfScreen(st.pantalla));
     const bool left = o.choice.any(offload::kOther);
@@ -12484,10 +13543,6 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
     std::vector<Hud::ItemPanel> diagnostics;
     if (diagnosticsOpen) offloadCardFigures(diagnostics);
     if (o.second || left) {
-      Hud::ItemPanel so;
-      so.tipo = Hud::ItemPanel::Seccion, so.rotulo = "OFFLOAD", so.talCual = true;
-      so.nota = idioma::tr("Lo que el visor hace en la tarjeta que no dibuja el juego, para que el juego tenga la suya entera");
-      pon(so, "");
       auto megas = [](double bytes) { return conDecimal(bytes / 1e6, 1); };
       auto ms = [](double v) { return conDecimal(v, 1); };
       const offload::Card *display = offload::byPci(o.cards, o.displayPci);
@@ -12497,7 +13552,8 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
       if (o.second) {
         Hud::ItemPanel route;
         route.tipo = Hud::ItemPanel::Info, route.rotulo = idioma::tr("Ruta del próximo inicio");
-        route.nota = offloadRouteLabel(o);
+        route.nota = idioma::tr("Elige dónde se ejecuta cada tarea. Los perfiles de cada juego tienen prioridad.");
+        if (st.dashboardChild) route.nota = offloadRouteLabel(o);
         pon(route, "");
       }
       if (o.plan.decision.roundTrip && traffic.any()) {
@@ -12522,7 +13578,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
         for (size_t k = 0; k < o.render.size(); k++) {
           const offload::Card &c = o.render[k];
           if (c.pci == o.drawingPci) tr.elegido = (int)k;
-          tr.opciones.push_back(k == 0 ? idioma::trf("La del monitor · {}", {c.name}) : c.name);
+          tr.opciones.push_back(offload::cardLabel(o.cards, c));
           tr.ayudas.push_back(k == 0 ? std::string(idioma::tr("Los juegos se dibujan en la tarjeta que los muestra, sin copias entre tarjetas. Lo que elijas debajo decide qué se lleva a la otra."))
                                      : idioma::trf("Los juegos se dibujan en la {} y el visor entero (la trama, ShaderBeam y Weft) corre en la {}, la del monitor: cada cuadro del juego cruza una vez hasta ella y nada vuelve. Es el reparto con menos cruces. Vale desde que se vuelve a abrir cada juego, y al elegir otra vez la del monitor se deshace. Algunos juegos fallan si no los dibuja la tarjeta que los muestra: a ese se le deja la del monitor en su página de Integraciones.",
                                                    {c.name, display->name}));
@@ -12555,47 +13611,41 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
                                 {std::to_string(o.load.w), std::to_string(o.load.h), conDecimal(o.load.hz, 0), conDecimal(o.load.fps, 0), std::to_string(o.load.mult)});
         diagnostics.push_back(std::move(now));
       }
-      /* (3.0.28) every stage, on the output card or the other one; (3.0.40) in Offload's «Avanzado»: Automático picks for each */
-      markSection(st, settingssections::Offload, true);
-      if (o.second || o.choice.any(offload::kOther)) {
-        const optconflict::State cs = offloadConflicts(o);
-        for (int k = 0; k < offload::kStages; k++) {
-          const offload::Stage stage = (offload::Stage)k;
-          if (stage == offload::kBeam && !o.beamApplies && o.choice[stage] == offload::kAuto) continue;   /* a real CRT has its own beam */
-          Hud::ItemPanel row, figures;
-          offloadStageRow(o, stage, cs, row, diagnosticsOpen ? &figures : nullptr);
-          pon(row, std::string("offload_stage_") + offload::stageWord(k));
-          for (const auto &reason : row.ayudas) {
-            if (reason.empty()) continue;
-            Hud::ItemPanel warning;
-            warning.tipo = Hud::ItemPanel::Nota, warning.rotulo = reason;
-            pon(warning, "");
-          }
-          if (!figures.nota.empty()) diagnostics.push_back(std::move(figures));
-        }
-      }
       markSection(st, settingssections::Offload);
+      if (o.second) offloadGameEffects(o, st, ids);
+      const optconflict::State cs = offloadConflicts(o);
+      for (const auto stage : {offload::kAnalysis, offload::kCompose, offload::kViewer, offload::kBeam}) {
+        if (stage == offload::kBeam && !o.beamApplies && o.choice[stage] == offload::kAuto) continue;
+        Hud::ItemPanel row, figures;
+        offloadStageRow(o, stage, cs, row, diagnosticsOpen ? &figures : nullptr);
+        pon(row, std::string("offload_stage_") + offload::stageWord(stage));
+        for (size_t i = 0; i < row.estadosOpc.size(); ++i) {
+          if (row.estadosOpc[i] != 2 || row.ayudas[i].empty()) continue;
+          Hud::ItemPanel warning;
+          warning.tipo = Hud::ItemPanel::Nota, warning.rotulo = row.ayudas[i];
+          pon(warning, "");
+        }
+        if (!figures.nota.empty()) diagnostics.push_back(std::move(figures));
+      }
       /* (3.0) our own neural rendering, this monitor's choice (a game's own is on its page) */
       if (o.second && !neuralown::installedLibrary().empty()) {
         const auto choice = neuraloffload::read({}, keyOfScreen(st.pantalla), o.choice.neural, o.neuralSplit);
         Hud::ItemPanel nr = neuralOffloadRow(o, choice, {}, diagnosticsOpen), figures;
-        dropDownWithFigures(nr, figures);
+        if (diagnosticsOpen) {
+          auto detail = nr;
+          dropDownWithFigures(detail, figures);
+        }
+        nr.rotulo = idioma::tr("Renderizado neuronal");
+        nr.nota = nr.opciones.at(nr.elegido);
+        nr.opciones = {idioma::tr("Automática"), idioma::tr("En el juego"), idioma::tr("Ida y vuelta"), idioma::tr("En el visor")};
         if (o.neuralSplit) nr.ayudas[neuraloffload::GameCard] = neuralGameCardHint();
         /* (3.0.6) everybody's round trip and what it does not carry (option_conflicts.h) */
         const std::pair<optconflict::State, optconflict::State> nconf = neuralConflicts(std::string());
         const std::string off = conflictInactive(nconf.first, nconf.second, optconflict::kRoundTrip);
         const std::string why = off.empty() && !nconf.first[optconflict::kRoundTrip] ? conflictWhy(nconf.second, optconflict::kRoundTrip) : std::string();
         if ((!off.empty() || !why.empty()) && nr.estadosOpc.size() > 2) nr.estadosOpc[2] = 2;
-        const bool open = seccionesAbiertas().count("offload-model") != 0;
-        Hud::ItemPanel header;
-        header.tipo = Hud::ItemPanel::Seccion, header.talCual = true, header.plegable = true, header.valor = open;
-        header.rotulo = idioma::tr("Renderizado neuronal");
-        header.nota = nr.opciones.at(nr.elegido);
-        pon(header, "plegar:offload-model");
-        if (open) {
-          nr.nested = true;
-          pon(nr, "offload_neural");
-        }
+        if (!why.empty()) nr.ayudas[neuraloffload::RoundTrip] = why;
+        pon(nr, "offload_neural");
         if (!off.empty() || !why.empty()) {
           Hud::ItemPanel n;
           n.tipo = Hud::ItemPanel::Nota, n.rotulo = off.empty() ? why : off;
@@ -12607,7 +13657,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
         }
       }
       /* Neural Forge's own offloading stays where it is: it is a launch parameter of each game, not something of the viewer */
-      if (o.second && integ::instalado("neural_forge")) {
+      if (o.second && forgepresence::available() && integ::instalado("neural_forge")) {
         Hud::ItemPanel nf;
         nf.tipo = Hud::ItemPanel::Info;
         nf.rotulo = "Neural Forge";
@@ -12809,6 +13859,16 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   }
   s.tipo = Hud::ItemPanel::Seccion, s.rotulo = idioma::tr("PROGRAMA");
   pon(s, "");
+  for (const bool importing : {false, true}) {
+    Hud::ItemPanel action;
+    action.tipo = Hud::ItemPanel::Boton;
+    action.rotulo = idioma::tr(importing ? "Importar configuración" : "Exportar configuración");
+    action.nota = idioma::tr(importing ? "Elige una copia de confianza. Se respalda la configuración actual antes de importar." :
+                                        "Ajustes, juegos, perfiles, efectos y calibración en un archivo .tar.zst.");
+    action.valorTexto = idioma::tr(importing ? "Importar" : "Exportar");
+    action.valor = true;
+    pon(action, importing ? "archive:import" : "archive:settings");
+  }
   const bool nativePackage = isNativePackage();
   std::string enGitHub;
   if (comprobacionEnMarcha()) enGitHub = idioma::tr("comprobando…");
@@ -12849,12 +13909,28 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   for (int k = 0; k < idioma::kLenguas; k++) li.opciones.push_back(idioma::nombre(k));
   li.elegido = idioma::actual();
   pon(li, "idioma");
+  Hud::ItemPanel startup;
+  startup.tipo = Hud::ItemPanel::Opciones;
+  startup.rotulo = idioma::tr("Arranque");
+  startup.opciones = {idioma::tr("Escritorio"), idioma::tr("Consola"), idioma::tr("Recordar último modo")};
+  startup.elegido = static_cast<int>(v.startupMode);
+  startup.ayudas = {idioma::tr("Al iniciar sesión, deja el escritorio a la vista."),
+                    idioma::tr("Al iniciar sesión, abre Consola sobre el escritorio."),
+                    idioma::tr("Al iniciar sesión, recupera el último modo que elegiste.")};
+  startup.ayuda = idioma::tr("Se aplica al volver a iniciar sesión si el servicio de SpatialHub arranca automáticamente.");
+  pon(startup, "startup_mode");
   /* (v1.18) the interface's animations (vkui.h): whoever prefers them still turns them off here */
   Hud::ItemPanel an;
   an.tipo = Hud::ItemPanel::Interruptor, an.rotulo = idioma::tr("Animaciones de la interfaz");
   an.ayuda = idioma::tr("Transiciones suaves al pasar el ratón, cambiar de pestaña o mover un interruptor, y las carátulas que se inclinan hacia el ratón");
   an.valor = v.animaciones;
   pon(an, "animaciones");
+  Hud::ItemPanel intro;
+  intro.tipo = Hud::ItemPanel::Interruptor;
+  intro.rotulo = idioma::tr("Mostrar portada al iniciar un juego");
+  intro.ayuda = idioma::tr("La portada y el título aparecen unos segundos abajo a la izquierda, solo en la pantalla del juego. Con las animaciones activas, la portada sigue tu cabeza si el visor ya la detecta.");
+  intro.valor = v.gameIntro;
+  pon(intro, "game_intro");
   /* (3.0.14) the controller wheel's pulse at the first game starts (wheel_pulse.h): on while it has starts left; turning it on gives it
      its three again */
   Hud::ItemPanel wp;
@@ -12925,7 +14001,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   pon(sp, "plegar:desinstalar");
   if (!sp.valor) {
     markSection(st, settingssections::Plugins);
-    if (!homeOnly) complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
+    if (!homeOnly && needs(settingssections::Plugins)) complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
     return;
   }
   Hud::ItemPanel d;
@@ -12944,7 +14020,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   all.valorTexto = idioma::tr(g_confirmAll > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar todo");
   pon(all, "desinstalar_todo");
   markSection(st, settingssections::Plugins);
-  if (!homeOnly) complementosRows(st, ids);
+  if (!homeOnly && needs(settingssections::Plugins)) complementosRows(st, ids);
   return;
 }
 
@@ -13044,7 +14120,7 @@ static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego
     planes.ayuda = idioma::tr("Las ventanas delante y detrás de la pantalla se desplazan en sentidos opuestos cuando mueves la cabeza");
     pon(planes, "full3d_capas_ambos_lados");
   }
-  if (st.full3dCan && !st.desktop3DApp.empty()) {
+  if (st.full3dCan && !st.desktop3DApp.empty() && !imageviewer::matches(st.desktop3DApp)) {
     const bool excluded = excludedFrom3D(v, st.desktop3DApp);
     Hud::ItemPanel app;
     app.tipo = Hud::ItemPanel::Boton, app.lado = st.full3dOn ? 2 : 0;
@@ -13138,6 +14214,14 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
   /* (v1.75) as the Niagara launcher has it: the favourites and the last played at the top, then all of them by letter, and the hidden ones
      folded at the end. Rodolfo: «adquiere el comportamiento de niagara, juegos favoritos y recientemente usados arriba, se añaden con un icono
      de estrellita, asi no hay botones ni text fields» */
+  if (st.catalogPending) {
+    st.stores.clear();
+    Hud::ItemPanel status;
+    status.tipo = Hud::ItemPanel::Nota;
+    status.rotulo = idioma::tr("Actualizando…");
+    pon(std::move(status), "");
+    return;
+  }
   auto in = [](const std::vector<std::string> &list, const std::string &app) { return std::find(list.begin(), list.end(), app) != list.end(); };
   auto section = [&](const std::string &text, const std::string &mark) {
     Hud::ItemPanel cut;
@@ -13146,30 +14230,68 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
   };
   /* (1.98) the stores that have games, with their icons next to the title; with one chosen, only its games (and the same icon again,
      all of them mixed) */
-  int perStore[stores::kCount] = {}, placeOf[stores::kCount];
-  for (const Juego &j : juegos)
-    if (j.store >= 0 && j.store < stores::kCount) perStore[j.store]++;
+  const auto perStore = installedCounts(juegos);
+  int placeOf[stores::kCount];
   st.stores.clear();
   for (int t = 0; t < stores::kCount; t++) {
     placeOf[t] = -1;
-    /* Epic, GOG and Amazon also with no games yet, if their tool is here: their icon is where the session is started */
-    if (!perStore[t] && !(t >= stores::kEpic && stores::installed(t))) continue;
+    if (!perStore[t]) continue;
     Hud::State::Store one = storeFor(t);
     one.games = perStore[t];
     placeOf[t] = (int)st.stores.size();
     st.stores.push_back(one);
   }
-  if (g_storeView >= 0 && (g_storeView >= stores::kCount || placeOf[g_storeView] < 0)) g_storeView = -1;   /* its icon went away */
+  if (g_storeView >= 0 && (g_storeView >= stores::kCount || placeOf[g_storeView] < 0)) {
+    g_storeView = -1;
+    st.corrida = 0;
+    st.library.match = -1;
+    st.pie = idioma::tr("todos los juegos, de todas las tiendas");
+  }
   st.storeView = g_storeView < 0 ? -1 : placeOf[g_storeView];
+  if (st.pestana == 1) st.virtualSurface = g_storeView == stores::kGuesthouse;
   /* the general view, every cover of every store (Rodolfo: «debe haber un lanzador general que muestre todas las portadas»); a store's,
      its own. What is not installed, in grey */
-  auto inView = [&](const Juego &j) { return g_storeView < 0 || j.store == g_storeView; };
-  if (g_storeView >= stores::kEpic && g_storeView <= stores::kAmazon) accountRows(st, ids, g_storeView - stores::kEpic, perStore[g_storeView]);
+  auto inView = [&](const Juego &j) { return inStore(j, g_storeView); };
+  if (g_accountPage >= 0 && st.pestana == 1) {
+    auto manage = [&](const std::string &title, const char *label, const std::string &id) {
+      Hud::ItemPanel b;
+      b.tipo = Hud::ItemPanel::Boton;
+      b.rotulo = title;
+      b.valorTexto = label;
+      b.valor = true;
+      pon(b, id);
+    };
+    manage(idioma::tr("Juegos"), idioma::tr("Atrás"), "stores:back");
+    if (g_accountPage == stores::kCount) {
+      if (perStore[stores::kSteam] || !integ::raizSteam().empty()) {
+        manage(idioma::tr("Tienda de Steam"), idioma::tr("Abrir"), "library:steam");
+        manage(idioma::tr("Biblioteca de Steam"), idioma::tr("Abrir"), "library:steam-library");
+      }
+      for (int t=stores::kHeroic; t<=stores::kFaugus; ++t)
+        if (!stores::clientCommand(t).empty())
+          manage(stores::info(t).name, idioma::tr("Abrir"), "stores:client:"+std::to_string(t));
+    }
+    for (int a=0; a<accounts::kCount; ++a) {
+      const int t = stores::kEpic+a;
+      if (g_accountPage != stores::kCount && g_accountPage != t) continue;
+      const int owned = int(std::count_if(juegos.begin(), juegos.end(), [t](const Juego &j) {return j.store==t;}));
+      if (g_accountPage == t || accounts::available(a) || owned) accountRows(st,ids,a,owned);
+    }
+    if (ids.size() == 1) {
+      Hud::ItemPanel n;
+      n.tipo = Hud::ItemPanel::Nota;
+      n.rotulo = idioma::tr("No hay juegos en esta lista");
+      pon(n, "");
+    }
+    return;
+  }
   const auto integrations = std::make_shared<const integ::Estado>(integ::cargar());
+  // Avoid opening a missing progress file for every owned game on every keystroke.
+  const bool hasProgress = !accounts::progressSignature().empty();
   auto cover = [&](const Juego &j, bool hidden) {
     Hud::ItemPanel fila;
     fila.hidden = hidden, fila.favourite = in(v.juegosFavoritos, j.id);
-    if (j.installed) {
+    if (j.installed && j.store != stores::kGuesthouse) {
       fila.viewerEffects = [integrations, app = j.id, on = -1]() mutable {
         if (on < 0) on = integ::effectsViewerOnly(*integrations, app);
         return on != 0;
@@ -13182,7 +14304,7 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
     /* (1.98) not installed: dim, and its cover installs it (two clicks); installing, its progress on the cover */
     fila.notInstalled = !j.installed;
     if (accounts::ofId(j.id) >= 0) {
-      const accounts::Install ins = accounts::installState(j.id);
+      const accounts::Install ins = hasProgress ? accounts::installState(j.id) : accounts::Install{};
       if (ins.running) {
         fila.progress = ins.removing ? -1.0f : ins.percent, fila.overlayAlways = true;
         fila.overlay = ins.removing ? std::string(idioma::tr("Desinstalando…"))
@@ -13206,6 +14328,10 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
                    idioma::tr("Efectos de este juego (ReShade)"),   /* (v1.18) its effects' icon */
                    idioma::tr(hidden ? "Devolver este juego a la lista" : "Esconder este juego de la lista"),   /* (v1.74) the eye */
                    hidden ? std::string() : std::string(idioma::tr(fila.favourite ? "Quitar de favoritos" : "Añadir a favoritos"))};   /* (v1.75) the star */
+    if (j.store == stores::kGuesthouse) {
+      fila.ayudas[0] = idioma::tr("Soporte de Windows");
+      fila.ayudas[1].clear();
+    }
     pon(fila, "juego:" + j.id);
   };
   /* (1.98) what is not installed goes apart, in every view, with its own search (Rodolfo: «que los no instalados esten por defecto
@@ -13213,40 +14339,266 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
   std::vector<const Juego *> shown, hidden, notInstalled;
   for (const Juego &j : juegos)
     if (inView(j)) (in(v.juegosOcultos, j.id) ? hidden : !j.installed ? notInstalled : shown).push_back(&j);
-  if (juegos.empty() && g_storeView < stores::kEpic) {   /* (1.98) in an account's view, its rows say it */
-    section("STEAM", "");
-    Hud::ItemPanel n;
-    n.tipo = Hud::ItemPanel::Nota, n.rotulo = idioma::tr("No hay juegos instalados en las bibliotecas de Steam.");
-    pon(n, "");
-    /* (1.98) nor in the other stores, if any of them is on the computer */
-    std::string others;
-    for (int t = stores::kHeroic; t <= stores::kFaugus; t++)
-      if (stores::installed(t)) others += std::string(others.empty() ? "" : ", ") + stores::info(t).name;
-    if (!others.empty()) {
-      Hud::ItemPanel o;
-      o.tipo = Hud::ItemPanel::Nota, o.rotulo = idioma::trf("Ni en {}.", {others});
-      pon(o, "");
-    }
-    /* (1.98) with an account's tool here, where the session is started */
-    if (std::any_of(st.stores.begin(), st.stores.end(), [](const Hud::State::Store &x) { return x.id >= stores::kEpic; })) {
-      Hud::ItemPanel o;
-      o.tipo = Hud::ItemPanel::Nota, o.rotulo = idioma::tr("Para tus juegos de Epic, GOG o Amazon, pica su icono junto a «Juegos» e inicia sesión.");
-      pon(o, "");
-    }
+  if (st.pestana == 1) {
+    st.pieEsperaOn = v.animaciones;
+    st.pieEspera = v.caratulasReposo;
+    st.pieEsperaTexto = v.caratulasReposo <= 0 ? std::string(idioma::tr("Nunca")) : std::to_string(v.caratulasReposo) + " s";
+    st.pieEsperaAyuda = std::string(idioma::tr("Tiempo sin tocar nada para que las carátulas floten al frente. Solo salen en Juegos. Con las flechas, la rueda del ratón o izquierda y derecha del mando, de 5 en 5 s; en el mínimo, «Nunca».")) ;
   }
-  std::vector<const Juego *> stars, last;
+  const bool desktop = st.pestana == 1 && st.marco && st.onDesktop && !st.pad && !st.controllerLayout &&
+                       !st.dashboardChild && !st.desdePastilla && !st.halves;
+  if (juegos.empty() && !desktop) {
+    Hud::ItemPanel n;
+    n.tipo = Hud::ItemPanel::Nota;
+    n.rotulo = idioma::tr("No hay juegos en esta lista");
+    pon(n, "");
+  }
+  auto button = [&](const char *name, const char *id) {
+    Hud::ItemPanel row;
+    row.tipo = Hud::ItemPanel::Boton;
+    row.rowAction = true;
+    row.valor = true;
+    row.valorTexto = name;
+    pon(row, id);
+  };
+  /* (v1.14) DLSS's depth is asked for game by game, in Steam: the parameter goes in the middle of the panel's footer, in
+     sight without scrolling the list (Rodolfo: «On the bottom of games tab let user know to add the steam parameter,
+     offer a copy button for it» and «el parametro ahi, por el centro») */
+  /* (v1.16) there is no Copiar button any more: a checkbox of ODYSSEYVK=1 for all the games, with its reminder on
+     hovering and how many games carry it their own way (Rodolfo: «put a reminder to enable the option either per game or
+     globally for DLSS depth, show it only after hovering, place the option there for the global setting but if any game
+     has it removed remember the specific exclusions») */
+  const auto depthFooter = [&] {
+    const auto &ie = *integrations;
+    const bool todos = ie.todos.count("odysseyvk") && ie.todos.at("odysseyvk") == "1";
+    int distintos = 0;
+    for (const Juego &j : juegos)
+      if (const auto it = ie.juegos.find(j.id); it != ie.juegos.end())
+        if (const auto p = it->second.propios.find("odysseyvk"); p != it->second.propios.end() && (p->second == "1") != todos)
+          distintos++;
+    st.pieInterruptor = true;
+    st.pieValor = todos;
+    /* (3.0.40) by what it gives, not by the variable (it stays in its help) */
+    /* (3.1) at the left of it, the wait before the covers come to the front (animations off: no covers, no field) */
+    st.pieParametro = std::string(idioma::tr(st.sin3D ? "Profundidad del juego para los efectos, en todos" : "Profundidad real del juego, en todos")) +
+                      (distintos == 0 ? std::string()
+                                      : " · " + idioma::trf(todos ? "{} sin ella" : "{} con ella", {std::to_string(distintos)}));
+    st.pieAyuda = std::string(idioma::tr("Para la profundidad nativa, el juego necesita ODYSSEYVK=1 en sus opciones de lanzamiento de Steam.")) +
+                  " " + idioma::tr("Aquí se pone o se quita para todos los juegos; uno a uno, con el engranaje de su carátula (Integraciones).") +
+                  " " + idioma::tr("Los juegos que la llevan a su manera la siguen llevando así.");
+  };
+  if (desktop) {
+    using namespace desktophome;
+    auto &lib = st.library;
+    st.unifiedGames = true;
+    depthFooter();
+    if (g_storeView > stores::kSteam || !perStore[stores::kSteam]) {
+      st.pieInterruptor = false;
+      st.pieParametro.clear();
+    }
+    const bool editing = g_edit.id == "integ:library_search";
+    const auto &query = editing ? g_edit.texto : g_librarySearch;
+    const auto want = strLower(strTrim(query));
+    lib.search(editing,!want.empty());
+    const bool restoring = lib.scope == List::Hidden;
+    const bool installing = lib.scope == List::Available || lib.global();
+    if (lib.history && (installing || lib.lists)) {
+      std::set<std::string> known(v.juegosOcultos.begin(),v.juegosOcultos.end());
+      for (const auto &game : juegos) known.insert(game.id);
+      for (const auto &game : *lib.history)
+        if (inView(game) && known.insert(game.id).second) notInstalled.push_back(&game);
+    }
+    std::vector<const Juego *> stars, recent;
+    for (const auto *j : shown) {
+      if (in(v.juegosFavoritos, j->id)) stars.push_back(j);
+      if (j->ultimaVez > 0) recent.push_back(j);
+    }
+    std::stable_sort(recent.begin(), recent.end(), [](const auto *a, const auto *b) { return a->ultimaVez > b->ultimaVez; });
+    auto all = shown;
+    all.insert(all.end(),notInstalled.begin(),notInstalled.end());
+    const std::vector<const Juego *> *groups[] = {&shown, &stars, &recent, &hidden, &notInstalled, &all};
+    const char *names[] = {idioma::tr("Instalados"), idioma::tr("Favoritos"), idioma::tr("Recientes"),
+                           idioma::tr("Ocultos"), idioma::tr("No instalados"), idioma::tr("Todos los juegos")};
+    static_assert(std::size(groups) == size_t(List::Count) && std::size(names) == std::size(groups));
+    auto catalog = *groups[int(lib.scope)];
+    catalog.erase(std::remove_if(catalog.begin(), catalog.end(), [&](const auto *j) {
+      return !want.empty() && strLower(j->nombre).find(want) == std::string::npos;
+    }), catalog.end());
+    // Never persist a search result, a hidden game or an installation candidate as the launch selection.
+    if (g_storeView < 0 && st.selectedGame.empty() && !shown.empty()) st.selectedGame = libraryfocus::load(shown.front()->ultimaVez);
+    const Juego *featured = catalog.empty() ? nullptr : catalog.front();
+    for (const auto *j : catalog)
+      if (j->id == st.selectedGame) { featured = j; break; }
+    if (g_storeView < 0 && featured && lib.scope == List::Installed && want.empty()) st.selectedGame = featured->id;
+    // Check each tool once per refresh, even for a library with thousands of owned titles.
+    bool canOpen[stores::kCount]{};
+    for (int t=stores::kHeroic; t<=stores::kFaugus; ++t)
+      if (t==g_storeView || installing || (!lib.game.empty() && !lib.shelfMenu)) canOpen[t] = !stores::clientCommand(t).empty();
+    bool canInstall[accounts::kCount]{};
+    if (installing)
+      for (int a=0; a<accounts::kCount; ++a) canInstall[a] = accounts::available(a);
+    auto card = [&](const Juego &j, const char *prefix) {
+      cover(j, restoring);
+      ids.back() = prefix + j.id;
+      auto &it = st.items.back();
+      if (j.originalAspect) {
+        it.img = j.originalAspect;
+        it.imgW = j.originalW;
+        it.imgH = j.originalH;
+      }
+      it.noChip |= st.sin3D || restoring || !j.installed;
+      it.nota = stores::info(j.store).name;
+      it.pastilla = idioma::tr(restoring ? "Ocultos" : j.installed ? "Instalado" : "No instalado");
+      if (restoring) it.valorTexto = idioma::tr("Devolver este juego a la lista");
+      else if (!j.installed) {
+        const int a = accounts::ofId(j.id);
+        if (a >= 0 && canInstall[a]) it.valorTexto = it.overlay;
+        if (j.store >= stores::kHeroic && j.store <= stores::kFaugus && canOpen[j.store])
+          it.valorTexto = std::string(idioma::tr("Abrir")) + " " + it.nota;
+        if (j.store == stores::kSteam && steamstore::Request::install(j.id)) {
+          it.pastilla = idioma::tr("Historial");
+          it.valorTexto = idioma::tr("Instalar en Steam");
+        }
+      }
+      else it.valorTexto = idioma::tr("Jugar");
+      it.propio = &j == featured;
+      // Bind the popup to a game, never to a position which a refresh can reassign.
+      if (!lib.shelfMenu && lib.game == j.id && lib.row < 0 && !restoring && j.installed) {
+        lib.row = int(ids.size()) - 1;
+        if (!it.noChip) lib.actions.push_back(Mode);
+        if (it.viewerEffects) {
+          if (isGameEffectTarget(j.id)) lib.actions.push_back(Effects);
+          lib.actions.push_back(Shield);
+        }
+        lib.actions.push_back(Profile);
+        if (j.store == stores::kSteam && steamstore::Request::product(steamstore::Surface::Desktop, j.id))
+          lib.actions.push_back(Product);
+        else if ((j.store >= stores::kHeroic && j.store <= stores::kFaugus && canOpen[j.store]) ||
+                 (j.store >= stores::kEpic && j.store <= stores::kAmazon))
+          lib.actions.push_back(OpenProvider);
+        lib.actions.push_back(Visibility);
+      }
+    };
+    if (featured) {
+      const auto &first = *featured;
+      // Reuse one cached local landscape across search and favourite edits.
+      // Other stores keep their own artwork, including custom covers.
+      static dashboard::Game art;
+      if (art.id != first.id || (art.pixels != first.cara && !art.backdrop)) {
+        art = {first.id, first.nombre, first.cara, first.caraW, first.caraH};
+        const char *home = std::getenv("HOME");
+        if (home && first.store == stores::kSteam && !first.id.empty() && first.id.find_first_not_of("0123456789") == std::string::npos) {
+          for (const auto *root : {"/.local/share/Steam", "/.steam/steam", "/.var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
+            const auto file = featuredFile(std::string(home)+root, first.id);
+            if (file.empty()) continue;
+            auto pixels = std::make_shared<std::vector<uint8_t>>();
+            int w = 0, h = 0;
+            if (featuredImage(file, *pixels, w, h) && w > 1 && h > 1) {
+              art.backdrop = std::move(pixels);
+              art.width = w;
+              art.height = h;
+            }
+            break;
+          }
+        }
+      }
+      st.virtualSurface = first.store == stores::kGuesthouse;
+      card(first, "juego:");
+      auto &hero = st.items.back();
+      st.libraryPoster = hero.img;
+      st.posterW = hero.imgW;
+      st.posterH = hero.imgH;
+      if (art.backdrop && art.width > art.height) {
+        hero.img = art.backdrop;
+        hero.imgW = art.width;
+        hero.imgH = art.height;
+      }
+    } else {
+      Hud::ItemPanel empty;
+      empty.tipo = Hud::ItemPanel::Juego;
+      empty.gris = true;
+      empty.rotulo = want.empty() ? idioma::tr("No hay juegos en esta lista") : idioma::trf("Ninguno lleva «{}»", {strTrim(query)});
+      st.virtualSurface = false;
+      if (installing && !lib.history) empty.rotulo = idioma::tr("Actualizando…");
+      if (installing && lib.history && g_storeView == stores::kSteam && want.empty())
+        empty.nota = idioma::tr("Para instalar juegos de Steam, abre tu biblioteca de Steam.");
+      pon(empty, "");
+    }
+    Hud::ItemPanel search;
+    search.tipo = Hud::ItemPanel::Texto;
+    search.rotulo = idioma::tr("Biblioteca");
+    search.nota = idioma::tr("Buscar");
+    search.valorTexto = query;
+    if (editing) search.cursor = int(g_edit.cursor), search.seleccion = g_edit.todo;
+    pon(search, "integ:library_search");
+    button(names[int(lib.scope)], "library:lists");
+    auto &picker = st.items.back();
+    for (int i = 0; i < int(List::Count); ++i) {
+      picker.opciones.push_back(names[i]);
+      picker.ayudas.push_back((i == int(List::Available) || i == int(List::All)) && !lib.history ? "…" : std::to_string(groups[i]->size()));
+    }
+    if (lib.lists) {
+      lib.row = 2;
+      for (int i = 0; i < int(List::Count); ++i) lib.actions.push_back(ListBase + i);
+    }
+    if (g_storeView == stores::kSteam) {
+      if (installing) button(idioma::tr("Biblioteca de Steam"), "library:steam-library");
+      else button(idioma::tr("Tienda de Steam"), "library:steam");
+    } else if (g_storeView >= 0 && (canOpen[g_storeView] ||
+               (g_storeView >= stores::kEpic && g_storeView <= stores::kAmazon && accounts::available(g_storeView-stores::kEpic)))) {
+      const auto label = std::string(idioma::tr("Abrir")) + " " + stores::info(g_storeView).name;
+      button(label.c_str(), "library:provider");
+    } else if (g_storeView >= stores::kEpic && g_storeView <= stores::kAmazon &&
+               std::any_of(juegos.begin(),juegos.end(), [&](const Juego &j) { return j.installed && heroicSource(j)==g_storeView; }) &&
+               !stores::clientCommand(stores::kHeroic).empty()) {
+      const auto label = std::string(idioma::tr("Abrir")) + " " + stores::info(stores::kHeroic).name;
+      button(label.c_str(), "library:heroic");
+    } else button(idioma::tr("Tiendas"), "library:stores");
+    const bool alphabet = lib.scope != List::Recent;
+    if (alphabet) std::stable_sort(catalog.begin(), catalog.end(), [](const auto *a, const auto *b) {
+      return games::before(a->nombre, b->nombre);
+    });
+    std::string previous;
+    for (const auto *j : catalog) {
+      card(*j, "pick:");
+      if (alphabet) {
+        const auto letter = games::letterOf(j->nombre);
+        if (previous != letter) st.items.back().letter = previous = letter;
+      }
+    }
+    // The starred games form the first row, in the order they were starred.
+    lib.shelf.clear();
+    lib.shelfFeatured = -1;
+    if (lib.scope == List::Installed && want.empty() && !v.juegosFavoritos.empty()) {
+      // A store-qualified ID resolves to the first matching grid row.
+      // The IDs remain stable for this entire lookup.
+      std::unordered_map<std::string_view, int> rows;
+      for (int row = firstCover; row < int(ids.size()); ++row)
+        if (!ids[row].compare(0, 5, "pick:")) rows.try_emplace(std::string_view(ids[row]).substr(5), row);
+      for (const auto &app : v.juegosFavoritos) {
+        const auto it = rows.find(app);
+        if (it == rows.end()) continue;
+        const int row = it->second;
+        if (st.items[size_t(row)].propio) lib.shelfFeatured = int(lib.shelf.size());
+        lib.shelf.push_back(row);
+        if (lib.shelfMenu && lib.game == app) {
+          lib.row = row;
+          lib.actions = {RemoveFavourite};
+        }
+      }
+    }
+    if (lib.match >= int(catalog.size())) lib.match = -1;
+    if (lib.modal() && lib.row < 0) lib.close();
+    if (lib.focus >= int(lib.actions.size())) lib.focus = 0;
+    return;
+  }
+  std::vector<const Juego *> stars;
   for (const std::string &app : v.juegosFavoritos)
     for (const Juego *j : shown)
       if (j->id == app) stars.push_back(j);
-  for (const Juego *j : shown)   /* they come with the last played first: a row of them */
-    if (j->ultimaVez > 0 && (int)last.size() < 5 && !in(v.juegosFavoritos, j->id)) last.push_back(j);
   if (!stars.empty()) {
     section(idioma::tr("Favoritos"), "*");
     for (const Juego *j : stars) cover(*j, false);
-  }
-  if (!last.empty()) {
-    section(idioma::tr("Recientes"), stars.empty() ? "*" : "");
-    for (const Juego *j : last) cover(*j, false);
   }
   std::stable_sort(shown.begin(), shown.end(), [](const Juego *a, const Juego *b) { return games::before(a->nombre, b->nombre); });
   std::string letter;
@@ -13292,36 +14644,7 @@ static void gamesRows(Hud::State &st, const Valores &v, const std::vector<Juego>
   n.tipo = Hud::ItemPanel::Nota;
   n.rotulo = idioma::tr("3D: el juego entra solo en 3D al ponerse a pantalla completa. 2D: se deja como está.");
   if (!st.sin3D) pon(n, "");   /* (v1.18) in ShaderHub there is no 3D to explain */
-  /* (v1.14) DLSS's depth is asked for game by game, in Steam: the parameter goes in the middle of the panel's footer, in
-     sight without scrolling the list (Rodolfo: «On the bottom of games tab let user know to add the steam parameter,
-     offer a copy button for it» and «el parametro ahi, por el centro») */
-  /* (v1.16) there is no Copiar button any more: a checkbox of ODYSSEYVK=1 for all the games, with its reminder on
-     hovering and how many games carry it their own way (Rodolfo: «put a reminder to enable the option either per game or
-     globally for DLSS depth, show it only after hovering, place the option there for the global setting but if any game
-     has it removed remember the specific exclusions») */
-  {
-    const integ::Estado ie = integ::cargar();
-    const bool todos = ie.todos.count("odysseyvk") && ie.todos.at("odysseyvk") == "1";
-    int distintos = 0;
-    for (const Juego &j : juegos)
-      if (const auto it = ie.juegos.find(j.id); it != ie.juegos.end())
-        if (const auto p = it->second.propios.find("odysseyvk"); p != it->second.propios.end() && (p->second == "1") != todos)
-          distintos++;
-    st.pieInterruptor = true;
-    st.pieValor = todos;
-    /* (3.0.40) by what it gives, not by the variable (it stays in its help) */
-    /* (3.1) at the left of it, the wait before the covers come to the front (animations off: no covers, no field) */
-    st.pieEsperaOn = v.animaciones;
-    st.pieEspera = v.caratulasReposo;
-    st.pieEsperaTexto = v.caratulasReposo <= 0 ? std::string(idioma::tr("Nunca")) : std::to_string(v.caratulasReposo) + " s";
-    st.pieEsperaAyuda = std::string(idioma::tr("Tiempo sin tocar nada para que las carátulas floten al frente. Solo salen en Juegos. Con las flechas, la rueda del ratón o izquierda y derecha del mando, de 5 en 5 s; en el mínimo, «Nunca».")) ;
-    st.pieParametro = std::string(idioma::tr(st.sin3D ? "Profundidad del juego para los efectos, en todos" : "Profundidad real del juego, en todos")) +
-                      (distintos == 0 ? std::string()
-                                      : " · " + idioma::trf(todos ? "{} sin ella" : "{} con ella", {std::to_string(distintos)}));
-    st.pieAyuda = std::string(idioma::tr("Para la profundidad nativa, el juego necesita ODYSSEYVK=1 en sus opciones de lanzamiento de Steam.")) +
-                  " " + idioma::tr("Aquí se pone o se quita para todos los juegos; uno a uno, con el engranaje de su carátula (Integraciones).") +
-                  " " + idioma::tr("Los juegos que la llevan a su manera la siguen llevando así.");
-  }
+  depthFooter();
 }
 
 /* (2.8.0) the hub's pages (hub_pages.h): what each tab is called, the note under its name and what fills its rows, in the order and
@@ -13400,10 +14723,12 @@ static void smokeRows(Hud::State &st, const std::vector<Juego> &juegos, std::vec
 }
 
 /* how many games have a Steam line still to write; looked at every 15 s at most (it reads Steam's configuration) */
-static int steamLinesPending(const std::vector<Juego> &juegos) {
+static int steamLinesPending(const std::vector<Juego> &juegos, uint64_t revision) {
+  static uint64_t previous = 0;
   static double at = -1e9;
   static int n = 0;
-  if (ahoraSeg() - at < 15.0) return n;
+  if (revision == previous && ahoraSeg() - at < 15.0) return n;
+  previous = revision;
   at = ahoraSeg();
   n = 0;
   integ::Estado e = integ::cargar();
@@ -13416,12 +14741,19 @@ static int steamLinesPending(const std::vector<Juego> &juegos) {
   return n;
 }
 
-static bool neuralHere() { return neuralViewerInstalled() || !neuralown::installedLibrary().empty(); }
+bool offloadAvailable(const std::string &connector) {
+  const auto cards = integ::offloadCards();
+  const auto display = pciDeConector(connector);
+  return offload::byPci(cards, display) && offload::opposite(cards, display);
+}
+
+bool neuralHere() { return neuralViewerInstalled() || !neuralown::installedLibrary().empty(); }
 
 /* whether a section's tile is shown here: «solo donde aplica». A page of its own needs rows; the others, what they open */
 static bool sectionShown(int s, const bool *hasRows) {
   /* (3.0.40) Complementos always: folded, its page has only its header, and 3.0.36 left it without a tile */
-  if (s == S::Plugins || s == S::Offload) return true;   /* (3.0.44) their rows are not built for the tiles */
+  if (s == S::Offload) return offloadView(conectorDePantalla(g_pantallaElegida), keyOfScreen(g_pantallaElegida)).second;
+  if (s == S::Plugins) return true;   /* (3.0.44) their rows are not built for the tiles */
   if (S::ownPage(s)) return hasRows[s];
   if (s == S::Games) return !g_sobreVideo;
   if (s == S::Neural) return plugins::neuralCardHere();
@@ -13435,7 +14767,44 @@ struct SettingsNotice {
 };
 std::vector<SettingsNotice> g_settingsNotices;   /* those on the strip, in its order: a chip's place says which */
 
-static std::vector<SettingsNotice> settingsNotices(const Hud::State &st, const std::vector<Juego> &juegos, const Actualizacion &act) {
+// Counts are for presentation only. Avoid scanning game folders just to paint
+// a tab badge. Editing, applying integration options and launching never consume them.
+static int displayCount(Hud::State &st,const std::vector<Juego> &games,bool pending) {
+  if (st.catalogPending) return 0;
+  auto count=[&](uint64_t key) {
+    return pending ? steamLinesPending(games,key) : int(integ::offersNow(idsDe(games)));
+  };
+  if (!st.useNoticeCache) return count(0);
+  std::string identity;
+  for (const auto &game:games)
+    identity += game.id+"@"+std::to_string(game.manifestRevision)+"|";
+  auto add=[&](const std::string &p) { identity += panelcache::stamp(p)+"|"; };
+  add(integ::rutaLocalconfig());
+  add(integ::rutaConf());
+  add(integ::raizSteam()+"/appcache/appinfo.vdf");
+  for (int k=0;k<ownlist::kKinds;++k)
+    add(rutaConfigOdyssey(ownlist::about(ownlist::Kind(k)).file));
+  const auto revision=panelcache::tag(identity);
+  const auto path=panelcache::slot(pending ? "lines.count" : "offers.count");
+  const auto prefix=std::to_string(revision)+" ";
+  std::string bytes;
+  if (st.steamLibraryPending) {
+    if (panelcache::read(path,64,bytes,600) && bytes.compare(0,prefix.size(),prefix)==0) {
+      const auto value=bytes.substr(prefix.size());
+      if (!value.empty() && value.size()<=8 && value.find_first_not_of("0123456789")==std::string::npos)
+        return std::atoi(value.c_str());
+    }
+    st.steamChecksRequested=true;
+    return 0;
+  }
+  const int value=count(revision);
+  const std::string next=prefix+std::to_string(value);
+  if (!panelcache::read(path,64,bytes,600) || bytes!=next) panelcache::save(path,next);
+  return value;
+}
+
+static std::vector<SettingsNotice> settingsNotices(Hud::State &st, const std::vector<Juego> &juegos,
+                                                   const Actualizacion &act, bool gamesNoticeVisible) {
   std::vector<SettingsNotice> out;
   if (act.pendiente) out.push_back({idioma::trf("Versión nueva: {}", {act.remota}), S::Program, false});
   /* (3.0.40) the Odyssey (or another 3D monitor) used as a normal one: the way back to 3D is in Pantalla y 3D */
@@ -13451,8 +14820,8 @@ static std::vector<SettingsNotice> settingsNotices(const Hud::State &st, const s
   if (updates > 0)
     out.push_back({updates == 1 ? std::string(idioma::tr("Complementos: 1 actualización")) : idioma::trf("Complementos: {} actualizaciones", {std::to_string(updates)}),
                    S::Plugins, false});
-  if (!g_sobreVideo)
-    if (const int n = steamLinesPending(juegos); n > 0)
+  if (gamesNoticeVisible && !g_sobreVideo)
+    if (const int n = displayCount(st,juegos,true); n > 0)
       out.push_back({n == 1 ? std::string(idioma::tr("1 juego con la línea por escribir")) : idioma::trf("{} juegos con la línea por escribir", {std::to_string(n)}),
                      S::Games, false});
   (void)st;
@@ -13469,7 +14838,8 @@ static std::string sectionState(int s, const Hud::State &st, const Valores &v, c
       return t;
     }
     case S::Smoothness: {
-      const fgdefaults::Scope d = fgdefaults::of(false, fgScreenKey());
+      auto d = fgdefaults::of(false, fgScreenKey());
+      if (!fgdefaults::weftModel(d.model)) d = fgChoices().gameDefaults(d);
       std::string t = fgModelName(fgdefaults::effective(d.model), false) + " x" + (d.on ? std::to_string(d.multiplier) : std::string("0"));
       t += " · ";
       t += d.present == 2 ? std::string(idioma::tr("Justo a tiempo")) : std::string(d.present == 1 ? "Mailbox" : "FIFO");
@@ -13488,6 +14858,7 @@ static std::string sectionState(int s, const Hud::State &st, const Valores &v, c
       if (!v.rastreo) return idioma::tr("Apagado");
       return v.expAnticipacion > 0 ? idioma::trf("Sigue la cabeza · {} ms", {std::to_string(v.expAnticipacion)}) : std::string(idioma::tr("Sigue la cabeza"));
     case S::Games: {
+      if (st.catalogPending) return idioma::tr("Actualizando…");
       const integ::Estado ie = integ::cargar();
       int own = 0;
       for (const Juego &j : juegos) {
@@ -13572,7 +14943,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   fillTrace("start");
   settingsRowsAll(st, v, juegos, ids);
   fillTrace("all rows");
-  smokeRows(st, juegos, ids);
+  if (!st.dashboardChild || g_settingsSection == "smoke" || g_onlySection == S::Smoke) smokeRows(st, juegos, ids);
   fillTrace("smoke");
   g_settingsMarks.on = false;
   const size_t n = st.items.size();
@@ -13587,7 +14958,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     }
   }
   std::vector<Hud::ItemPanel> all(std::make_move_iterator(st.items.begin() + (long)base), std::make_move_iterator(st.items.end()));
-  std::vector<std::string> allIds(ids.begin() + (long)base, ids.end());
+  std::vector<std::string> allIds(std::make_move_iterator(ids.begin() + (long)base), std::make_move_iterator(ids.end()));
   st.items.resize(base);
   ids.resize(base);
   bool hasRows[S::kCount] = {};
@@ -13601,17 +14972,30 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   g_sectionsShown = 0;
   for (int sec : shown) g_sectionsShown |= 1u << sec;
   int open = g_onlySection >= 0 ? -1 : S::byKey(g_settingsSection);
+  if (!st.dashboardChild && open == S::Offload && !(g_sectionsShown & (1u << S::Offload))) open = -1;
   if (open < 0 && g_onlySection < 0) g_settingsSection.clear();
   /* (3.0.56) a section asked for (a tile, a notice, a first step, `SPATIALHUB_HUD_SETTINGS`): the Hud brings it to the top once laid out */
   if (open >= 0 && !g_settingsJump.empty()) st.settingsJump = g_settingsJump;
   g_settingsJump.clear();
   const Actualizacion act = estadoActualizacion();
   fillTrace("sections");
-  g_settingsNotices = settingsNotices(st, juegos, act);
+  // The pending-launch-lines notice is only shown on the settings overview.
+  g_settingsNotices = settingsNotices(st, juegos, act, open < 0 && g_onlySection < 0);
   fillTrace("notices");
   st.settingsSection = g_onlySection >= 0 ? std::string() : g_settingsSection;
   /* (3.0.40) on a 2D screen «Pantalla y 3D» is only «Pantalla» */
   auto sectionName = [&](int sec) { return std::string(idioma::tr(sec == S::Display && st.sin3D ? "Pantalla" : S::info(sec).name)); };
+  // A controller tile opens just its own rows, even when the desktop has
+  // pinned other sections. A missing device must not open the desktop grid.
+  const int only = st.dashboardChild && g_onlySection < 0 ? open : g_onlySection;
+  if (st.dashboardChild && (only < 0 || !(g_sectionsShown & (1u << only)))) {
+    Hud::ItemPanel note;
+    note.tipo = Hud::ItemPanel::Nota;
+    note.rotulo = idioma::tr("No aplica en este monitor");
+    st.items.push_back(std::move(note));
+    ids.push_back("");
+    return;
+  }
   if (open < 0 && g_onlySection < 0) {
     /* the home: the notices in one strip, then a tile per section */
     if (!g_settingsNotices.empty()) {
@@ -13626,11 +15010,11 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     firstStepsRows(st, v, juegos, ids);
     fillTrace("first steps");
     /* (3.1) how the tab row is chosen, said once over the tiles */
-    {
+    if (!st.controllerLayout) {
       Hud::ItemPanel hint;
       hint.tipo = Hud::ItemPanel::Nota;
       hint.rotulo = idioma::tr("Arrastra una categoría a la barra para fijarla. Lleva una pestaña arriba, abajo o a la izquierda para moverla, o suéltala en el contenido para quitarla. Arrastra el fondo para mover la barra principal.");
-      if (st.padTabShown) hint.rotulo += " " + std::string(idioma::tr("Con el mando, mantén A para tomarla, muévela con la cruceta, pulsa A para soltarla o B para cancelar."));
+      if (st.padTabShown) hint.rotulo += " " + pad::prompt(idioma::tr("Con el mando, mantén A para tomarla, muévela con la cruceta, pulsa A para soltarla o B para cancelar."), st.padFamily, st.padGuideBindings, st.padConfirmEast);
       st.items.push_back(std::move(hint));
       ids.push_back("");
     }
@@ -13639,12 +15023,16 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     /* (3.1) the list's categories first; those that open a page of their own (Efectos, neural rendering, Juegos e integraciones, and the hub's
        pages out of the row) in their own group below, under «Páginas propias», each with its corner saying so (Rodolfo: separate them, as
        they do not move the list) */
+    // Every desktop tile opens a page, so they share one grid and one look.
+    const bool oneGrid = st.marco && st.onDesktop && !st.controllerLayout;
     auto tileOf = [&](int sec) {
       Hud::ItemPanel t;
-      t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec, t.ownPage = !S::ownPage(sec);
+      t.tipo = Hud::ItemPanel::Mosaico, t.icon = sec, t.ownPage = !oneGrid && !S::ownPage(sec);
       /* (3.2.10) Efectos and neural rendering are dragged to the row too */
       t.pinKey = pinnedtabs::sectionTab(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos") : sec == S::Games ? std::string("integraciones") : std::string();
-      if (!pinnedtabs::pinnable(t.pinKey)) t.pinKey.clear();
+      // A category taken to the tab row lives there until it is brought back.
+      if (!t.pinKey.empty() && pinnedtabs::pinned(homePins, t.pinKey)) return;
+      if (st.controllerLayout || !pinnedtabs::pinnable(t.pinKey)) t.pinKey.clear();
       t.pin = pinState(t.pinKey);
       t.rotulo = sectionName(sec);
       t.nota = sectionState(sec, st, v, juegos, act);
@@ -13665,7 +15053,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     };
     for (int sec : shown)
       if (S::ownPage(sec)) tileOf(sec);
-    {
+    if (!oneGrid) {
       Hud::ItemPanel head;
       head.tipo = Hud::ItemPanel::Seccion, head.rotulo = idioma::tr("Páginas propias"), head.talCual = true;
       head.nota = idioma::tr("Abren su propia página, no un sitio de esta lista");
@@ -13673,19 +15061,20 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       ids.push_back("");
     }
     for (int sec : shown)
-      if (!S::ownPage(sec)) tileOf(sec);
+      if (!S::ownPage(sec) && sec != S::Effects && sec != S::Neural) tileOf(sec);
     /* (3.1) the hub's pages taken out of the row (Juegos, Fondos) are still here, as tiles to drag back onto it */
-    auto pageTile = [&](const char *key, int tab, const std::string &name) {
+    auto pageTile = [&](const char *key, int tab, const std::string &name, const std::string &note = {}) {
       if (pinnedtabs::pinned(homePins, key)) return;
       Hud::ItemPanel t;
-      t.tipo = Hud::ItemPanel::Mosaico, t.icon = 100 + tab, t.rotulo = name, t.ownPage = true;
-      if (pinnedtabs::pinnable(key)) t.pin = pinState(key), t.pinKey = key;   /* (3.2.10) Fondos is dragged to the row too */
-      if (!t.pinKey.empty()) t.nota = idioma::tr("Fuera de las pestañas");
+      t.tipo = Hud::ItemPanel::Mosaico, t.icon = 100 + tab, t.rotulo = name, t.ownPage = !oneGrid;
+      if (!st.controllerLayout && pinnedtabs::pinnable(key)) t.pin = pinState(key), t.pinKey = key;
+      t.nota = !note.empty() ? note : !t.pinKey.empty() ? std::string(idioma::tr("Fuera de las pestañas")) : std::string();
       st.items.push_back(std::move(t));
       ids.push_back(std::string("ajustes:tab:") + key);
     };
     pageTile("juegos", 1, idioma::tr("Juegos"));
-    if (st.pestanas.size() > 6 && !st.pestanas[6].empty()) pageTile("fondos", 6, idioma::tr("Fondos"));
+    // The controller's settings are a category like the others: here until its tile is taken to the row.
+    pageTile(panellayout::tabName(panellayout::kGamepadTab), panellayout::kGamepadTab, idioma::tr("Mando"), idioma::tr(v.mando ? "Encendido" : "Apagado"));
     fillTrace("tiles");
     return;
   }
@@ -13698,10 +15087,11 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       return;
     }
   }
-  /* (3.0.56) a tile opens one list with every section, one after another (Rodolfo: a page per section looked almost empty; the tiles and
-     the index are shortcuts into it): its heading (the index's stop: its icon, name, state and notices), its rows, and those marked
-     advanced folded at its end. Efectos, neural rendering and Juegos e integraciones have their own pages: a button to them. The notices
-     stay on each section's heading and its icon in the index */
+  // On the desktop each category is a page with all its rows in sight, also
+  // beside the library on an ultrawide display.
+  const bool page = st.marco && st.onDesktop && !st.controllerLayout &&
+                    !st.dashboardChild && !st.desdePastilla && !st.reportPage && only < 0 &&
+                    open >= 0 && S::ownPage(open) && (g_sectionsShown & (1u << open));
   const std::vector<std::string> pins = pinnedNow();
   auto pinOf = [](int sec) {   /* (3.1) the tab a section can be pinned as: its own; Efectos's and Juegos e integraciones' pages */
     return S::ownPage(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos") : sec == S::Games ? std::string("integraciones") : std::string();
@@ -13714,7 +15104,6 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
     Hud::ItemPanel head;
     head.tipo = Hud::ItemPanel::Seccion, head.talCual = true, head.icon = sec, head.letter = S::info(sec).key;
     head.rotulo = sectionName(sec);
-    head.nota = sectionState(sec, st, v, juegos, act);
     int count = 0;
     bool danger = false;
     for (const SettingsNotice &nt : g_settingsNotices)
@@ -13727,8 +15116,29 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
           break;
         }
     }
-    st.items.push_back(std::move(head));
-    ids.push_back(std::string("ajustes:seccion:") + S::info(sec).key);
+    if (page) {
+      // A category with its own tab stands alone, and the others offer
+      // only those still in Ajustes.
+      if (sec != open && (pinnedtabs::pinned(pins, pinOf(sec)) || pinnedtabs::pinned(pins, pinOf(open)))) return;
+      st.categoryIndex.push_back({head.letter,0,sec,head.rotulo,count ? (danger ? 2 : 1) : 0});
+      if (sec != open) return;
+      st.settingsHere = head.letter;
+    }
+    if (!st.dashboardChild) {
+      if (!count) head.nota = sectionState(sec, st, v, juegos, act);
+      st.items.push_back(std::move(head));
+      ids.push_back(std::string("ajustes:seccion:") + S::info(sec).key);
+    } else {
+      st.settingsHere = S::info(sec).key;
+      if (count > 0) {
+        head.tipo = Hud::ItemPanel::Nota;
+        head.rotulo = head.nota;
+        head.nota.clear();
+        head.letter.clear();
+        st.items.push_back(std::move(head));
+        ids.emplace_back();
+      }
+    }
     if (!S::ownPage(sec)) {
       Hud::ItemPanel b;
       b.tipo = Hud::ItemPanel::Boton, b.rotulo = idioma::tr("Se ajusta en su propia página"), b.valorTexto = idioma::tr("Abrir"), b.valor = true;
@@ -13736,10 +15146,12 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       ids.push_back(std::string("ajustes:abrir:") + S::info(sec).key);
       return;
     }
-    (void)asTab, (void)pinOf, (void)pins;   /* (3.1) a pinned category stays here with its rows: its tab is a shortcut to this place */
+    (void)asTab;
     std::vector<size_t> advanced;
     for (size_t k = 0; k < all.size(); k++) {
       if (of[k] < 0 || (of[k] & 0xFF) != sec) continue;
+      if (st.dashboardChild && all[k].tipo == Hud::ItemPanel::Seccion && !all[k].plegable &&
+          (all[k].rotulo == sectionName(sec) || (sec == S::Interface && all[k].rotulo == idioma::tr("INTERFAZ")))) continue;
       if (of[k] & kAdvanced) {
         advanced.push_back(k);
         continue;
@@ -13764,8 +15176,8 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
       ids.push_back(allIds[k]);
     }
   };
-  if (g_onlySection >= 0) {
-    emitSection(g_onlySection, true);
+  if (only >= 0) {
+    emitSection(only, true);
     fillTrace("section tab");
     return;
   }
@@ -13784,6 +15196,13 @@ static bool settingsOpenSection(int sec) {
   }
   if (sec == S::Neural && !neuralHere()) sec = S::Plugins;
   if (S::ownPage(sec)) {
+    // Pinned as a tab: it opens there, as Ajustes no longer lists it.
+    const std::string key = std::string("ajustes:") + S::info(sec).key;
+    if (pinnedtabs::pinned(pinnedNow(), key) && pinnedtabs::tabOf(key) >= 0) {
+      g_settingsJump.clear();
+      g_pestanaPedida = pinnedtabs::tabOf(key);
+      return true;
+    }
     g_settingsSection = S::info(sec).key;
     g_pestanaPedida = 3;   /* (3.0.44) from another tab too (the 3D one's pointer to the posture) */
     return true;
@@ -13839,7 +15258,7 @@ void unpinTab(int tab, std::string *aviso) {
     layout.remove(key);
     return true;
   }, aviso);
-  if (saved && aviso) *aviso = idioma::tr("Quitada de las pestañas: sigue en Ajustes");
+  if (saved && aviso) *aviso = idioma::tr("Quitada de las pestañas: vuelve a Ajustes");
 }
 bool pinTabAt(const std::string &keyAsSaved, int beforeTab, std::string *aviso, int band) {
   const std::string key = pinnedtabs::current(keyAsSaved);
@@ -13861,7 +15280,7 @@ bool pinTabAt(const std::string &keyAsSaved, int beforeTab, std::string *aviso, 
     layout.pins = std::move(pins);
     return true;
   }, aviso);
-  if (saved && aviso) *aviso = idioma::tr("Fijada como pestaña");
+  if (saved && aviso) *aviso = idioma::tr("Fijada como pestaña: sale de Ajustes hasta que la quites");
   return saved;
 }
 bool moveTabToBand(int tab, int side, int beforeTab) {
@@ -13884,14 +15303,7 @@ void movePinnedTab(int fromTab, int toTab) {
 static bool aplicarAjustes(const std::string &que, int sub, const std::vector<Juego> &juegos, std::string *aviso, bool *cerrar) {
   if (que.rfind("abrir:", 0) == 0) {
     const int sec = S::byKey(que.substr(6));
-    const std::string key = S::ownPage(sec) ? std::string("ajustes:") + S::info(sec).key : sec == S::Effects ? std::string("efectos")
-                                                                                     : sec == S::Games ? std::string("integraciones") : std::string();
-    /* (3.1) a section pinned as a tab: there, not in the list */
-    if (S::ownPage(sec) && pinnedtabs::pinned(pinnedNow(), key)) {
-      g_pestanaPedida = pinnedtabs::tabOf(key);
-      return true;
-    }
-    return settingsOpenAndJump(sec);
+    return settingsOpenAndJump(sec);   // A pinned section opens in its tab.
   }
   if (que.rfind("tab:", 0) == 0) {   /* (3.1) a page out of the row: to it */
     const std::string key = que.substr(4);
@@ -13946,6 +15358,7 @@ static hubpages::Registry<HubCtx> &hubPages() {
             [](HubCtx &c) { threeDRows(c.st, c.v, c.juegos, c.ids); }, ""});
     r.add(P{1, panellayout::tabName(1), title("Juegos"),
             [](const HubCtx &c) {
+              if (c.st.catalogPending) return std::string(idioma::tr("Actualizando…"));
               return c.juegos.size() == 1 ? std::string(idioma::tr("1 juego")) : idioma::trf("{} juegos", {std::to_string(c.juegos.size())});
             },
             nullptr, [](HubCtx &c) { gamesRows(c.st, c.v, c.juegos, c.ids); }, ""});
@@ -13953,6 +15366,7 @@ static hubpages::Registry<HubCtx> &hubPages() {
        upscaling en lugar de integraciones?») */
     r.add(P{2, panellayout::tabName(2), [](const HubCtx &) { return std::string(idioma::tr(g_sobreVideo ? "Reescalado" : "Integraciones")); },
             [](const HubCtx &c) {
+              if (c.st.catalogPending) return std::string(idioma::tr("Actualizando…"));
               const integ::Estado ie = integ::cargar();
               int conLoSuyo = 0;
               for (const Juego &j : c.juegos) {
@@ -13993,10 +15407,11 @@ static hubpages::Registry<HubCtx> &hubPages() {
             },
             [](const HubCtx &c) { return std::string(idioma::tr(wallpaperHere(c.st).on ? "Encendido" : "Apagado")); },
             [](const HubCtx &c) { return c.v.fondos && desktopCan(); }, [](HubCtx &c) { wallpaperRows(c.st, c.ids); }, ""});
-    /* 7: only after a controller opened or touched the panel; no note */
+    /* 7: Gamepad. One of Ajustes' tiles, and a tab once it is taken to the row; no note */
     r.add(P{panellayout::kGamepadTab, panellayout::tabName(panellayout::kGamepadTab),
-            [](const HubCtx &c) { return c.st.padTabShown ? std::string(idioma::tr("Mando")) : std::string(); }, nullptr, nullptr,
+            [](const HubCtx &) { return std::string(idioma::tr("Mando")); }, nullptr, nullptr,
             [](HubCtx &c) { gamepadRows(c.st, c.v, c.ids); }, ""});
+
     /* (3.1) each of Ajustes' own sections, as a tab when it is pinned (pinned_tabs.h): the same rows, alone, not a copy */
     for (int sec = 0; sec < S::kCount; sec++)
       if (S::ownPage(sec))
@@ -14009,7 +15424,7 @@ static hubpages::Registry<HubCtx> &hubPages() {
                   settingsRows(c.st, c.v, c.juegos, c.ids);
                   g_onlySection = -1;
                 }, ""});
-    /* (3.2.10) neural rendering pinned as a tab: Efectos opened on its neural page (llenarFilas routes it there) */
+    // The quick button uses the same installation check and target as the old Neural shortcut.
     r.add(P{pinnedtabs::kSectionTab + S::Neural, std::string("ajustes:neural"),
             [](const HubCtx &) { return neuralHere() ? std::string(idioma::tr("Renderizado neuronal")) : std::string(); }, nullptr, nullptr,
             [](HubCtx &c) { filasEfectos(c.st, c.ids, c.juegos); }, ""});
@@ -14019,13 +15434,12 @@ static hubpages::Registry<HubCtx> &hubPages() {
 }
 
 /* Use the complete membership for edits, including pins hidden on this monitor. Plugin numbers depend on discovery
-   order, so the file identifies a page by its plugin and page ID. The controller is independent of pin membership. */
+   order, so the file identifies a page by its plugin and page ID. */
 static std::vector<pinnedtabs::Tab> layoutTabs(const std::vector<std::string> &pins) {
   std::vector<pinnedtabs::Tab> tabs;
   for (const std::string &key : pins) tabs.push_back({pinnedtabs::tabOf(key), key});
   for (const auto &page : hubPages().pages())
     if (!page.plugin.empty()) tabs.push_back({page.tab, "plugin:" + page.key});
-  tabs.push_back({panellayout::kGamepadTab, panellayout::tabName(panellayout::kGamepadTab)});
   return tabs;
 }
 
@@ -14033,8 +15447,7 @@ static std::vector<pinnedtabs::Tab> layoutTabs(const std::vector<std::string> &p
 static plugins::Facts pluginFacts(const Hud::State &st) {
   plugins::Facts f;
   f.monitor3d = !st.sin3D;
-  const std::string desk = plugins::envOr("XDG_CURRENT_DESKTOP", "");
-  f.desktop = desk.find("KDE") != std::string::npos ? "kde" : desk.find("GNOME") != std::string::npos ? "gnome" : std::string();
+  f.desktop = plugins::desktopId();
   f.wayland = std::getenv("WAYLAND_DISPLAY") != nullptr;
   f.layer = plugins::layerWithEnv("ODYSSEYVK");
   f.nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
@@ -14057,7 +15470,8 @@ static void pluginPages(const Hud::State &st) {
       pg.title = [mod, k, page](const HubCtx &c) {
         ShpPlace place{};
         place.struct_size = sizeof place, place.monitor_3d = !c.st.sin3D, place.on_desktop = c.st.onDesktop;
-        place.over_video = g_sobreVideo, place.over_game = !g_juegoDelPanel.empty(), place.desktop = "", place.language = "", place.screen_key = "";
+        const auto desktop = plugins::desktopId();
+        place.over_video = g_sobreVideo, place.over_game = !g_juegoDelPanel.empty(), place.desktop = desktop.c_str(), place.language = "", place.screen_key = "";
         if ((page.flags & SHP_PAGE_DESKTOP_ONLY) && !c.st.onDesktop) return std::string();
         return pluginpanel::applies(*mod, k, place) ? std::string(pluginpanel::hostTr(mod, page.title)) : std::string();
       };
@@ -14124,7 +15538,8 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
     st.pestanasNota = hubPages().notes(ctx);   /* (2.8.0) each page's own (hubPages) */
     /* (v1.90) something was changed from Steam: the tab says so without hovering it */
     st.pestanasAviso.assign(st.pestanas.size(), false);
-    if (const size_t n = integ::offersNow(idsDe(juegos)); n > 0 && !g_sobreVideo) {
+    const size_t n = g_sobreVideo ? 0 : displayCount(st,juegos,false);
+    if (n > 0) {
       st.pestanasNota[2] = n == 1 ? std::string(idioma::tr("1 cambio en Steam")) : idioma::trf("{} cambios en Steam", {std::to_string(n)});
       st.pestanasAviso[2] = true;
     }
@@ -14262,6 +15677,17 @@ bool neuralModelsTick(bool onNeuralTab, std::string *notice) {
 }
 
 void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
+  st.virtualSurface = false;
+  st.unifiedGames = false;
+  st.categoryIndex.clear();
+  st.requestedCategory.clear();
+  st.libraryPoster.reset();
+  ++st.library.revision;
+  st.library.row = -1;
+  st.library.actions.clear();
+  if (st.pestanaInicio == panellayout::kDesktopHome) st.pestanaInicio = 1;
+  if (st.pestana == panellayout::kDesktopHome)
+    st.pestana = st.onDesktop ? 1 : 0;
   g_modelsShown = false;   /* (3.2) the rows of this fill say whether the neural card shows its models */
   if (st.pestana != 6) {
     libraryFiles.clear();
@@ -14269,6 +15695,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
   }
   st.edgeScroll = v.correrBorde;   /* (v1.76) */
   /* (v1.77) */
+  if (st.pestana != 1 && !st.halves) g_accountPage = -1;
   if (st.pestana != 2 && st.pestana != 1) g_integFromGames = false;
   pantallasAlPanel(st);   /* (v1.18) before anything: it may change the tab */
   g_lensSeen = std::any_of(st.pantallas.begin(), st.pantallas.end(), [](const auto &p) { return p.lens; });
@@ -14285,7 +15712,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
   g_modes = st.modes;   /* (v1.92) */
   {
     const std::string half = gamesHalf(st.monitorKey);
-    st.halves = st.pestana != panellayout::kGamepadTab && st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana && half != "pestana";
+    st.halves = !st.controllerLayout && !st.pad && !st.padPointer && st.pestana != panellayout::kGamepadTab && st.ultrawide && st.onDesktop && st.marco && !st.marcoVentana && half != "pestana";
     st.gamesRight = half == "derecha";
   }
   if (st.halves && st.pestana == 1)
@@ -14301,6 +15728,7 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
     idArrastre = ids[(size_t)st.arrastrando], fracArrastre = st.items[(size_t)st.arrastrando].frac;
   st.arrastrando = -1;
   llenarSinArrastre(st, v, juegos, ids);
+  if (!st.unifiedGames) st.library.close();
   st.games.clear(), st.gamesIds.clear();
   if (st.halves) {   /* Juegos' rows, as if its tab were open; behind the others, as the footer's checkbox is its own */
     std::vector<Hud::ItemPanel> others;
@@ -14321,6 +15749,13 @@ void llenar(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, 
     return layout.split() && (size_t(tab.id) >= st.pestanas.size() || st.pestanas[size_t(tab.id)].empty());
   }), available.end());
   layout.project(available, pinnedtabs::Side(st.tabsSide), st.ordenPestanas, st.topTabs, st.bottomTabs, st.leftTabs);
+  // A category with its own tab is that tab's page. The others lead back to the tiles.
+  st.categoryTab = false;
+  if (!st.categoryIndex.empty()) {
+    const int tab = pinnedtabs::kSectionTab + settingssections::byKey(st.settingsSection);
+    for (const auto *band : {&st.ordenPestanas, &st.topTabs, &st.bottomTabs, &st.leftTabs})
+      st.categoryTab |= std::find(band->begin(), band->end(), tab) != band->end();
+  }
   if (idArrastre.empty()) return;
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++)
     if (ids[k] == idArrastre && st.items[k].tipo == Hud::ItemPanel::Deslizador) {
@@ -14336,11 +15771,14 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
   static const char *kEnTesela[] = {"fps_juego", "rastreo", "idioma"};   /* (3.1) the depth's mode is a row again: no tile */   /* (3.0.44) the update's row is Programa's again */
   std::vector<Hud::ItemPanel> items;
   std::vector<std::string> nids;
+  items.reserve(st.items.size());
+  nids.reserve(ids.size());
   for (size_t k = 0; k < st.items.size() && k < ids.size(); k++) {
     bool fuera = false;
     for (const char *e : kEnTesela) fuera = fuera || ids[k] == e;
     fuera = fuera || (st.sin3D && ids[k] == "shaderhub_rendimiento");   /* (v1.18) on a 2D monitor it goes in its tile */
-    if (!fuera) items.push_back(st.items[k]), nids.push_back(ids[k]);
+    // The dashboard has no desktop toolbar. Keep those controls in their own category.
+    if (!fuera || st.dashboardChild) items.push_back(std::move(st.items[k])), nids.push_back(std::move(ids[k]));
   }
   /* the section labels without rows below (except the foldable ones, which folded have none) */
   st.items.clear(), ids.clear();
@@ -14348,7 +15786,7 @@ static void llenarSinArrastre(Hud::State &st, const Valores &v, const std::vecto
     const bool seccion = items[k].tipo == Hud::ItemPanel::Seccion && !items[k].plegable && items[k].letter.empty();   /* (3.0.56) a heading of Ajustes' list stays */
     const bool vacia = k + 1 >= items.size() || items[k + 1].tipo == Hud::ItemPanel::Seccion;
     if (seccion && vacia) continue;
-    st.items.push_back(items[k]), ids.push_back(nids[k]);
+    st.items.push_back(std::move(items[k])), ids.push_back(std::move(nids[k]));
   }
 }
 
@@ -14456,6 +15894,25 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return aplicarComplemento(acts->second[(size_t)sub] + ":" + who, aviso);
   }
   if (id.rfind("plugin:", 0) == 0) return aplicarComplemento(id.substr(7), aviso);
+  if (id == "guesthouse:tabs") {
+    if ((sub != 0 && sub != 1) || !stores::installed(stores::kGuesthouse)) return false;
+    windowsSupport = sub == 1;
+    return true;
+  }
+  if (id == "guesthouse:setup") {
+    if (archiveRunning() || !soltado) return false;
+    const std::string wizard = versiones::prefijo() + "/bin/spatialhub-windows.pyz";
+    const char *args[] = {"python3", "-I", wizard.c_str(), nullptr};
+    pid_t child = -1;
+    if (::access(wizard.c_str(), R_OK) || ::posix_spawnp(&child, args[0], nullptr, nullptr, (char *const *)args, environ)) {
+      if (aviso) *aviso = idioma::tr("No se pudo abrir el asistente. Comprueba Python 3 y PySide6.");
+      return false;
+    }
+    archivePid = child;
+    archiveAction = "guesthouse";
+    return true;
+  }
+  if (id.rfind("archive:", 0) == 0) return startArchive(id.substr(8), aviso);
   if (id.rfind("informe:", 0) == 0) return aplicarInforme(id.substr(8), aviso);   /* (v1.18) the bug report */
   if (id.rfind("ajustes:", 0) == 0) return aplicarAjustes(id.substr(8), sub, juegos, aviso, cerrar);   /* (3.0.30) Ajustes' tiles */
   /* (3.0.44) the posture and the calibration: the panel runs them (takeHeadCalibration) */
@@ -14520,6 +15977,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return true;
   }
   if (id.rfind("fg:", 0) == 0) return aplicarFg(id.substr(3), sub, aviso);   /* (v1.18) the FG tab */
+  if (id == "fgdef:videos:limit" && sub == 0) return aplicarFg("video_activo", 0, aviso);
   if (id.rfind("fgdef:", 0) == 0) return aplicarFgPorDefecto(id.substr(6), sub, juegos, aviso);   /* (3.0.12) the defaults */
   if (id.rfind("fgw:", 0) == 0) return aplicarFgJuego(id.substr(4), sub, juegos, aviso);   /* (3.0.12) a game's model and Weft's rows */
   if (id.rfind("fgj:", 0) == 0) {   /* (v1.18) a game's MAKO profile, from its Integraciones: «fgj:what:exe» */
@@ -14527,6 +15985,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (dos == std::string::npos) return false;
     /* (v1.25) with gamescope MAKO's frame generation does work (the upscaling does not): with it on that game's line
        carries ENABLE_MAKO (integ::paraLinea), so it has to be brought up to date */
+    if (integ::effectsViewerOnly(integ::cargar(), appidOfExe(id.substr(dos + 1)))) return false;
     const bool hecho = aplicarPerfilMako(id.substr(dos + 1), id.substr(4, dos - 4), sub, aviso);
     if (hecho && (id.substr(4, dos - 4) == "puesta" || id.substr(4, dos - 4) == "multiplicador")) integ::aplicar(idsDe(juegos), true);
     return hecho;
@@ -14575,14 +16034,18 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     }
     return false;
   }
-  if (id == "stores:view") {   /* (1.98) a store's icon next to Juegos' title: only its games, or all of them again */
-    /* the icons go in the stores' order, those that have games (as llenarFilas puts them) */
+  if (id == "stores:back") {
+    g_accountPage = -1;
+    return true;
+  }
+  if (id == "stores:view") {
+    const auto counts = installedCounts(juegos);
     std::vector<int> order;
-    for (int t = 0; t < stores::kCount; t++)
-      if (std::any_of(juegos.begin(), juegos.end(), [t](const Juego &j) { return j.store == t; }) || (t >= stores::kEpic && stores::installed(t)))
-        order.push_back(t);
-    if (sub < 0 || sub >= (int)order.size()) return false;
-    const int t = order[(size_t)sub];
+    for (int t=0; t<stores::kCount; ++t)
+      if (counts[t]) order.push_back(t);
+    if (sub < 0 || sub > int(order.size())) return false;
+    const int t = sub == int(order.size()) ? -1 : order[size_t(sub)];
+    g_accountPage = -1;
     g_storeView = g_storeView == t ? -1 : t;
     if (aviso) *aviso = g_storeView < 0 ? std::string(idioma::tr("todos los juegos, de todas las tiendas")) : idioma::trf("solo los juegos de {}", {stores::info(t).name});
     return true;
@@ -14608,23 +16071,31 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     g_seeHidden = !g_seeHidden;
     return true;
   }
+  if (id.rfind("juego:guesthouse:", 0) == 0 && (sub == 3 || sub == 6)) return false;
   if (id.rfind("juego:", 0) == 0 && sub == 6) {   /* the effects shield */
     const std::string app = id.substr(6);
     if (!isGameEffectTarget(app)) return false;
+    if (integ::effectsViewerOnly({}, app)) {
+      if (aviso) *aviso = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
+      return false;
+    }
     const bool on = integ::effectsViewerOnly(integ::cargar(), app);
     const std::string before = g_integJuego;
     g_integJuego = app;
     const bool changed = cambiarIntegracion(integ::kEffectsViewerOnlyKey, on ? "0" : "1", juegos, aviso);
+    if (changed && !on && aviso) *aviso = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
     g_integJuego = before;
     return changed;
   }
   if (id.rfind("juego:", 0) == 0 && sub >= 4) {   /* 4 the eye, 5 the star */
-    if (sub > 5) return false;
+    const bool removeOnly = sub == desktophome::RemoveFavourite;
+    if (sub > 5 && !removeOnly) return false;
     const Valores now = leer();
     std::vector<std::string> list = sub == 4 ? now.juegosOcultos : now.juegosFavoritos;
     const std::string app = id.substr(6);
     const auto at = std::find(list.begin(), list.end(), app);
     const bool add = at == list.end();
+    if (removeOnly && add) return true;  // Already removed elsewhere. Refresh without toggling it back.
     if (add) list.push_back(app);
     else list.erase(at);
     std::string all, err;
@@ -14654,7 +16125,10 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     const YoutubeFrames now = youtubeFrames(ajuste::leerServeConf());
     const int mult = sub == 0 ? now.mult : std::clamp(sub + 1, 2, fgpacing::kWeftMost);
     const bool on = sub == 0 ? !now.on : true;
-    if (!fija(videoprofile::kFramesLast, std::to_string(mult)) || !fija(id, on ? std::to_string(mult) : "0")) return false;
+    if (!fgmenu::editVideoPower(true, on, mult, &e)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
+      return false;
+    }
     if (aviso) *aviso = on ? idioma::trf("Generación x{}", {std::to_string(mult)}) : std::string(idioma::tr("Generación apagada"));
     return true;
   }
@@ -14662,18 +16136,38 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     return sub >= 0 && static_cast<size_t>(sub) < youtubeValues->size() && fija(id, (*youtubeValues)[sub]);
   if (id.rfind("reesc:", 0) == 0) return aplicarReescalado(id.substr(6), sub, frac, aviso);   /* (v1.18) the videos' upscaling */
   if (id.rfind("efx:nf:", 0) == 0) return aplicarNeural(id.substr(7), sub, frac, soltado, aviso);   /* (2.6.22) Neural Forge's settings */
-  if (id.rfind("efx:donde:", 0) == 0) {   /* (2.6.20) where a game's effects run: its launch line, as in Integraciones */
+  if (id.rfind("offload_fx:", 0) == 0) {
+    auto profile = efectos::cargar({});
+    const std::string name = id.substr(std::strlen("offload_fx:"));
+    const auto *effect = profile.buscar(name);
+    if (!effect || !effect->activo || !setEffectRoute(profile, {}, name, sub, aviso)) return false;
+    if (!efectos::guardar({}, profile, &e)) {
+      if (aviso) *aviso = idioma::trf("no se pudo guardar: {}", {e});
+      return false;
+    }
+    if (aviso) *aviso = idioma::tr("Se aplica al volver a abrir el juego");
+    return true;
+  }
+  if (id == "offload_game_effects" || id.rfind("efx:donde:", 0) == 0) {
     if (sub != 0 && sub != 1) return false;
-    const std::string app = id.substr(10);
-    if (sub == 1 && integ::effectsViewerOnly(integ::cargar(), app)) {
+    const std::string app = id == "offload_game_effects" ? std::string() : id.substr(10);
+    const auto state = integ::cargar();
+    if (sub == 1 && integ::effectsViewerOnly(state, app)) {
       if (aviso) *aviso = idioma::tr("El escudo de la portada deja los efectos en el visor.");
+      return false;
+    }
+    auto current = integ::efectivo(state, app);
+    if ((current["efectos_juego"] == "1") == (sub == 1)) return false;
+    current["efectos_juego"] = "1";
+    if (sub == 1 && integ::effectsOf(current).layer == launchdecision::EffectsLayer::None) {
+      if (aviso) *aviso = idioma::tr("Hace falta vkDaedalus o vkBasalt instalado.");
       return false;
     }
     const std::string before = g_integJuego;
     g_integJuego = app;
-    cambiarIntegracion("efectos_juego", sub == 1 ? "1" : "0", juegos, aviso);
+    const bool changed = cambiarIntegracion("efectos_juego", sub == 1 ? "1" : "0", juegos, aviso);
     g_integJuego = before;
-    return true;
+    return changed;
   }
   if (id.rfind("efx:", 0) == 0) return aplicarEfectos(id.substr(4), sub, frac, aviso);
   if (id.rfind("juego:", 0) == 0 && sub == 2) {
@@ -14937,7 +16431,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       int found = -1;
       for (int k = 0; k < offload::kStages; k++)
         if (word == offload::stageWord(k)) found = k;
-      if (found < 0 || sub < 0 || sub > 2) return false;
+      if (found < 0 || found == offload::kEffects || sub < 0 || sub > 2) return false;
       stage = (offload::Stage)found, w = (offload::Where)sub;
     }
     if (!o.second && w == offload::kOther) return false;   /* left from before: only away from it */
@@ -15014,6 +16508,16 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     idioma::poner(sub);
     avisarVisor({}, {{"idioma", idioma::codigo(sub)}});
     if (aviso) *aviso = std::string(idioma::tr("Idioma")) + ": " + idioma::nombre(sub) + " · " + idioma::tr("el idioma cambia al momento");
+    return true;
+  }
+  if (id == "startup_mode") {
+    if (sub < 0 || sub > static_cast<int>(consolestart::Mode::Remember)) return false;
+    const auto save = [&](const char *value) { return fija(id, value); };
+    if (!consolestart::setMode(static_cast<consolestart::Mode>(sub), rutaProgramaPrincipal(), save)) {
+      if (aviso && e.empty()) *aviso = idioma::tr("No se pudo guardar");
+      return false;
+    }
+    if (aviso) *aviso = idioma::tr("Se aplica al volver a iniciar sesión si el servicio de SpatialHub arranca automáticamente.");
     return true;
   }
   if (id == "actualizaciones") {
@@ -15179,6 +16683,18 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
                                                      : std::string(idioma::tr("no se pudo cerrar Steam: ciérralo tú y se aplica solo"));
     return true;
   }
+  if (id == "vm_pad") {   /* (3.6.2) vm-device-bridge's own file: it notices the change within a second */
+    if (sub < 0 || sub > 2) return false;
+    std::string error;
+    if (!vmbridge::writeMode(sub == 1 ? vmbridge::Mode::kAlways : sub == 2 ? vmbridge::Mode::kOff : vmbridge::Mode::kAuto, &error)) {
+      std::fprintf(stderr, "[vm-pad] %s\n", error.c_str());
+      return false;
+    }
+    if (aviso)
+      *aviso = idioma::tr(sub == 0 ? "los mandos pasan a Windows con su ventana al frente" :
+                          sub == 1 ? "los mandos van a Windows siempre que esté lista" : "los mandos ya no pasan a Windows");
+    return true;
+  }
   if (id == "mando_confirmar") {
     if (sub < 0 || sub > 1 || !fija("mando_confirmar", sub == 1 ? "derecha" : "abajo")) return false;
     if (aviso) *aviso = idioma::tr(sub == 1 ? "B elige y A vuelve atrás" : "A elige y B vuelve atrás");
@@ -15190,6 +16706,7 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
     if (aviso) *aviso = idioma::tr(on ? "sin el pulso del menú del mando" : "el pulso del menú del mando sale en los tres próximos juegos");
     return true;
   }
+  if (id == "game_intro") return fija("game_intro", v.gameIntro ? "no" : "si");
   if (id == "animaciones") {
     if (!fija("animaciones", v.animaciones ? "no" : "si")) return false;
     if (aviso) *aviso = idioma::tr(v.animaciones ? "la interfaz, sin animaciones" : "la interfaz, con animaciones");
@@ -15316,6 +16833,12 @@ bool aplicar(const std::string &id, int sub, float frac, bool soltado, const std
       return true;
     }
     if (sub != 0) return false;   /* (v1.75) only the cover itself starts the game: an icon that is not known here does nothing */
+    // A previously opened dashboard or a shortcut may have stale state.
+    const auto hub = ajuste::leerEstadoHub();
+    if (!g_juegoDelPanel.empty() || libraryfocus::gameRunning(hub)) {
+      if (aviso) *aviso = idioma::tr("Volver al juego");
+      return false;
+    }
     /* (1.98) a game of an account that is not installed: installing it (or stopping it), with two clicks: it can be many gigabytes */
     if (accounts::ofId(ap) >= 0) {
       std::string title = ap;

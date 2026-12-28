@@ -1,7 +1,7 @@
 /* prueba_red.cpp — checks the DepthNet class alone: builds a simple scene (a ball in front of a wall) and writes the
    picture and the depth map as PPM to look at them.
    g++ -O2 -DHAVE_ORT -Isrc -I/usr/include/onnxruntime tools/prueba_red.cpp src/depth.cpp \
-       -lonnxruntime -ldl -o /tmp/red  &&  /tmp/red /tmp/escena.ppm /tmp/profundidad.pgm       */
+       -ldl -o /tmp/red  &&  /tmp/red /tmp/escena.ppm /tmp/profundidad.pgm       (3.6.28: the library is opened at run time) */
 #include "depth.h"
 
 #include <cmath>

@@ -11,7 +11,15 @@ namespace padlauncher {
 
 /* (3.0.42) Overview, Screenshot and PlayPause fill the slots the desktop and a 2D video left empty (KDE's own global shortcuts) */
 enum class Action { None, Hub, Pill, Effects, Desktop, Debug, Steam, Exclude3D, VideoFormat, FrameGen, Fps, WindowPlacement, Overview, Screenshot,
-                    PlayPause, RecenterFace };
+                    PlayPause, RecenterFace, VmGuide,
+                    Resume, Play, Library, Display, Settings, Controller, Integrations, Background, Plugins, Smooth,
+                    Offload, Neural, Camera, Interface, Program, Smoke, Upscaling, Console, ExitConsole, SteamStore, BigPicture, SteamFriends, Stores, Filter, Accounts, Account, MoveHub, Count };
+
+// The desktop and games start on the wheel. Explicit Console requests
+// and video playback keep their own direct entry points.
+inline bool wheelFirst(bool game, bool media, bool console) {
+  return !console && (game || !media);
+}
 
 enum class SteamExit { Wait, Leave, Toggle };
 
@@ -33,7 +41,7 @@ inline constexpr Entry entries[] = {{Action::Hub, 0, -1}, {Action::Pill, diagona
     {Action::Exclude3D, -diagonal, -diagonal}, {Action::Fps, -diagonal, -diagonal}, {Action::FrameGen, diagonal, diagonal},
     {Action::Desktop, 0, 1}, {Action::Debug, -diagonal, diagonal}, {Action::Steam, -1, 0}, {Action::VideoFormat, -1, 0},
     {Action::WindowPlacement, -1, 0}, {Action::Overview, diagonal, -diagonal}, {Action::Screenshot, diagonal, diagonal},
-    {Action::PlayPause, -1, 0}, {Action::RecenterFace, -1, 0}};
+    {Action::PlayPause, -1, 0}, {Action::RecenterFace, -1, 0}, {Action::VmGuide, -1, 0}};
 
 // How near the stick is to a button, from 0 to 1: full when it points straight at it and pushed out, nothing from the next
 // button's direction (45 degrees away) or with the stick at rest.
@@ -136,6 +144,7 @@ struct State {
   bool frameGenAvailable = false, fpsOn = false, placementAvailable = false;
   bool game = false, recenterDot = false, recenterDone = false;
   bool kdeShortcuts = false;   /* (3.0.42) KDE's global shortcuts can be run (kde_shortcuts.h) */
+  bool vmGuide = false;        /* (3.6.2) the game in front is a Windows VM whose pads go through vm-device-bridge: Windows' Xbox button */
   // The stick that aims (the left one) as read, for the dot that follows it and the glow of the buttons it nears.
   float stickX = 0.0f, stickY = 0.0f;
   // Where it sits (see Position), and whether the arrows that say it can be moved are up.
@@ -155,15 +164,17 @@ struct State {
     if (a == Action::WindowPlacement) return !media && !steam && placementAvailable;
     if (a == Action::Overview || a == Action::Screenshot) return !media && kdeShortcuts;
     if (a == Action::RecenterFace) return game;
+    if (a == Action::VmGuide) return game && vmGuide && !steam;
     if (a == Action::PlayPause) return !game && media && kdeShortcuts && !steam && !videoFormatAvailable;
     return a == Action::Steam ? steam : a == Action::Pill ? media : true;
   }
 
   Entry positionOf(Entry entry) const {
-    // Steam and recenter share the left sector when both shortcuts are available.
-    if (game && steam && (entry.action == Action::Steam || entry.action == Action::RecenterFace)) {
+    // Steam (or Windows' Xbox button over a VM) and recenter share the left sector when both shortcuts are available.
+    const bool shared = steam || vmGuide;
+    if (game && shared && (entry.action == Action::Steam || entry.action == Action::VmGuide || entry.action == Action::RecenterFace)) {
       entry.x = -0.965926f;
-      entry.y = entry.action == Action::Steam ? -0.258819f : 0.258819f;
+      entry.y = entry.action == Action::RecenterFace ? 0.258819f : -0.258819f;
     }
     return entry;
   }

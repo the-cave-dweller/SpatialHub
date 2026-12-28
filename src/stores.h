@@ -33,7 +33,7 @@
 namespace stores {
 
 /* (1.98) Epic, GOG and Amazon with the user's own account (accounts.h), after the launchers that are read */
-enum { kSteam = 0, kHeroic, kLutris, kFaugus, kEpic, kGog, kAmazon, kCount };
+enum { kSteam = 0, kHeroic, kLutris, kFaugus, kEpic, kGog, kAmazon, kGuesthouse, kCount };
 struct Info {
   const char *key;    /* "steam", "heroic"...: the beginning of its games' ids, and what serve.conf keeps */
   const char *name;   /* «Heroic»: a name, it is not translated */
@@ -49,6 +49,8 @@ std::string gameIdOfProcess(long pid);
 
 /* its program or its data are on the computer */
 bool installed(int store);
+// The Steam library can exist on disk without a working client.
+bool steamFlatpakInstalled();
 /* its window is open: what is written in its files waits until it closes (Steam: integ::steamAbierto) */
 bool isOpen(int store);
 /* the store's icon from the desktop's icon theme, a PNG ("" if there is none) */
@@ -64,7 +66,14 @@ struct Game {
   bool installed = true;   /* Epic, GOG and Amazon list the whole library: what is not installed goes in grey in its store's view */
 };
 /* the installed games of Heroic, Lutris and Faugus, and the whole library of Epic, GOG and Amazon (Steam's: prefs::juegosSteam) */
-std::vector<Game> games();
+// App Windows are launchers only. Recipe writers must exclude them.
+std::vector<Game> games(bool includeGuesthouse = true);
+// Read-only catalogue entries for the on-demand desktop library. Never feed
+// these into launch routing, process matching or recipe writing.
+std::vector<Game> availableGames();
+std::vector<std::string> clientCommand(int store);
+bool openClient(int store);
+std::string libraryRevision();
 
 /* Starts it through its store. On success, err may carry a routing warning. */
 bool launch(const std::string &id, std::string *err = nullptr);

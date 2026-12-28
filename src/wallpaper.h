@@ -29,6 +29,11 @@ namespace wallpaper {
 
 // Owning this session-bus name suspends animated backgrounds across all outputs.
 inline constexpr char kGameActivity[] = "org.spatialhub.GameActive";
+// A video wallpaper belongs to Full 3D. Only foreground viewers and visible
+// games own the display budget. A viewer may return to Full 3D with the same PID.
+inline constexpr bool pauseBackgrounds(bool visibleGame, bool viewerRunning, bool full3d, bool forcedDesktop) {
+  return visibleGame || (viewerRunning && !full3d && !forcedDesktop);
+}
 inline std::string saverActivityName(const std::string &connector) {
   if (connector.empty()) return {};
   constexpr char hex[] = "0123456789abcdef";

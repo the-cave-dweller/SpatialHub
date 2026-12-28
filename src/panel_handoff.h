@@ -30,13 +30,13 @@ private:
 
 inline constexpr const char *kChannel = "ODYSSEYVK_PANEL_HANDOFF_FD";
 
-inline int inheritedChannel() {
-  const char *value = std::getenv(kChannel);
+inline int inheritedChannel(const char *name = kChannel) {
+  const char *value = std::getenv(name);
   if (!value) return -1;
   char *end = nullptr;
   const long fd = std::strtol(value, &end, 10);
   const bool valid = !*end && fd >= 3 && fd <= std::numeric_limits<int>::max();
-  ::unsetenv(kChannel);
+  ::unsetenv(name);
   if (!valid) return -1;
   const int handle = static_cast<int>(fd);
   if (::fcntl(handle, F_SETFD, FD_CLOEXEC) < 0) return -1;

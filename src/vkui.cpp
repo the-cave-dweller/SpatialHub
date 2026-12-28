@@ -1,6 +1,9 @@
 /* vkui.cpp — atlas (fonts + masks), interface layout and mouse handling. */
 #include "attract.h"   /* (3.1) the covers' wait range */
 #include "vkui.h"
+#include "desktop_home.h"
+#include "forge_presence.h"
+#include "video_fps.h"
 #include "wheel_pulse.h"   /* (3.0.14) */
 #include "cursor3d.h"   /* (2.0) the hub cursor's outline, for its picture in Ajustes */
 #include "edge_scroll.h"
@@ -16,7 +19,12 @@
 #include "depth_memory.h"
 #include "edge_menu.h"
 #include "fg_pacing.h"
+#include "fg_menu.h"
 #include "pad_focus.h"
+#include "pad_cover.h"
+#include "pad_panel.h"
+#include "pad_symbols.h"
+#include "pad_order.h"
 #include "oem.h"
 #include "reach.h"
 #include "relief_presets.h"
@@ -308,18 +316,16 @@ bool textImage(const std::vector<TextLine> &, float, std::vector<uint8_t> &, int
 #endif
 
 bool Hud::buildAtlas(std::string *err) {
-  /* with Chinese or Japanese ~300 more letters of 26 px go in: the atlas grows to double height */
+  // Leave room for both Barlow weights after the localized glyphs and HUD masks.
   const int lengua = idioma::actual();
-  /* (v1.16) double height: Barlow goes in with its two weights (MEASURED: DejaVu's latin-1 and the masks filled up to 313
-     of 512; with Russian 340, with Japanese 582 of
-     1024) */
   aw_ = 1024;
-  ah_ = idioma::esCjk(lengua) ? 1536 : 1024;
+  ah_ = lengua == idioma::ZH ? 1792 : idioma::esCjk(lengua) ? 1536 : 1024;
   extra_.clear();
   for (Glyph &g : glyphs_) g = Glyph{};
   for (auto &tabla : glyphsB_)
     for (Glyph &g : tabla) g = Glyph{};
   hayBarlow_ = false;
+  categoryHintWidth_ = -1;
   hasText_ = false;
   atlas_.assign((size_t)aw_ * (size_t)ah_, 0);
   shelfX_ = 1;
@@ -436,8 +442,32 @@ bool Hud::buildAtlas(std::string *err) {
         anillo[p] = cubre(std::fabs(rc - 27.0f) - 2.6f);
         hueco[p] = cubre(32.0f - rc);
       }
+    // Keep the four geometric marks independent of the language font.
+    constexpr int side = 32;
+    std::vector<uint8_t> shape(side * side);
+    for (int mark = 0; mark < 4; ++mark) {
+      for (int j = 0; j < side; ++j) for (int i = 0; i < side; ++i) {
+        const float x = i + .5f, y = j + .5f;
+        float edge;
+        if (mark == 0) edge = std::min(distSegmento(x,y,6,6,26,26), distSegmento(x,y,6,26,26,6));
+        else if (mark == 1) edge = std::fabs(std::hypot(x-16.f,y-16.f)-12.5f);
+        else if (mark == 2) edge = std::fabs(std::max(std::fabs(x-16.f),std::fabs(y-16.f))-10.5f);
+        else edge = std::min({distSegmento(x,y,16,4,3,27), distSegmento(x,y,3,27,29,27), distSegmento(x,y,29,27,16,4)});
+        shape[j * side + i] = cubre(edge - (mark == 0 ? 2.1f : 1.85f));
+      }
+      cupo = subir(side, side, shape, &padShapes_[mark]) && cupo;
+    }
     cupo = subir(n, n, cerrar, &icoCerrar_) && cupo;
     cupo = subir(n, n, flecha, &icoFlecha_) && cupo;
+    // Two curved arrows distinguish a library refresh from a software update.
+    for (int j=0; j<n; ++j) for (int i=0; i<n; ++i) {
+      float x = i+.5f, y = j+.5f;
+      if (y > 32.f) { x = 64.f-x; y = 64.f-y; }
+      const float arc = std::fabs(std::hypot(x-32.f,y-32.f)-21.f);
+      const float arrow = std::min(distSegmento(x,y,39,26,53,26),distSegmento(x,y,53,26,53,12));
+      flecha[j*n+i] = cubre(std::min(y<26.f ? arc : 20.f,arrow)-3.f);
+    }
+    cupo = subir(n, n, flecha, &icoSync_) && cupo;
     cupo = subir(n, n, palomita, &icoPalomita_) && cupo;
     cupo = subir(n, n, anillo, &icoAnillo_) && cupo;
     cupo = subir(n, n, hueco, &hueco_) && cupo;
@@ -1057,7 +1087,7 @@ bool Hud::buildAtlas(std::string *err) {
       if (cargar(cp, glyphs_[cp]) < 0) { okAll = false; break; }   /* atlas full */
     }
     /* outside the latin-1 range: the signs that come out most in video titles */
-    for (unsigned cp : {0x2014u, 0x2013u, 0x2026u, 0x2018u, 0x2019u, 0x201Cu, 0x201Du, 0x20ACu, 0x00A9u, 0x2122u, 0x21BAu}) {
+    for (unsigned cp : {0x2014u, 0x2013u, 0x2026u, 0x2018u, 0x2019u, 0x201Cu, 0x201Du, 0x20ACu, 0x00A9u, 0x2122u, 0x21BAu, 0x25CBu, 0x25A1u, 0x25B3u}) {
       Glyph gl;
       if (cargar(cp, gl) != 0) continue;
       extra_.emplace_back(cp, gl);
@@ -1142,6 +1172,23 @@ bool Hud::buildAtlas(std::string *err) {
     if (lib) FT_Done_FreeType(lib);
   }
 #endif
+  // Add the desktop glyph after the font shelves. A new shelf before the
+  // landscape masks would push the second Barlow weight out of a 1024px atlas.
+  {
+    auto house = [](float x, float y) {
+      x = 32 + std::abs(x - 32);
+      float d = distSegmento(x, y, 32, 10, 56, 31);
+      d = std::min(d, distSegmento(x, y, 50, 26, 50, 53));
+      d = std::min(d, distSegmento(x, y, 50, 53, 39, 53));
+      d = std::min(d, distSegmento(x, y, 39, 53, 39, 35));
+      return std::min(d, distSegmento(x, y, 39, 35, 32, 35)) - 2.3f;
+    };
+    std::vector<uint8_t> mask(64 * 64);
+    for (int y = 0; y < 64; ++y)
+      for (int x = 0; x < 64; ++x)
+        mask[y * 64 + x] = cubre(house(x + .5f, y + .5f));
+    if (!subir(64, 64, mask, &icoHome_)) icoHome_ = icoLogo_;
+  }
   if (!hasText_)
     std::fprintf(stderr, "[aviso] sin fuentes (FreeType o los tipos del sistema no están): la interfaz "
                          "se dibuja sin etiquetas\n");
@@ -1422,6 +1469,11 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     const float ux = cY, uy = sY * sX, uz = -sY * cX, vy = cX, vz = sX, nx = sY, ny = -cY * sX, nz = cY * cX;
     const float D = 2.4f * std::max(cw, ch);
     const bool conImagen = im.px && im.w > 0 && im.h > 0;
+    // A backdrop keeps its crop and its shade while a sweep crosses it,
+    // exactly as the flat painter below frames it.
+    const bool cover = im.coverShade > 0 && conImagen;
+    const float uScale = cover ? std::min(1.f, cw*im.h/(ch*im.w)) : 1.f;
+    const float vScale = cover ? std::min(1.f, ch*im.w/(cw*im.h)) : 1.f;
     for (int py = std::max(py0, banda0); py < std::min(py1, banda1); py++) {
       const float Y = (float)py + 0.5f + oy - ccy;
       float *d = acum.data() + ((size_t)py * (size_t)ancho + (size_t)px0) * 4u;
@@ -1453,13 +1505,18 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
         if (a <= 0.0f) continue;
         float col[3] = {im.color[0], im.color[1], im.color[2]};
         if (conImagen) {
-          const float fx = std::max(0.0f, std::min((float)im.w - 1.001f, x / cw * (float)im.w - 0.5f));
-          const float fy = std::max(0.0f, std::min((float)im.h - 1.001f, y / ch * (float)im.h - 0.5f));
+          const float fx = std::max(0.0f, std::min((float)im.w - 1.001f, (x / cw * uScale + .5f * (1 - uScale)) * (float)im.w - 0.5f));
+          const float fy = std::max(0.0f, std::min((float)im.h - 1.001f, (y / ch * vScale + .35f * (1 - vScale)) * (float)im.h - 0.5f));
           const int ix = (int)fx, iy = (int)fy;
           const float tx = fx - (float)ix, ty = fy - (float)iy;
           const uint8_t *p00 = im.px + ((size_t)iy * im.w + ix) * 4u, *p10 = p00 + 4, *p01 = p00 + (size_t)im.w * 4u, *p11 = p01 + 4;
           for (int c = 0; c < 3; c++)
             col[c] = ((p00[c] * (1 - tx) + p10[c] * tx) * (1 - ty) + (p01[c] * (1 - tx) + p11[c] * tx) * ty) / 255.0f;
+          if (cover) {
+            const float fade = std::clamp((ch - y) / (im.coverShade * sc_), 0.f, 1.f);
+            const float visibility = .04f + .96f * fade * fade * (3.f - 2.f * fade);
+            for (int c = 0; c < 3; ++c) col[c] = col[c] * visibility + (.017f + .018f * c) * (1 - visibility);
+          }
         }
         if (im.gris) {
           const float l = (0.299f * col[0] + 0.587f * col[1] + 0.114f * col[2]) * 0.5f;
@@ -1472,6 +1529,12 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
           const float luz = im.brillo * g * g;
           for (int c = 0; c < 3; c++) col[c] = std::min(1.0f, col[c] + luz * (1.0f - col[c] * 0.5f));
         }
+        if (im.sheen.strength > 0) {
+          // Use the projected artwork's own coordinates, before coverage
+          // and opacity. Bright details retain contrast across the band.
+          const float light = im.sheen.light(x / cw, y / ch);
+          for (float &channel : col) channel += (1 - channel) * light;
+        }
         for (int c = 0; c < 3; c++) d[c] = col[c] * a + d[c] * (1.0f - a);
         d[3] = a + d[3] * (1.0f - a);
       }
@@ -1479,7 +1542,7 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
   };
   /* a cover, with its corners rounded on its own */
   auto pintaImagen = [&](const ImagenCpu &im, int banda0, int banda1) {
-    if (im.lisa || im.incX != 0.0f || im.incY != 0.0f || im.escala != 1.0f || im.filoAlfa > 0.0f || im.brillo > 0.0f) {
+    if (im.lisa || im.incX != 0.0f || im.incY != 0.0f || im.escala != 1.0f || im.filoAlfa > 0.0f || im.brillo > 0.0f || im.sheen.strength > 0) {
       pintaCarta(im, banda0, banda1);   /* (v1.18) tilted, enlarged, with a frame or plain */
       return;
     }
@@ -1491,9 +1554,14 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     const int px0 = std::max(0, (int)std::ceil(rx0 - ox - 0.5f)), py0 = std::max(0, (int)std::ceil(ry0 - oy - 0.5f));
     const int px1 = std::min(ancho, (int)std::ceil(rx1 - ox - 0.5f)), py1 = std::min(alto, (int)std::ceil(ry1 - oy - 0.5f));
     const float rad = im.radio * sc_;
+    // Crop portrait covers around their focal area without changing aspect.
+    const float uScale = im.coverShade > 0 ? std::min(1.f, cw*im.h/(ch*im.w)) : 1.f;
+    const float vScale = im.coverShade > 0 ? std::min(1.f, ch*im.w/(cw*im.h)) : 1.f;
     for (int py = std::max(py0, banda0); py < std::min(py1, banda1); py++) {
       const float y = (float)py + 0.5f + oy - cy0;
-      const float fy = std::max(0.0f, std::min((float)im.h - 1.001f, y / ch * (float)im.h - 0.5f));
+      const float fade = im.coverShade > 0 ? std::clamp((ch-y)/(im.coverShade*sc_),0.f,1.f) : 1.f;
+      const float visibility = .04f+.96f*fade*fade*(3.f-2.f*fade);
+      const float fy = std::max(0.0f, std::min((float)im.h - 1.001f, (y/ch*vScale + .35f*(1-vScale)) * (float)im.h - 0.5f));
       const int iy = (int)fy;
       const float ty = fy - (float)iy;
       for (int px = px0; px < px1; px++) {
@@ -1502,7 +1570,7 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
         const float dx = std::max(0.0f, std::max(rad - x, x - (cw - rad))), dy = std::max(0.0f, std::max(rad - y, y - (ch - rad)));
         const float aCaja = std::max(0.0f, std::min(1.0f, rad + 0.5f - std::hypot(dx, dy))) * im.alfa;
         if (aCaja <= 0.0f) continue;
-        const float fx = std::max(0.0f, std::min((float)im.w - 1.001f, x / cw * (float)im.w - 0.5f));
+        const float fx = std::max(0.0f, std::min((float)im.w - 1.001f, (x/cw*uScale + .5f*(1-uScale)) * (float)im.w - 0.5f));
         const int ix = (int)fx;
         const float tx = fx - (float)ix;
         const uint8_t *p00 = im.px + ((size_t)iy * im.w + ix) * 4u, *p10 = p00 + 4, *p01 = p00 + (size_t)im.w * 4u, *p11 = p01 + 4;
@@ -1514,6 +1582,8 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
         const float wSum = w00 + w10 + w01 + w11;
         if (wSum <= 0.0f) continue;
         for (int c = 0; c < 3; c++) col[c] = (p00[c] * w00 + p10[c] * w10 + p01[c] * w01 + p11[c] * w11) / (wSum * 255.0f);
+        if (im.coverShade > 0)
+          for (int c = 0; c < 3; ++c) col[c] = col[c]*visibility + (.017f+.018f*c)*(1-visibility);
         const float a = aCaja * (wSum / 255.0f);
         if (im.gris) {   /* (v1.16) its luminance, darkened */
           const float l = (0.299f * col[0] + 0.587f * col[1] + 0.114f * col[2]) * 0.5f;
@@ -1587,19 +1657,19 @@ const Hud::Glyph *Hud::glifo(unsigned cp) const {
 }
 
 const char *Hud::State::productName() const {
-  return marca::nombre(sin3D || pastilla2D);
+  return sin3D || pastilla2D ? "ShaderHub" : "SpatialHub";
+}
+
+float Hud::glyphAdvance(unsigned cp) const {
+  const Glyph *glyph = glifo(cp);
+  return glyph && (glyph->ok || glyph->adv > 0) ? (float)glyph->adv : (float)kFontPx * 0.5f;
 }
 
 float Hud::textWidth(const std::string &s, float size) const {
-  float sc = size / (float)kFontPx;
-  float wsum = 0.0f;
+  float units = 0.0f;
   size_t i = 0;
-  while (i < s.size()) {
-    unsigned cp = nextCp(s, i);
-    const Glyph *gp = glifo(cp);
-    wsum += (gp && (gp->ok || gp->adv > 0)) ? (float)gp->adv : (float)kFontPx * 0.5f;
-  }
-  return wsum * sc;
+  while (i < s.size()) units += glyphAdvance(nextCp(s, i));
+  return units * (size / (float)kFontPx);
 }
 
 float Hud::text(const std::string &s, float x, float y, float size, float cr, float cg, float cb, float ca,
@@ -1643,20 +1713,24 @@ float Hud::textoCabe(const std::string &s, float x, float y, float size, float m
     /* lowered to the same base line: the smaller letter goes down what it shrinks */
     return text(s, x, y + (size - t) * 0.55f, t, cr, cg, cb, ca, center);
   }
-  std::string corto;
-  const float reserva = textWidth("…", chico);
-  size_t i = 0;
+  // Scale the accumulated advance just as textWidth does, even at exact clipping boundaries.
+  const float available = maxAncho - textWidth("…", chico);
+  const float scale = chico / (float)kFontPx;
+  float units = 0.0f;
+  size_t i = 0, end = 0;
   while (i < s.size()) {
-    const size_t antes = i;
-    nextCp(s, i);
-    if (textWidth(corto + s.substr(antes, i - antes), chico) > maxAncho - reserva) break;
-    corto += s.substr(antes, i - antes);
+    units += glyphAdvance(nextCp(s, i));
+    if (units * scale > available) break;
+    end = i;
   }
-  return text(corto + "…", x, y + (size - chico) * 0.55f, chico, cr, cg, cb, ca, center);
+  return text(s.substr(0, end) + "…", x, y + (size - chico) * 0.55f, chico, cr, cg, cb, ca, center);
 }
 
 void Hud::toggle3D() { st_.weaveOn = !st_.weaveOn; }
-void Hud::toggleOverlay() { st_.overlayOn = !st_.overlayOn; }
+void Hud::toggleOverlay() {
+  if (st_.overlayOn) st_.overlayOn = false;
+  else showOverlay();
+}
 void Hud::nudgeDepth(int d) {   /* (v1.48) in the OEM mode, its bar: 5 points at a time too, up to 20 */
   st_.depth = std::max(0, std::min(st_.depthSource == depthmem::kOem ? oem::kDepthBarMax : 100, st_.depth + d));
 }
@@ -1673,41 +1747,83 @@ void Hud::drawCrtRefresh(const float ink[4]) {
   const float left = pillPanel_.x - width - 8.0f;
   const Rect badge = left >= 8.0f ? Rect{left, (pillPanel_.h - height) * 0.5f, width, height}
                                  : Rect{pillPanel_.x + 8.0f, pillPanel_.h + 6.0f, width, height};
-  mask9(badge, 0, 7.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+  if (left >= 8.0f) crtBadgeLeft_ = left;
+  mask9(badge, 0, 13.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
   text(label, badge.x + badge.w * 0.5f, badge.y + (badge.h - size) * 0.5f, size, ink[0], ink[1], ink[2], 0.97f, true);
 }
 
-/* (v1.13) the game's FPS box, with its right edge at `xDer`. (v1.17) With the pill hidden too, in the top right corner and
-   against both edges (`orilla`), until it is turned off in the settings (Rodolfo: «no quiero que se esconda, sino que se
-   quede al frente y se mueva a la orilla de la pantalla») */
-// The 2D pill uses the same labelled icons as the 3D viewer beside its effects and performance switches.
+// Shared shell for the one-row 2D and 3D controls.
+void Hud::drawCompactPlate(const float accent[3]) {
+  const Rect &r = pillPanel_;
+  const float radius = r.h * 0.5f;
+  mask9(r, 0, radius, accent[0], accent[1], accent[2], 0.54f);
+  mask9({r.x + 1, r.y + 1, r.w - 2, r.h - 2}, 0, radius - 1,
+        canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2), 0.97f);
+}
+
+// The outline follows the silhouette all the way to the screen edge. Keep the
+// opaque interior independent of the border so underlying readouts stay hidden.
+void Hud::drawPlaybackCard(Rect box, const float accent[3], float radius) {
+  mask9(box, 0, radius, accent[0], accent[1], accent[2], 0.51f);
+  mask9({box.x + 1, box.y + 1, box.w - 2, box.h - 2}, 0, radius - 1,
+        canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 1.0f);
+}
+
+void Hud::drawPlaybackIcon(Rect box, const Rect &icon, const float accent[3]) {
+  mask9(box, 0, box.h * 0.5f, accent[0], accent[1], accent[2], 0.18f);
+  const float inset = box.h >= 28 ? 6.0f : 4.0f;
+  icono({box.x + inset, box.y + inset, box.w - 2 * inset, box.h - 2 * inset}, icon,
+        mezcla(accent[0], 1, 0.30f), mezcla(accent[1], 1, 0.30f), mezcla(accent[2], 1, 0.30f), 1);
+}
+
+void Hud::drawPlaybackChoice(Rect box, const float tint[3], float selected, float hover, float strength) {
+  const float radius = std::min(15.0f, box.h * 0.5f);
+  if (selected > 0.003f) {
+    mask9(box, 0, radius, tint[0], tint[1], tint[2], (0.65f + 0.22f * hover) * selected * strength);
+    const float mix = (0.27f + 0.08f * hover) * strength;
+    mask9({box.x + 1, box.y + 1, box.w - 2, box.h - 2}, 0, radius - 1,
+          0.08f + tint[0] * mix, 0.09f + tint[1] * mix, 0.11f + tint[2] * mix, selected);
+  }
+  if (hover > 0.003f) mask9(box, 0, radius, 1, 1, 1, 0.08f * hover * (1 - selected));
+}
+
+void Hud::drawPlaybackSlider(Rect &track, float x, float y, float width, const std::string &label, const std::string &value,
+                             float fraction, const float accent[3], const float ink[3]) {
+  const float valueWidth = textWidth(value, 12.5f);
+  textoCabe(label, x, y + 6, 12.5f, width - valueWidth - 16, ink[0], ink[1], ink[2], 0.89f);
+  text(value, x + width - valueWidth, y + 6, 12.5f,
+       mezcla(accent[0], 1, 0.40f), mezcla(accent[1], 1, 0.40f), mezcla(accent[2], 1, 0.40f), 1);
+  // The original track endpoints also define drag sensitivity and D-pad focus.
+  track = {x + 8, y + 32, width - 16, 4};
+  const float fill = std::clamp(fraction, 0.f, 1.f) * track.w;
+  const float cx = track.x + fill, cy = track.y + 2;
+  mask9(track, 0, 2, 1, 1, 1, 0.18f);
+  if (fill > 0) mask9({track.x, track.y, fill, 4}, 0, 2, accent[0], accent[1], accent[2], 1);
+  mask9({cx - 8, cy - 8, 16, 16}, 0, 8, accent[0], accent[1], accent[2], 1);
+  mask9({cx - 5, cy - 5, 10, 10}, 0, 5, 0.96f, 0.98f, 1, 1);
+}
+
 void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], const float dim[4]) {
   const Rect fuera{-10.0f, -10.0f, 0.0f, 0.0f};
-  sw3D_ = swKnob_ = pillModo_ = depTrack_ = popTrack_ = depKnob_ = popKnob_ = fuera;
   fuente_ = hayBarlow_ ? 1 : 0;
   // Active switches are tinted in their own accent.
   (void)dim;
-  const float aire = 14.0f, ph = 56.0f, alto = 36.0f, tam = 13.0f, gap = 8.0f, rad = 10.0f;
+  const float aire = 6.0f, ph = 44.0f, alto = 34.0f, tam = 13.0f, gap = 5.0f, rad = 17.0f;
   const std::string tEfx = idioma::tr("Efectos");
   /* whole points: the corners of the 9-slice and its middle would leave a hairline between them */
   const float wEfx = std::round(12.0f + 18.0f + 8.0f + textWidth(tEfx, tam) + 14.0f);
-  /* (3.0.40) said as a mode, with what it saves */
-  const std::string tRend = idioma::tr("Modo rendimiento");
-  const std::string tRend2 = idioma::tr(shaderhub::kDepthConverter ? "menos carga: sin profundidad" : "sin profundidad");
-  const float tam2 = 9.5f;
-  const float wRend = std::round(12.0f + 18.0f + 8.0f + std::max(textWidth(tRend, tam), textWidth(tRend2, tam2)) + 14.0f);
+  const std::string tRend = idioma::tr("Rendimiento");
+  const float wRend = std::round(12.0f + 18.0f + 8.0f + textWidth(tRend, tam) + 14.0f);
   const bool effectsEditor = st_.engranaje && st_.effectsButton;
   const char *closeLabel = idioma::tr("Cerrar"), *settingsLabel = idioma::tr("Ajustes"), *editorLabel = idioma::tr("Editar efectos");
-  const float closeWidth = std::max(alto, textWidth(closeLabel, 10.5f) + 12.0f);
-  const float settingsWidth = std::max(alto, textWidth(settingsLabel, 10.5f) + 12.0f);
-  const float editorWidth = std::max(alto, textWidth(editorLabel, 10.5f) + 12.0f);
+  const float closeWidth = alto, settingsWidth = alto, editorWidth = alto;
   const float fpsWidth = st_.effectsButton ? alto + gap : 0.0f;
   const float pw = aire + closeWidth + 9.0f + gap + fpsWidth + wEfx + gap + wRend +
                    (st_.engranaje ? gap + settingsWidth : 0.0f) + (effectsEditor ? gap + editorWidth : 0.0f) + aire;
   const float x0 = (float)vw - pw, y0 = 0.0f, y = y0 + (ph - alto) * 0.5f;
   panelW_ = pw, panelH_ = ph;
   pillPanel_ = {x0, y0, pw, ph};
-  mask9({x0, y0 - 12.0f, pw + 12.0f, ph + 12.0f}, 1, 12.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+  drawCompactPlate(accent);
   drawCrtRefresh(ink);
   auto light = [](const float *c, float k, float *o) {   /* the colour, towards white: it reads over the dark ground */
     for (int i = 0; i < 3; i++) o[i] = c[i] + (1.0f - c[i]) * k;
@@ -1722,11 +1838,13 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
           mezcla(base + 0.025f, 0.11f + color[2] * 0.30f, en), 0.96f);
     return en;
   };
-  p2dCerrar_ = {x0 + aire, 6.0f, closeWidth, 44.0f};
-  drawPillTool(p2dCerrar_, icoCerrar_, closeLabel, ink);
+  p2dCerrar_ = {x0 + aire, y, closeWidth, alto};
+  mask9(p2dCerrar_, 0, rad, accent[0], accent[1], accent[2], 0.14f);
+  const float closeInk[3] = {1.0f, 0.65f, 0.67f};
+  drawPillTool(p2dCerrar_, icoCerrar_, closeLabel, closeInk);
   mask9({p2dCerrar_.x + closeWidth + 4.0f, y + 9.0f, 1.0f, alto - 18.0f}, 0, 0.5f, 1.0f, 1.0f, 1.0f, 0.12f);
   const float effectsX = p2dCerrar_.x + closeWidth + 9.0f + gap;
-  if (st_.effectsButton) drawFpsToggle({effectsX, 6.0f, alto, 44.0f}, accent);
+  if (st_.effectsButton) drawFpsToggle({effectsX, y, alto, alto}, accent);
   p2dEfectos_ = {effectsX + fpsWidth, y, wEfx, alto};
   {
     const bool h = p2dEfectos_.inside(mx_, my_), on = st_.efectosPuestos;
@@ -1734,7 +1852,7 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     float c[3];
     light(accent, 0.38f, c);
     const float r = mezcla(ink[0], c[0], en), gg = mezcla(ink[1], c[1], en), bl = mezcla(ink[2], c[2], en);
-    icono({p2dEfectos_.x + 12.0f, p2dEfectos_.y + 9.0f, 18.0f, 18.0f}, icoEfectos_, r, gg, bl, on || h ? 1.0f : 0.78f);
+    icono({p2dEfectos_.x + 12.0f, p2dEfectos_.y + 8.0f, 18.0f, 18.0f}, icoEfectos_, r, gg, bl, on || h ? 1.0f : 0.78f);
     text(tEfx, p2dEfectos_.x + 38.0f, p2dEfectos_.y + (alto - tam) * 0.5f - 1.0f, tam, r, gg, bl, on || h ? 1.0f : 0.82f);
   }
   // The performance switch uses the same amber as the 3D viewer.
@@ -1746,10 +1864,9 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
     float c[3];
     light(ambar, 0.30f, c);
     const float r = mezcla(ink[0], c[0], en), gg = mezcla(ink[1], c[1], en), bl = mezcla(ink[2], c[2], en);
-    icono({p2dRend_.x + 12.0f, p2dRend_.y + 9.0f, 18.0f, 18.0f}, icoRayo_, mezcla(ambar[0], c[0], en), mezcla(ambar[1], c[1], en), mezcla(ambar[2], c[2], en),
+    icono({p2dRend_.x + 12.0f, p2dRend_.y + 8.0f, 18.0f, 18.0f}, icoRayo_, mezcla(ambar[0], c[0], en), mezcla(ambar[1], c[1], en), mezcla(ambar[2], c[2], en),
           on || h ? 1.0f : 0.80f);
-    text(tRend, p2dRend_.x + 38.0f, p2dRend_.y + 4.5f, tam, r, gg, bl, on || h ? 1.0f : 0.82f);
-    text(tRend2, p2dRend_.x + 38.0f, p2dRend_.y + 20.5f, tam2, r, gg, bl, on ? 0.72f : h ? 0.62f : 0.50f);
+    text(tRend, p2dRend_.x + 38.0f, p2dRend_.y + (alto - tam) * 0.5f - 1.0f, tam, r, gg, bl, on || h ? 1.0f : 0.82f);
   }
   /* (1.98) the frame generation is not here: it comes out of the right edge, as everywhere else (Rodolfo: «que el framegen de ese modo
      tampoco este en la pill sino en el borde») */
@@ -1758,13 +1875,18 @@ void Hud::dibujaPastilla2D(int vw, const float accent[3], const float ink[4], co
   if (st_.engranaje) {
     float x = p2dRend_.x + wRend + gap;
     if (effectsEditor) {
-      btnEffectsEditor_ = {x, 6.0f, editorWidth, 44.0f};
+      btnEffectsEditor_ = {x, y, editorWidth, alto};
       drawPillTool(btnEffectsEditor_, icoEfectos_, editorLabel, ink);
       x += editorWidth + gap;
     }
-    btnEngranaje_ = {x, 6.0f, settingsWidth, 44.0f};
+    btnEngranaje_ = {x, y, settingsWidth, alto};
     drawPillTool(btnEngranaje_, icoEngranaje_, settingsLabel, ink);
   }
+  const char *hint = p2dCerrar_.inside(mx_, my_) ? closeLabel : btnEngranaje_.inside(mx_, my_) ? settingsLabel
+                   : btnEffectsEditor_.inside(mx_, my_) ? editorLabel : btnFpsToggle_.inside(mx_, my_) ? "FPS"
+                   : p2dRend_.inside(mx_, my_) ? idioma::tr(shaderhub::kDepthConverter ? "menos carga: sin profundidad" : "sin profundidad") : nullptr;
+  if (hint && !st_.menuFg)
+    cajaAyuda({hint}, (float)vw - textWidth(hint, 12.5f) - 32.0f, ph + (info_.empty() ? 8.0f : 38.0f), 12.5f);
 }
 
 void Hud::drawFpsToggle(Rect box, const float accent[3]) {
@@ -1775,6 +1897,11 @@ void Hud::drawFpsToggle(Rect box, const float accent[3]) {
 
 void Hud::drawPillTool(Rect box, const Rect &icon, const char *label, const float color[3], bool active) {
   const bool hover = box.inside(mx_, my_);
+  if (st_.pastilla2D || !st_.legado) {
+    if (hover || active) mask9(box, 0, 17.0f, color[0], color[1], color[2], hover ? 0.22f : 0.14f);
+    icono({box.x + 7.0f, box.y + 7.0f, 20.0f, 20.0f}, icon, color[0], color[1], color[2], active || hover ? 1.0f : 0.88f);
+    return;
+  }
   if (hover || active)
     mask9(box, 0, 6.0f, color[0], color[1], color[2], hover ? 0.19f : 0.13f);
   const float center = box.x + box.w * 0.5f;
@@ -1790,19 +1917,56 @@ static std::string neuralSourceLabel(bool native, int at) {
   return idioma::tr(at == 1 ? "Antes de DLSS · NR" : at == 2 ? "Después de DLSS · NR" : "Antes y después de DLSS · NR");
 }
 
+static std::string pillSourceLabel(int source, int neuralAt) {
+  if (source == 1 || source == 3) return neuralSourceLabel(source == 3, neuralAt);
+  return idioma::tr(source == 5 ? "Rendimiento" : "Neural");
+}
+
+void Hud::drawPillPreview(int vw, const float accent[3], const float ink[4]) {
+  fuente_ = hayBarlow_ ? 1 : 0;
+  const bool oem = st_.depthSource == depthmem::kOem;
+  const bool performance = st_.pastilla2D ? st_.p2dRendimiento : st_.rendimiento;
+  const bool off = !st_.pastilla2D && !st_.weaveOn;
+  const int source = oem ? st_.oemBase : st_.depthSource;
+  std::string label = performance ? idioma::tr("Rendimiento") : st_.pastilla2D ? idioma::tr("Efectos")
+                    : pillSourceLabel(source, st_.neuralAt);
+  if (oem && !st_.pastilla2D) label += " · OEM";
+  if (off) label = std::string("3D · ") + idioma::tr("Apagado");
+  const Rect &icon = off ? icoEncender_ : performance ? icoRayo_ : st_.pastilla2D ? icoEfectos_
+                    : oem ? icoCubo_ : source == 1 ? icoChip_ : icoCapas_;
+  panelW_ = std::max(212.0f, std::ceil(textWidth(label, 14.0f)) + 118.0f);
+  panelH_ = 40.0f;
+  const float x = vw - panelW_;
+  pillPanel_ = {x, 0, panelW_, panelH_};
+  drawCompactPlate(accent);
+  drawCrtRefresh(ink);
+  const float hover = realce(clv(238), pillPanel_.inside(mx_, my_));
+  mask9({x + 5, 5, 30, 30}, 0, 15, accent[0], accent[1], accent[2], off ? 0.55f : 1.0f);
+  icono({x + 11, 11, 18, 18}, icon, 0.05f, 0.08f, 0.11f, 1.0f);
+  text(label, x + 44, 11.5f, 14.0f, ink[0], ink[1], ink[2], 1.0f);
+  solid(vw - 64.0f, 11, 1, 18, 1, 1, 1, 0.18f);
+  icono({vw - 55.0f, 11, 18, 18}, icoEngranaje_, ink[0], ink[1], ink[2], 0.9f);
+  icono({vw - 26.0f - hover * 3.0f, 12, 16, 16}, icoAtras_, accent[0], accent[1], accent[2], 1.0f);
+}
+
 /* (v1.39) under the FPS box. (v1.45) while the depth is DLSS's, «DLSS», in NVIDIA's green and bold (Rodolfo: «que la solapita de
    fps muestre cuando corre el DLSS, en texto verde NVIDIA en negritas»). (v1.69) the word alone and centred: the arrow that opened
    the frame generation menu was next to it (Rodolfo: «quita la flechita, en el de juegos, deja la palabra DLSS solo centrala») */
-void Hud::drawFpsHint(bool edge) {
+void Hud::drawFpsHint() {
   const Rect &c = cuadroFps_;
   if (c.w <= 0.0f || !st_.dlssLive || st_.fpsModo == 3) return;
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 2 : 0;
   const std::string label = neuralSourceLabel(false, st_.neuralAt);
   const float size = 9.0f, tw = textWidth(label, size), w = tw + 14.0f;
-  const float x = c.x + 0.5f * (c.w - (edge ? 8.0f : 0.0f) - w), y = c.y + c.h - 3.0f;   /* 8 of the box are off the screen */
-  mask9({x, y, w, 14.0f}, 1, 6.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
-  text(label, x + 7.0f, y + 1.7f, size, 0x76 / 255.0f, 0xB9 / 255.0f, 0.0f, 1.0f);
+  const float x = std::min(c.x + (c.w - w) * 0.5f, c.x + c.w - w), y = c.y + c.h + 2;
+  drawPlaybackCard({x, y, w, 16}, marca::kDlssAccent.data(), 8);
+  text(label, x + 7, y + 2, size, 0.65f, 0.86f, 0.30f, 1);
+  cuadroFps_.h += 18;
+  if (x < c.x) {
+    cuadroFps_.w += c.x - x;
+    cuadroFps_.x = x;
+  }
   fuente_ = font;
 }
 
@@ -1822,13 +1986,28 @@ void Hud::drawCenterHint(int vw, int vh) {
   fuente_ = font;
 }
 
-/* (1.98) on opening, over a game (with the notice in the middle) or over a video: where the frame generation comes out, and where the hub
-   does. Rodolfo: «a la pestaña de framegen ponle una flecha temporal que desaparezca junto al texto central», «en su area para que la gente
-   sepa que esta ahi», «tambien añade un aviso en el borde del pill, que en ambos avisos marque un poco de color suave el area en lo que
-   desaparecen o abren el hub». Each place, lit softly in the accent, and a label with an arrow towards it; until they fade, or that is opened */
+// Use the viewer's opening clock for both the original text fade and the two light pulses.
+// Return to idle after the last fade, even if the game has stopped producing frames.
+bool Hud::setOpeningHints(double age, bool game, bool repeatVideo) {
+  const bool quiet = repeatVideo && !game;
+  const double hold = quiet ? 2.8 : 3.85, end = quiet ? 3.5 : 5.35;
+  const float t = age <= 0 || age >= end ? 0.0f : age < 0.35 ? (float)(age / 0.35)
+                  : age < hold ? 1.0f : (float)((end - age) / (end - hold));
+  const float edges = t * t * (3.0f - 2.0f * t);
+  const float center = game ? edges : 0.0f;
+  const float pulse = animar_ && age > 0 && age < 2.8 ? 0.5f - 0.5f * std::cos((float)age * (6.2831853f / 1.4f)) : 0.0f;
+  const bool changed = center != st_.centerHint || edges != st_.edgeHint || pulse != edgePulse_ || quiet != st_.edgeLightsOnly;
+  st_.centerHint = center;
+  st_.edgeHint = edges;
+  st_.edgeLightsOnly = quiet;
+  edgePulse_ = pulse;
+  return changed;
+}
+
+// Opening hints share the input regions and never capture the pointer.
 void Hud::drawEdgeHint(int vw, int vh, const float accent[3]) {
-  const float a = std::min(1.0f, std::max(0.0f, st_.edgeHint));
-  if (a <= 0.0f || st_.panel) return;
+  const float a = std::clamp(st_.edgeHint, 0.0f, 1.0f);
+  if (a <= 0.0f || st_.panel || st_.menuFg) return;
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 2 : 0;
   const float s2 = 14.0f, bh = 40.0f, ink = 0.96f;
@@ -1839,31 +2018,55 @@ void Hud::drawEdgeHint(int vw, int vh, const float accent[3]) {
     text(label, x, by + 0.5f * (bh - s2) - 1.0f, s2, ink, ink, ink, a);
     icono({ax, ay, 20.0f, 20.0f}, arrow, ink, ink, ink, a);
   };
-  /* a soft light against an edge, as long as what comes out there, that fades towards the inside and towards its two ends (Rodolfo: «suaviza
-     el borde, no lo cortes en una recta de tajo», «que el borde sea del tamaño de las ventanas que abre»). `across`: it goes down the edge */
-  auto glow = [&](float x, float y, float length, bool down) {
-    /* two of them: a wide faint one and a narrower one, so that the edge itself reads */
-    for (const float deep : {84.0f, 30.0f}) {
-      const float alpha = (deep > 50.0f ? 0.30f : 0.34f) * a;
-      if (down) icono({x - deep, y, deep, length}, icoGlowStanding_, accent[0], accent[1], accent[2], alpha, 0.0f, 0.0f, 0.5f, 1.0f);
-      else icono({x, y, length, deep}, icoGlowLying_, accent[0], accent[1], accent[2], alpha, 0.0f, 0.5f, 1.0f, 1.0f);
+  // A narrow bright core stays visible on light backgrounds. The halo fades inwards.
+  enum class Edge { Top, Left, Right };
+  auto glow = [&](float x, float y, float length, Edge edge) {
+    // Stretch the flat middle of the shared glow texture, leaving soft ends even on a tall monitor.
+    const float cap = std::min(42.0f, length * 0.25f);
+    const float offsets[] = {0.0f, cap, length - cap, length};
+    const float uv[] = {0.0f, 0.3f, 0.7f, 1.0f};
+    for (const float deep : {68.0f + 20.0f * edgePulse_, 22.0f + 6.0f * edgePulse_, 4.0f}) {
+      const float alpha = (deep > 50.0f ? 0.26f : 0.35f) * (1.0f + 0.55f * edgePulse_) * a;
+      for (int i = 0; i < 3; ++i) {
+        const float pos = offsets[i], size = offsets[i + 1] - pos;
+        if (edge == Edge::Top)
+          icono({x + pos, y, size, deep}, icoGlowLying_, accent[0], accent[1], accent[2], alpha, uv[i], 0.5f, uv[i + 1], 1.0f);
+        else {
+          const float u = edge == Edge::Left ? 0.5f : 0.0f;
+          icono({edge == Edge::Left ? x : x - deep, y + pos, deep, size}, icoGlowStanding_, accent[0], accent[1], accent[2],
+                alpha, u, uv[i], u + 0.5f, uv[i + 1]);
+        }
+      }
     }
   };
-  /* the frame generation's: the right edge, lit as tall as its menu, and in its middle the label */
-  if (st_.fgEdge && !st_.menuFg) {
-    const float tall = std::min((float)vh - 16.0f, fgAlto_ > 0.0f ? fgAlto_ : 0.55f * (float)vh);
-    glow((float)vw, 0.5f * ((float)vh - tall), tall, true);
+  float xStrip, yStrip, wStrip, hStrip;
+  const bool rightEdge = fgStripBounds(&xStrip, &yStrip, &wStrip, &hStrip, false);
+  if (rightEdge) glow((float)vw, yStrip / sc_, hStrip / sc_, Edge::Right);
+  const bool leftEdge = fgStripBounds(&xStrip, &yStrip, &wStrip, &hStrip, true);
+  if (leftEdge) glow(0.0f, yStrip / sc_, hStrip / sc_, Edge::Left);
+  const bool seen = st_.overlayOn && pillPanel_.w > 0.0f;
+  const float down = seen ? pillPanel_.y + pillPanel_.h : std::max(0.f, fpsBoxPainted_.h);
+  const float right = (float)vw;
+  if (seen) glow(pillPanel_.x, down, pillPanel_.w, Edge::Top);
+  else if (huecoDeLaPastilla(&xStrip, &yStrip, &wStrip, &hStrip))
+    glow(xStrip / sc_, down, wStrip / sc_, Edge::Top);
+  // Leave the cursor shortcut unobstructed on narrow screens.
+  const float sideY = 0.5f * ((float)vh - bh) + (st_.centerHint > 0 && vw < 1200 ? bh + 14.0f : 0.0f);
+  if (!st_.edgeLightsOnly && rightEdge) {
     const std::string fg = idioma::tr("Generación de cuadros");
     const float bw = 16.0f + 18.0f + 10.0f + textWidth(fg, s2) + 14.0f + 20.0f + 14.0f;
-    const float by = 0.5f * ((float)vh - bh), bx = (float)vw - bw - 34.0f;
+    const float by = sideY, bx = (float)vw - bw - 34.0f;
     bubble(fg, icoFg_, bx, by, bw, icoAdelante_, bx + bw - 14.0f - 20.0f, by + 10.0f);
   }
-  /* the hub's: the top right corner, where the pill comes out again when it is hidden; lit as wide as the pill */
-  if (!st_.menuFg) {
-    const bool seen = st_.overlayOn && pillPanel_.w > 0.0f;
-    const float wide = pillPanel_.w > 0.0f ? pillPanel_.w : 420.0f, right = pillPanel_.w > 0.0f ? pillPanel_.x + pillPanel_.w : (float)vw;
-    const float down = seen ? pillPanel_.y + pillPanel_.h : 0.0f;
-    glow(right - wide, down, wide, false);
+  if (!st_.edgeLightsOnly && leftEdge) {
+    const std::string title = std::string("2 GPU · ") + idioma::tr("Distribuidor de carga entre tarjetas");
+    const float w = std::min(0.46f * vw - 24.0f, textWidth(title, s2) + 63.0f);
+    const float x = 20.0f, y = sideY;
+    mask9({x, y, w, bh}, 0, 20.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.9f * a);
+    icono({x + 13.0f, y + 10.0f, 20.0f, 20.0f}, icoAtras_, ink, ink, ink, a);
+    textoCabe(title, x + 42.0f, y + 12.0f, s2, w - 55.0f, ink, ink, ink, a);
+  }
+  if (!st_.edgeLightsOnly && !st_.menuNormal && !st_.menuRendimiento && !(seen && pillPanel_.inside(mx_, my_))) {
     const std::string hub = idioma::tr(st_.overlayOn ? "El hub: si se esconde, vuelve aquí arriba" : "El hub sale aquí arriba");
     const float bw = 16.0f + textWidth(hub, s2) + 12.0f + 20.0f + 14.0f;
     const float bx = right - bw - 12.0f, by = down + 34.0f;
@@ -2272,18 +2475,21 @@ void Hud::drawPluginPicker(int vw, int vh) {
   fuente_ = font;
 }
 
-void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, const float accent[3], const float ink[4],
+void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool docked, const float accent[3], const float ink[4],
                           const float dim[4], float y0) {
-  const float top = 8.0f;   /* it hangs from the edge */
+  cuadroFps_ = {};
   /* (v1.17) rows: the FPS ones (if there is a game) and then what was chosen to be watched in the box's tile; each one with
      its label and its values in columns (the number in white, the unit small and grey, as always) */
   struct Seg { std::string num, uni; };
   struct Fila { std::string rot; std::vector<Seg> segs; };
   std::vector<Fila> filas;
   const bool dlss = st_.fpsModo == 1;
+  // A missed depth frame must not move the rest of the counter.
+  const bool depthSlot = dlss || (st_.fpsModo == 2 && !st_.pastilla2D);
   char nj[16], nc[16];
   std::snprintf(nj, sizeof nj, "%d", (int)std::lround(st_.fpsJuego));
   std::snprintf(nc, sizeof nc, "%d", (int)std::lround(st_.fpsCapa));
+  const std::string depthValue = dlss ? std::string(nc) : "—";
   /* (v1.18) with MAKO's counter, its three rows instead of Juego and Capa, which are the same real ones (Rodolfo: «pon
      reales generados y en pantalla») */
   /* (v1.18) with the counter, what was measured; without DLSS and with the frame time chosen, what reaches the screen split
@@ -2318,45 +2524,65 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
      filling to the refresh shows only some of the real ones (a game at 30 on a CRT at 75: 30 real, 60 generated, 75 on screen) */
   const bool hasScreenTotal = st_.fg.screenTotal >= 0.0f;
   const float onScreen = hasScreenTotal ? st_.fg.screenTotal : st_.fg.screenConfirmed ? st_.fg.enPantalla : st_.fg.weftLive && !deVideo && st_.fg.enPantalla > 0.5f ? st_.fg.enPantalla : cReales + cGenerados;
-  if (estilo >= 1 && estilo <= 3) {
+  const long generatedLabel = deVideo || st_.fg.screenConfirmed
+      ? videofps::roundedGenerated(onScreen, cReales) : std::lround(cGenerados);
+  if (docked || (estilo >= 1 && estilo <= 3)) {
     if (st_.fpsModo == 0 && !cuenta) return;
     char nP[16], nR[16], nG[16];
     std::snprintf(nP, sizeof nP, "%d", (int)std::lround(hasScreenTotal ? onScreen : deVideo && generando ? st_.fg.enPantalla : cuenta ? onScreen : st_.fpsJuego));
     std::snprintf(nR, sizeof nR, "%d", (int)std::lround(cReales));
-    std::snprintf(nG, sizeof nG, "%d", (int)std::lround(cGenerados));
+    std::snprintf(nG, sizeof nG, "%ld", generatedLabel);
     const float fr = Hud::canal(pal_.barra, 0), fg = Hud::canal(pal_.barra, 1), fb = Hud::canal(pal_.barra, 2);
-    const float extra = orilla ? 8.0f : 0.0f;
+    // One passive readout shared by the pill and the frame-generation header.
+    // Keep a stable width across two and three digits. Never reserve pointer input.
+    if (docked) {
+      const float labelWidth = textWidth("FPS", 10.5f);
+      const float numWidth = std::max(textWidth("888", 16.f), textWidth(nP, 16.f));
+      const float w = std::ceil(13 + numWidth + 5 + labelWidth + 13);
+      if (xDer - w < 4) return;
+      cuadroFps_ = {xDer - w, y0, w, ph};
+      drawPlaybackCard(cuadroFps_, accent, ph * 0.5f);
+      const float end = xDer - 13 - labelWidth;
+      text(nP, end - 5 - textWidth(nP, 16), y0 + (ph - 19) * 0.5f, 16, ink[0], ink[1], ink[2], 1);
+      text("FPS", end, y0 + (ph - 12) * 0.5f, 10.5f,
+           mezcla(accent[0], 1, 0.34f), mezcla(accent[1], 1, 0.34f), mezcla(accent[2], 1, 0.34f), 1);
+      return;
+    }
     /* (v1.40) lighter than the mode's accent; the blue was forced to 1, and the amber and the red came out pink */
     const float light[3] = {std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.25f), std::min(1.0f, accent[2] + 0.22f)};
     const char *headlineLabel = hasScreenTotal ? idioma::tr("Total en pantalla") : "fps";
     if (estilo == 3) {   /* compact: one line against the top */
-      const std::string det = generando ? std::string(nR) + " + " + nG : (dlss ? std::string(idioma::tr("Profundidad")) + " " + nc + " " + idioma::tr("mapas/s") : std::string());
-      const float tam = 13.0f, chico = 10.5f, alto = 26.0f;
-      const float w = 10.0f + textWidth(nP, tam) + 4.0f + textWidth(headlineLabel, chico) + (det.empty() ? 0.0f : 10.0f + textWidth(det, chico)) + 10.0f;
+      const std::string det = generando ? std::string(nR) + " + " + nG : (depthSlot ? depthValue + " " + idioma::tr("mapas/s") : std::string());
+      const float tam = 14.0f, chico = 10.5f, alto = 30.0f;
+      const float numberWidth = std::max(textWidth("888", tam), textWidth(nP, tam));
+      const float detailWidth = det.empty() ? 0.0f : 10.0f + std::max(textWidth(det, chico),
+          textWidth(generando ? std::string("888 + 888") : std::string("888 ") + idioma::tr("mapas/s"), chico));
+      const float w = 10.0f + numberWidth + 4.0f + textWidth(headlineLabel, chico) + detailWidth + 10.0f;
       const float bx = xDer - w;
       if (bx < 8.0f) return;
-      mask9({bx, y0 - top, w + extra, alto + top}, 1, 8.0f, fr, fg, fb, 0.94f);
-      cuadroFps_ = {bx, y0, w + extra, alto};
+      cuadroFps_ = {bx, y0, w, alto};
+      drawPlaybackCard(cuadroFps_, accent, 15);
       float x = bx + 10.0f;
-      text(nP, x, y0 + 6.0f, tam, ink[0], ink[1], ink[2], ink[3]);
-      x += textWidth(nP, tam) + 4.0f;
+      text(nP, x + numberWidth - textWidth(nP, tam), y0 + 6.0f, tam, ink[0], ink[1], ink[2], ink[3]);
+      x += numberWidth + 4.0f;
       text(headlineLabel, x, y0 + 8.5f, chico, dim[0], dim[1], dim[2], dim[3]);
       x += textWidth(headlineLabel, chico) + 10.0f;
       if (!det.empty()) text(det, x, y0 + 8.5f, chico, light[0], light[1], light[2], 0.95f);
-      drawFpsHint(orilla);
+      drawFpsHint();
       return;
     }
     if (estilo == 2) {   /* square: the large figure, «fps» below and, if frames are generated, where they come from */
       const std::string det = generando ? std::string(nR) + " + " + nG : std::string();
       const float lado = 80.0f, bx = xDer - lado, cx = bx + lado * 0.5f;
       if (bx < 8.0f) return;
-      mask9({bx, y0 - top, lado + extra, lado + top}, 1, 8.0f, fr, fg, fb, 0.94f);
-      cuadroFps_ = {bx, y0, lado + extra, lado};
+      cuadroFps_ = {bx, y0, lado, lado};
+      drawPlaybackCard(cuadroFps_, accent);
+      mask9({cx - 13, y0 + 4, 26, 3}, 0, 1.5f, accent[0], accent[1], accent[2], 0.95f);
       text(nP, cx, y0 + (det.empty() ? 16.0f : 9.0f), 28.0f, ink[0], ink[1], ink[2], ink[3], true);
       const float labelSize = 11.0f * std::min(1.0f, (lado - 8.0f) / std::max(1.0f, textWidth(headlineLabel, 11.0f)));
       text(headlineLabel, cx, y0 + (det.empty() ? 50.0f : 42.0f), labelSize, dim[0], dim[1], dim[2], dim[3], true);
       if (!det.empty()) text(det, cx, y0 + 59.0f, 10.5f, light[0], light[1], light[2], 0.95f, true);
-      drawFpsHint(orilla);
+      drawFpsHint();
       return;
     }
     /* like the pill: a bar of its height, the main figure in a tile of the accent's blue (like the mode's) and the others
@@ -2368,44 +2594,54 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
        the more any artifact is on screen) */
     const int shareNow = (int)std::lround(100.0f * cGenerados / std::max(1.0f, cReales + cGenerados));
     if (generando)
-      ts.push_back({nR, idioma::tr(deVideo ? "Vídeo" : "Reales"), false}), ts.push_back({nG, idioma::trf("Generados · {} %", {std::to_string(shareNow)}), false});
-    else if (dlss) ts.push_back({nc, std::string(idioma::tr("Profundidad")) + " · " + idioma::tr("mapas/s"), false});
-    const float tamN2 = 15.0f, tamR2 = 11.0f, tAlto = 32.0f, margen = 12.0f, entre = 8.0f;
+      ts.push_back({nR, idioma::tr("Reales"), false}), ts.push_back({nG, idioma::trf("Generados · {} %", {std::to_string(shareNow)}), false});
+    else if (depthSlot) ts.push_back({depthValue, idioma::tr("mapas/s"), false});
+    const float tamN2 = 15.0f, tamR2 = 11.0f, tAlto = 32.0f, margen = 6.0f, entre = 5.0f;
+    ph = 44;
     std::vector<float> anchos;
     float w = margen;
     for (const Tesela &t : ts) {
-      anchos.push_back(12.0f + textWidth(t.num, tamN2) + 6.0f + textWidth(t.rot, tamR2) + 12.0f);
+      float labelWidth = textWidth(t.rot, tamR2);
+      if (generando && anchos.size() == 2)
+        labelWidth = std::max(labelWidth, textWidth(idioma::trf("Generados · {} %", {"100"}), tamR2));
+      anchos.push_back(12.0f + std::max(textWidth("888", tamN2), textWidth(t.num, tamN2)) + 6.0f + labelWidth + 12.0f);
       w += anchos.back() + entre;
     }
     w += margen - entre;
     const float bx = xDer - w, ty = y0 + (ph - tAlto) * 0.5f;
     if (bx < 8.0f) return;
-    mask9({bx, y0 - top, w + extra, ph + top}, 1, 8.0f, fr, fg, fb, 0.94f);
-    cuadroFps_ = {bx, y0, w + extra, ph};
+    cuadroFps_ = {bx, y0, w, ph};
+    drawPlaybackCard(cuadroFps_, accent, 22);
     float x = bx + margen;
     for (size_t k = 0; k < ts.size(); k++) {
       const Tesela &t = ts[k];
-      if (t.acento) mask9({x, ty, anchos[k], tAlto}, 0, 6.0f, std::min(1.0f, accent[0] + 0.10f), std::min(1.0f, accent[1] + 0.12f), std::min(1.0f, accent[2] + 0.10f), 0.95f);
-      else mask9({x, ty, anchos[k], tAlto}, 0, 6.0f, std::min(1.0f, fr + 0.07f), std::min(1.0f, fg + 0.08f), std::min(1.0f, fb + 0.11f), 1.0f);
+      if (t.acento) mask9({x, ty, anchos[k], tAlto}, 0, 16.0f, std::min(1.0f, accent[0] + 0.10f), std::min(1.0f, accent[1] + 0.12f), std::min(1.0f, accent[2] + 0.10f), 0.95f);
+      else mask9({x, ty, anchos[k], tAlto}, 0, 16.0f, std::min(1.0f, fr + 0.07f), std::min(1.0f, fg + 0.08f), std::min(1.0f, fb + 0.11f), 1.0f);
       const float tr_ = t.acento ? 0.04f : ink[0], tg_ = t.acento ? 0.07f : ink[1], tb_ = t.acento ? 0.12f : ink[2];
-      text(t.num, x + 12.0f, ty + 8.0f, tamN2, tr_, tg_, tb_, 1.0f);
-      text(t.rot, x + 12.0f + textWidth(t.num, tamN2) + 6.0f, ty + 11.0f, tamR2, t.acento ? 0.04f : dim[0], t.acento ? 0.07f : dim[1],
+      const float end = x + 12.0f + std::max(textWidth("888", tamN2), textWidth(t.num, tamN2));
+      text(t.num, end - textWidth(t.num, tamN2), ty + 8.0f, tamN2, tr_, tg_, tb_, 1.0f);
+      text(t.rot, end + 6.0f, ty + 11.0f, tamR2, t.acento ? 0.04f : dim[0], t.acento ? 0.07f : dim[1],
            t.acento ? 0.12f : dim[2], t.acento ? 0.85f : dim[3]);
       x += anchos[k] + entre;
     }
-    drawFpsHint(orilla);
+    drawFpsHint();
     return;
   }
   const bool basico = estilo == 4;
   /* (v1.18) the basic one: with generated frames, the three figures; without them, only the game's */
   if (deVideo) {
-    filas.push_back({idioma::tr("Vídeo"), {{nj, "fps"}}});
-    if (st_.fpsCapa > 0.5f) {
-      filas.push_back({idioma::tr("Generados"), {{nc, "fps"}}});
-      /* (Rodolfo: «recuerda los cuadros totales en pantalla tambien, no solo video y generados») */
-      char nt[16];
-      std::snprintf(nt, sizeof nt, "%d", (int)std::lround(st_.fg.enPantalla));
-      if (!hasScreenTotal) filas.push_back({idioma::tr("En pantalla"), {{nt, "fps"}}});
+    const bool splitVideo = st_.fg.videoInput >= 0.0f || st_.fpsCapa > 0.5f;
+    if (splitVideo) {
+      if (!basico && st_.fg.videoInput >= 0.0f)
+        filas.push_back({idioma::tr(st_.fg.videoWeft ? "Entrada a Weft" : "Entrada a MAKO"),
+                         {{std::to_string(std::lround(st_.fg.videoInput)), "fps"}}});
+      if (st_.fg.videoWeft && st_.fg.weftProduced >= 0.0f)
+        filas.push_back({idioma::tr("Producción de Weft"), {{std::to_string(std::lround(st_.fg.weftProduced)), "fps"}}});
+      filas.push_back({idioma::tr(hasScreenTotal ? "Originales en pantalla" : "Originales enviados"), {{nj, "fps"}}});
+      filas.push_back({idioma::tr(hasScreenTotal ? "Interpolados en pantalla" : "Interpolados enviados"), {{std::to_string(generatedLabel), "fps"}}});
+      if (!hasScreenTotal) filas.push_back({idioma::tr("Total enviado"), {{std::to_string(std::lround(onScreen)), "fps"}}});
+    } else if (!hasScreenTotal) {
+      filas.push_back({idioma::tr("Captura del visor"), {{nj, "fps"}}});
     }
   } else if (basico && cuenta && !generando && !st_.fg.screenConfirmed) {
     char nb[16];
@@ -2422,8 +2658,6 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       filas.push_back({idioma::tr("En pantalla"), {{np, "fps"}}});
     }
   }
-  if (dlss && !basico)
-    filas.push_back({idioma::tr("Profundidad"), {{nc, idioma::tr("mapas/s")}}});
   const bool nativeGeneration = st_.fg.gameGeneratedFps > 0.5f;
   if (!deVideo && nativeGeneration)
     filas.push_back({idioma::tr("Generados en el juego"), {{std::to_string(std::lround(st_.fg.gameGeneratedFps)), "fps"}}});
@@ -2432,11 +2666,13 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
     filas.push_back({idioma::tr("Salida del juego"), {{std::to_string(std::lround(st_.fg.gameOutputFps)), "fps"}}});
   /* (v1.18) with MAKO's counter (the layer above MAKO and the counter below, like vkDaedalus's): the game's frames and
      those MAKO generates, each second */
+  size_t productionRow = filas.size();
   if (!deVideo && cuenta && (st_.fg.screenConfirmed || !(basico && !generando))) {
     if (st_.fg.screenConfirmed && st_.fpsModo != 0) filas.push_back({idioma::tr("Juego"), {{nj, "fps"}}});
+    productionRow = filas.size();
     char nr[16], ng[16];
     std::snprintf(nr, sizeof nr, "%d", (int)std::lround(cReales));
-    std::snprintf(ng, sizeof ng, "%d", (int)std::lround(cGenerados));
+    std::snprintf(ng, sizeof ng, "%ld", generatedLabel);
     filas.push_back({st_.fg.screenConfirmed ? idioma::tr("En pantalla sin interpolar") : idioma::tr("Reales"), {{nr, "fps"}}});
     filas.push_back({st_.fg.screenConfirmed ? idioma::tr("En pantalla interpolados") : idioma::tr("Generados"), {{ng, "fps"}}});
     /* and the sum, what comes out of MAKO (Rodolfo: «no me da la cuenta»): with x3, each real one is three on screen, one
@@ -2477,21 +2713,39 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       wNum[j] = std::max(wNum[j], textWidth(f.segs[j].num, tamN)), wUni[j] = std::max(wUni[j], textWidth(f.segs[j].uni, tamF));
   float wCols = 0.0f;
   for (size_t j = 0; j < nCol; j++) wCols += wNum[j] + 4.0f + wUni[j] + (j + 1 < nCol ? hueco : 0.0f);
-  const float bw = std::max(borde + wRot + 14.0f + wCols + borde, basico ? 0.0f : borde + textWidth(titulo, 10.0f) + borde);
+  const std::string maps = depthValue + " " + idioma::tr("mapas/s");
+  const float heading = depthSlot
+      ? std::max(textWidth(neuralSourceLabel(true, st_.neuralAt), 10.0f), textWidth(idioma::tr("Modelo de serie"), 10.0f)) +
+            14.0f + std::max(textWidth(std::string("888 ") + idioma::tr("mapas/s"), 10.0f), textWidth(maps, 10.0f))
+      : textWidth(titulo, 10.0f);
+  const float bw = std::max(borde + wRot + 14.0f + wCols + borde, basico ? 0.0f : borde + heading + borde);
   /* (v1.18) the basic one, without a title: the rows start at the top and the height is its own, not the pill's */
-  const float paso = compacta ? 16.0f : 22.0f, y1 = basico ? 7.0f : (compacta ? 20.0f : 28.0f);
+  const float paso = compacta ? 18.0f : 22.0f, y1 = basico ? 8.0f : (compacta ? 27.0f : 31.0f);
   if (basico) ph = 0.0f;
-  const float alto = std::max(ph, y1 + paso * (float)filas.size() + (compacta ? 4.0f : 6.0f));
+  // GPU production can exceed the number of distinct presentations.
+  // Only add this game row if it fits the existing table's columns.
+  if (!deVideo && st_.fg.weftProduced >= 0.0f && nCol > 0) {
+    const std::string label = idioma::tr("Producción de Weft");
+    const auto rate = std::to_string(std::lround(st_.fg.weftProduced));
+    const float bottom = y0 + y1 + paso * float(filas.size() + 1) + 7.0f;
+    if (bottom <= float(H_) / sc_ && textWidth(label, tamR) <= bw - 2.0f * borde - 14.0f - wCols &&
+        textWidth(rate, tamN) <= wNum[0] && textWidth("fps", tamF) <= wUni[0])
+      filas.insert(filas.begin() + productionRow, Fila{label, {{rate, "fps"}}});
+  }
+  const float alto = std::max(ph, y1 + paso * (float)filas.size() + 7.0f);
   const float bx = xDer - bw;
   if (bx < 8.0f) return;
-  /* (v1.16) of the same height and colour as the pill, against the top (v1.17: taller if there are more rows) */
-  mask9({bx, y0 - top, bw + (orilla ? 8.0f : 0.0f), alto + top}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1),
-        Hud::canal(pal_.barra, 2), 0.94f);
-  cuadroFps_ = {bx, y0, bw + (orilla ? 8.0f : 0.0f), alto};
-  if (!basico) text(titulo, bx + borde, y0 + (compacta ? 5.0f : 9.0f), 10.0f, accent[0], accent[1], accent[2], 1.0f);
+  cuadroFps_ = {bx, y0, bw, alto};
+  drawPlaybackCard(cuadroFps_, accent, basico ? 15 : 18);
+  if (!basico) {
+    const float titleY = y0 + (compacta ? 7.0f : 10.0f);
+    text(titulo, bx + borde, titleY, 10.0f, mezcla(accent[0], 1, 0.24f), mezcla(accent[1], 1, 0.24f), mezcla(accent[2], 1, 0.24f), 1);
+    if (depthSlot) text(maps, xDer - borde - textWidth(maps, 10.0f), titleY, 10.0f, dim[0], dim[1], dim[2], dim[3]);
+    solid(bx + borde, y0 + y1 - 5, bw - 2 * borde, 1, accent[0], accent[1], accent[2], 0.23f);
+  }
   for (size_t i = 0; i < filas.size(); i++) {
     /* a single row (the FPS without DLSS), half way up as before */
-    const float y = filas.size() == 1 && !basico ? y0 + (compacta ? 27.0f : 39.0f) : y0 + y1 + paso * (float)i;
+    const float y = filas.size() == 1 ? y0 + y1 + (alto - y1 - 23) * 0.5f : y0 + y1 + paso * (float)i;
     text(filas[i].rot, bx + borde, y + 1.5f, tamR, dim[0], dim[1], dim[2], dim[3]);
     float x = bx + bw - borde - wCols;
     for (size_t j = 0; j < nCol; j++) {
@@ -2503,15 +2757,18 @@ void Hud::dibujaCuadroFps(float xDer, float ph, bool compacta, bool orilla, cons
       x += wNum[j] + 4.0f + wUni[j] + hueco;
     }
   }
-  drawFpsHint(orilla);
+  drawFpsHint();
 }
 
 Hud::Paleta Hud::paleta() const {
-  const auto mode = st_.controllerAccent ? marca::palette(*st_.controllerAccent)
+  const auto mode = st_.virtualTheme() ? marca::Palette::VirtualHub : st_.controllerAccent ? marca::palette(*st_.controllerAccent)
       : marca::palette(st_.sin3D || st_.pastilla2D, st_.sinRedPanel || st_.rendimiento,
                        (st_.panel || st_.ask) ? st_.oemPanel : st_.depthSource == depthmem::kOem,
                        !st_.panel && !st_.ask && st_.dlssLive);
   switch (mode) {
+    case marca::Palette::VirtualHub:
+      return {0x9AA7B4u, 0x56616Du, 0x65727Fu, 0x2A3038u, 0x0B0D10u, 0x12161Au, 0x101318u, 0x1B2027u, 0x171B21u,
+              0x21272Fu, 0x292F38u, 0x39414Au, 0x444E59u, 0x606C79u, 0x0C0F13u};
     case marca::Palette::ShaderHub:
       return {0xF2666Eu, 0xC8323Cu, 0xD8424Cu, 0x3C1D20u, 0x0F0809u, 0x170F10u, 0x120B0Cu, 0x261617u, 0x1D1112u,
               0x2B191Bu, 0x372023u, 0x4C2D31u, 0x533338u, 0x74474Du, 0x100A0Bu};
@@ -2534,7 +2791,7 @@ Hud::Paleta Hud::paleta() const {
 /* the accent of the viewer's pill and FPS box: the network's blue, the performance mode's amber, DLSS's green, the OEM mode's
    purple or ShaderHub's red */
 void Hud::pillAccent(float out[3]) const {
-  const auto accent = st_.controllerAccent.value_or(marca::accent(st_.pastilla2D || st_.sin3D,
+  const auto accent = st_.virtualTheme() ? marca::kVirtualHubAccent : st_.controllerAccent.value_or(marca::accent(st_.pastilla2D || st_.sin3D,
       st_.rendimiento || ((st_.panel || st_.ask) && st_.sinRedPanel),
       (st_.panel || st_.ask) ? st_.oemPanel : st_.depthSource == depthmem::kOem, st_.dlssLive));
   std::copy(accent.begin(), accent.end(), out);
@@ -2563,6 +2820,12 @@ void Hud::drawFpsPreview(const Rect &menu) {
   } else {
     st_.fg.reales = st_.fg.generados = 60.0f;
     st_.fg.enPantalla = 120.0f;
+    if (live.mode == 3) {
+      st_.fg.videoInput = 60.0f;
+      st_.fg.videoWeft = true;
+      st_.fg.screenTotal = 120.0f;
+      st_.fg.screenConfirmed = true;
+    }
     st_.fpsJuego = 60.0f, st_.fpsCapa = live.mode == 3 ? 60.0f : 0.0f, st_.fpsModo = live.mode, st_.pastilla2D = st_.sin3D;
   }
   st_.fpsEstilo = st_.previewStyle, st_.monitor = st_.previewRows;
@@ -2575,7 +2838,7 @@ void Hud::drawFpsPreview(const Rect &menu) {
   pillAccent(accent);
   const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f}, dim[4] = {0.68f, 0.70f, 0.74f, 0.90f};
   const size_t first = v_.size();
-  dibujaCuadroFps(vw, 56.0f, true, true, accent, ink, dim);
+  dibujaCuadroFps(vw, 56.0f, true, false, accent, ink, dim);
   hayRecorte_ = clipped, recorte_ = clip;
   if (v_.size() > first) {
     float x0 = 1e30f, x1 = -1e30f, y1 = 0.0f;
@@ -2694,32 +2957,136 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     for (bool &can : fila) can = false;
   menuFg_ = fgHelp_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   fgShown_ = fgMenuShown() ? anima(clv(95), st_.menuFg ? 1.0f : 0.0f, st_.menuFg ? 0.060f : 0.045f, 1.0f, 0.0f) : 0.0f;
-  const bool closed = !fgMenuShown();   /* (1.98) its size is worked out the same: the edge's notice is as tall as it */
+  if (!fgMenuShown()) {
+    fgWasOpen_ = false;
+    return;
+  }
   const int font = fuente_;
   fuente_ = hayBarlow_ ? 1 : 0;
+  /* Both edges share the cursor grab, hit testing, gamepad focus and close timer.
+     Only the game can expose the distributor. Keep the normal FG menu on the right. */
+  if (st_.gpu.left) {
+    const auto &gpu = st_.gpu;
+    const float w = std::min(410.0f, (float)vw - 12.0f), pad = 16.0f, inner = w - 2 * pad;
+    const int rows = 2 + int(gpu.neural) + int(gpu.beam);
+    const float row = std::clamp(std::floor(((float)vh - 122.0f) / rows), 43.0f, 67.0f);
+    const float h = 106.0f + row * rows, top = std::max(0.0f, ((float)vh - h) * 0.5f);
+    const float x = -w * (1.0f - fgShown_) * (1.0f - fgShown_);
+    if (st_.menuFg) menuFg_ = {x, top, w, h};
+    const float alpha = alfaGlobal_;
+    alfaGlobal_ *= fgShown_ * launcherAway_;
+    drawPlaybackCard({x, top, w, h}, accent);
+    drawPlaybackIcon({x + pad, top + 10, 28, 28}, icoChip_, accent);
+    textoCabe(idioma::tr("Distribuidor de carga entre tarjetas"), x + pad + 37, top + 14, 15.5f, inner - 99,
+              ink[0], ink[1], ink[2], 1);
+    mask9({x + w - pad - 52, top + 12, 52, 23}, 0, 11.5f, accent[0], accent[1], accent[2], 0.14f);
+    text("2 GPU", x + w - pad - 26, top + 16, 12.0f, mezcla(accent[0], 1, 0.36f), mezcla(accent[1], 1, 0.36f),
+         mezcla(accent[2], 1, 0.36f), 1.0f, true);
+    float y = top + 48.0f;
+    std::string help;
+    const auto buttons = [&](int id, const std::string &title, const std::string &note, int selected,
+                             const std::vector<std::string> &names, bool allowOther, const std::string &tip) {
+      const float noteW = std::min(textWidth(note, 11.0f), inner * 0.58f);
+      textoCabe(title, x + pad, y, 13.0f, inner - noteW - 8, ink[0], ink[1], ink[2], 1.0f);
+      if (!note.empty()) textoCabe(note, x + w - pad - noteW, y + 1, 11.0f, noteW, dim[0], dim[1], dim[2], dim[3]);
+      const float bw = (inner + 4.0f) / names.size() - 4.0f;
+      mask9({x + pad, y + 17, inner, row - 24}, 0, 18, 1, 1, 1, 0.055f);
+      for (int k = 0; k < (int)names.size(); ++k) {
+        const bool can = !gpu.shield && (k != (int)names.size() - 1 || allowOther) && (id != 15 || !gpu.app.empty()) &&
+                         !(id == 13 && k == 1 && (!gpu.split || gpu.viewerMoved)) &&
+                         !(id == 13 && k != 0 && !gpu.gamePlugin) && !(id == 14 && k == 1 && gpu.beamPinned) && !(id == 12 && k == 1 && gpu.viewerMoved);
+        const Rect box{x + pad + k * (bw + 4), y + 17.0f, bw, row - 24.0f};
+        const bool hover = box.inside(mx_, my_) || (st_.pad && !st_.padPointer && st_.padHit == int(HitFgOpcion0) + id * 8 + k);
+        if (hover) help = tip;
+        if (st_.menuFg) fgOpc_[id][k] = box, fgCan_[id][k] = can;
+        const bool picked = selected == k;
+        const uint64_t key = (uint64_t)(id * 8 + k);
+        const float focus = realce(clv(192, key), hover && can);
+        const float selectedAmount = anima(clv(193, key), picked ? 1.0f : 0.0f, 0.050f);
+        const float inset = box.h >= 30 ? 3.0f : 1.0f;
+        drawPlaybackChoice({std::round(box.x + inset), box.y + inset, std::round(box.w - 2 * inset), box.h - 2 * inset},
+                           accent, selectedAmount, focus, can ? 1.0f : 0.42f);
+        const auto label = [&](const std::string &s, float size, float dy) {
+          const float width = std::min(bw - 12.0f, textWidth(s, size));
+          textoCabe(s, box.x + (bw - width) * 0.5f, box.y + box.h * 0.5f + dy, size, width + 0.5f,
+                    ink[0], ink[1], ink[2], !can ? (picked ? 0.76f : 0.42f) : picked || hover ? 1.0f : 0.82f);
+        };
+        const std::string card = id == 13 && k ? (k == 1 ? gpu.viewerName : gpu.gameName) : std::string();
+        if (card.empty()) label(names[k], 12.0f, -7.0f);
+        else if (box.h < 30.0f) label(names[k] + " · " + card, 11.0f, -6.0f);
+        else {
+          label(names[k], 10.5f, -14.0f);
+          label(card, 12.0f, -1.0f);
+        }
+      }
+      y += row;
+    };
+    const std::string autoName = idioma::tr("Automático");
+    const std::vector<std::string> cards{autoName, gpu.output, gpu.other};
+    buttons(12, "Weft", gpu.activeWeft, gpu.weft, cards, gpu.wholeAllowed,
+            idioma::tr("Weft cambia en vivo sin mover Neural. En automático evita enviar cuadros de vuelta al juego."));
+    if (gpu.neural) buttons(13, idioma::tr("Renderizado neuronal"),
+                            !gpu.activeNeural.empty() ? gpu.activeNeural : gpu.gameConfirmed ? idioma::tr("Este juego") : idioma::tr("GPU del juego según el perfil"),
+                            !gpu.gamePlugin && !gpu.activeNeural.empty() ? 1 : gpu.model,
+                            {autoName, idioma::tr("En el visor"), idioma::tr("En el juego")}, !gpu.app.empty() && !gpu.viewerOnly,
+                            idioma::tr("Neural usa el visor o la tarjeta del juego si su complemento está activo."));
+    if (gpu.beam) buttons(14, "ShaderBeam", idioma::tr("Al volver a abrir el visor"), gpu.shader, cards, true,
+                          idioma::tr("ShaderBeam se mueve con todo el visor. Usar la otra tarjeta añade copias por cada refresco."));
+    buttons(15, "ReShade", idioma::tr("Se aplica al volver a abrir el juego"), gpu.effects,
+            {gpu.viewerName.empty() ? std::string(idioma::tr("En el visor")) : std::string(idioma::tr("En el visor")) + " · " + gpu.viewerName,
+             gpu.gameName.empty() ? std::string(idioma::tr("Inyectar en el juego")) : std::string(idioma::tr("En el juego")) + " · " + gpu.gameName}, !gpu.direct,
+            idioma::tr("Solo los efectos compatibles pueden pasar al juego. Los que usan la profundidad del visor se quedan aquí."));
+    if (gpu.shield) help = idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.");
+    if (help.empty() && gpu.weftFallback) help = idioma::tr("Weft sigue en la GPU del visor. La otra tarjeta no está lista o los cuadros no llegan a tiempo.");
+    if (help.empty() && !gpu.notice.empty()) help = gpu.notice;
+    if (help.empty()) help = idioma::tr("Weft cambia en vivo sin mover Neural. En automático evita enviar cuadros de vuelta al juego.");
+    solid(x + pad, y + 1, inner, 1, 1, 1, 1, 0.09f);
+    y += 7;
+    for (const auto &line : renglones(help, 11.5f, inner)) {
+      if (y + 13.0f > top + h - 4.0f) break;
+      text(line, x + pad, y, 11.5f, dim[0], dim[1], dim[2], dim[3]);
+      y += 14.0f;
+    }
+    alfaGlobal_ = alpha;
+    fuente_ = font;
+    fgWasOpen_ = false;
+    return;
+  }
   /* (3.0.12) with «Juegos (por defecto)» chosen as the scope, the rows show and edit the games' default (fg_defaults.h) */
   State::Fg g = st_.fg;
+  const bool shield = !g.video && (g.outsideOnly || st_.gpu.shield);
+  if (shield) {
+    g.scope = 0;
+    g.pendingWhy = 0;
+    if (g.modelo != 2) g.puesta = false;
+    g.modelo = 2;
+    g.mako = false;
+  }
   const bool defaultsScope = !g.video && !g.exe.empty() && g.scope == 1;
   if (defaultsScope) {
-    g.modelo = g.defModel <= 1 ? 2 : g.defModel == 3 ? 0 : 1, g.puesta = g.defOn, g.multiplicador = g.defMult, g.mailbox = g.defPresent == 1, g.jit = g.defPresent == 2,
-    g.objetivo = g.defTarget, g.blocked = 0, g.weftLive = false, g.weftJit = false;
+    g.modelo = g.defModel <= 1 ? 2 : g.defModel == 3 ? 0 : 1, g.puesta = g.defOn, g.multiplicador = g.defMult, g.mailbox = g.defPresent == 1, g.jit = g.defPresent == 2;
+    g.neural = g.defaultNeural;
+    g.objetivo = g.defTarget, g.adaptiveFps = g.defaultAdaptiveFps, g.blocked = 0, g.weftLive = false, g.weftJit = false;
   }
   /* (v1.18) over a video: the videos' generation, which is the viewer's and not MAKO's */
   const bool deVideo = g.video;
   /* (2.6.17) Weft (weft.h) generates in the viewer, with or without MAKO: a game's menu no longer needs MAKO to come out */
-  const bool weft = deVideo ? g.videoModelo != 0 : g.modelo == 2;
+  const fgmenu::Choices choices{g.mako, g.generador, g.lsfg};
+  const bool showModels = choices.selector(deVideo);
+  if (!showModels && !deVideo && g.modelo != 2) g.puesta = false;
+  if (!showModels && deVideo && g.videoModelo == 0) g.videoPuesta = false;
+  const bool weft = !showModels || (deVideo ? g.videoModelo != 0 : g.modelo == 2);
   /* (3.0.12) the models by their full names (Rodolfo: «dales también el nombre completo entre paréntesis»): the short one on the
      button, the full one on its second line and in its help */
   const std::string weftName = "Weft", weftFull = idioma::tr("generación de cuadros de SpatialHub");
   const std::string makoFull = idioma::tr("generación de cuadros de MAKO Renderer"), lsfgFull = "Lossless Scaling Frame Generation";
   /* on a CRT Weft fills to the refresh, always: the multiplier does not apply and Mailbox is not for it */
-  /* (3.0.6) with ShaderBeam on Weft does not fill at all, CRT or not (fgpacing::route: `fill ... && !in.beam`): the multiplier
-     is what it uses, and the menu says so instead of «fijo en un CRT» */
+  /* Only a beam spread over multiple refreshes overrides Weft pacing. */
   const bool crtFills = g.fillRefresh && !g.beamOn;
-  /* (3.0.12) 3: «Adaptativo» (fg_pacing.h, Adaptive), which keeps the batches: it does not fill */
+  /* Adaptive keeps its own goal. Neither its power nor its presentation needs a manual multiplier. */
   const int weftTarget = !weft ? 0 : crtFills ? 1 : std::max(0, std::min(3, deVideo ? g.videoObjetivo : g.objetivo));
   const bool weftFills = weft && !g.beamOn && (crtFills || weftTarget == 1 || weftTarget == 2);
-  const bool vale = deVideo || !g.exe.empty();
+  const bool vale = deVideo || !g.weftKey().empty();
   /* MAKO's or Lossless Scaling's generation cannot be turned on in this game as it runs (it was launched without MAKO, or
      through gamescope's WSI layer): what is chosen in its section is kept for the next launch */
   const bool deferred = !deVideo && vale && !weft && g.mako && g.blocked != 0;
@@ -2752,16 +3119,18 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x4), repartidos en su intervalo."),
       idioma::tr("Un cuadro para cada refresco de la pantalla, hecho para ese instante, venga el juego al ritmo que venga. Va algo más de un cuadro del juego por detrás."),
       idioma::tr("Lo mismo para uno de cada dos refrescos: la mitad del ritmo de la pantalla."),
-      idioma::tr("Adaptativo: el multiplicador se elige en cada momento para llegar al refresco de la pantalla, como mucho el elegido. Si el juego ya pasa del refresco, solo cuadros de verdad; tras un tirón o un menú vuelve con calma.")};
+      idioma::tr("Ajusta el límite de FPS con − y +. Al máximo, el objetivo sigue el refresco de la pantalla. Solo se aplica en Adaptativo.")};
   const std::vector<std::string> makoPresentHelp = {
       idioma::tr("MAKO presenta en orden, un cuadro por refresco, pida lo que pida el juego: lo más fluido. Vale al volver a abrir el juego."),
       idioma::tr("MAKO presenta el cuadro más reciente sin esperar al refresco: menos latencia, y puede saltarse cuadros. Vale al volver a abrir el juego.")};
   /* (2.6.17) why the game's generation waits for the next launch, as the game was found (launchdecision::Blocked) */
   /* (3.2.18) with the reason the viewer found for this run of the game (fg_next_launch.h): gamescope's HDR, Neural Forge, the WSI
      layer alone, or no MAKO in it */
+  const bool forgeAvailable = forgepresence::available();
   const std::string pendingWhy = g.pendingWhy ? std::string(idioma::tr(fgnext::reason(fgnext::whyOf(g.pendingWhy)))) : std::string();
   const std::string relaunchHelp =
       !pendingWhy.empty() ? pendingWhy + " " + idioma::tr("Lo que elijas aquí se guarda para ese inicio.")
+      : g.blocked == 2 && !forgeAvailable ? idioma::tr("Este juego se abrió por la capa WSI de Gamescope, incompatible con MAKO. Lo que elijas aquí se aplicará al volver a abrir el juego.")
       : g.blocked == 2 ? idioma::tr("Este juego se abrió por la capa de gamescope (así van Weft, Neural Forge y el HDR de gamescope), y MAKO nunca va con ella. Lo que elijas aquí se guarda y vale al volver a abrir el juego.")
                      : idioma::tr("Este juego se abrió sin MAKO, y MAKO solo entra al abrir el juego. Lo que elijas aquí se guarda y vale al volver a abrir el juego.");
   /* (3.2.18) and where it can never run (a 32-bit game, MAKO's 64-bit layer): its button in grey, with why */
@@ -2783,22 +3152,12 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const bool generates = weft || makoGenerates;
   /* Weft's own rows, the same over a game and over a video: how it presents, what its output keeps to and the multiplier, always
      there (a row that comes and goes would move what is under the pointer); what does not apply says so */
-  /* (2.7.x) what makes a choice do nothing now, said on its row (Rodolfo: «no noto diferencia alguna presionando entre Mailbox,
-     FIFO, las 3 opciones y x2, x3 y x4»; MEASURED in Raji at 72 frames on 165 Hz, 6 Dec 2026): ShaderBeam keeping FIFO, just in
-     time stood down, and the multipliers past the one that already fills the screen's refresh */
+  // A presentation fallback changes the queue, not the manual multiplier.
   const bool beamFifo = weft && g.beamHoldsFifo && !weftFills;
   const std::string presentTag = beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit) ? idioma::tr("FIFO por ShaderBeam")
                                  : g.weftJitDown                                                     ? idioma::tr("parado: va como FIFO")
                                                                                                      : std::string();
-  /* (2.7.5) up to x6, and a multiplier whose frames reach the refresh is capped at it (fgpacing::capped): Weft fills to the
-     refresh then, so the ones above it look the same and cost the same */
-  int fillsAt = 0;   /* the least multiplier whose frames already reach the refresh; the ones above it look the same */
-  const bool weftMailbox = !beamFifo && (deVideo ? g.videoMailbox && !g.videoJit : g.mailbox && !g.jit);   /* it goes past the refresh there */
-  if (weft && !weftFills && !weftMailbox && weftTarget != 3 && g.weftLive && g.weftReal > 1.0f && g.hzPantalla > 1.0f)   /* (3.0.12) adaptive is never capped */
-    for (int m = 2; m <= fgpacing::kWeftMost && !fillsAt; m++)
-      if (fgpacing::capped(g.weftReal, m, g.hzPantalla, false)) fillsAt = m;
-  const std::string multTag = fillsAt >= 2 && fillsAt < fgpacing::kWeftMost ? idioma::trf("x{} ya llena la pantalla", {std::to_string(fillsAt)}) : std::string();
-  const std::string weftMultHelp = idioma::tr("x2 genera un cuadro entre cada dos de verdad; x3, dos; y así hasta x6, cinco. Si los cuadros pasan del refresco de la pantalla, Weft hace uno para cada refresco, en su instante exacto: más no se verían.");
+  const std::string weftMultHelp = idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x6), repartidos en su intervalo.");
   /* (2.7.5) one row: generation's power button where x0 was, and x2 to x6 (Rodolfo: «en vez de on/off para la generación, muestra x2
      x3 x4 x5 y x6 pero agrega el botón de encendido donde estaría el x0»; «ahorra la primer fila y pone los números en la misma»).
      The power button turns generation off and on keeping the multiplier; an xN turns it on at that one. Every row sends aplicarFg's
@@ -2809,18 +3168,52 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   for (int m = 2; m <= fgpacing::kWeftMost; m++)
     multNames.push_back("x" + std::to_string(m)), multHelps.push_back(weftMultHelp), noMultHelps.push_back(noMultHelp), multCodes.push_back(m - 1);
   std::vector<std::string> weftPaceHelp = paceHelp;
-  weftPaceHelp[0] = idioma::tr("Tantos cuadros por cada cuadro de verdad (x2 a x6), repartidos en su intervalo.");
+  weftPaceHelp[0] = weftMultHelp;
   auto weftRows = [&](int paceRow, int present, int mult, bool on, const std::string &onHelp) {
     std::vector<std::string> helps = weftFills ? noMultHelps : multHelps;
     if (on && !onHelp.empty()) helps[0] += " " + onHelp;
     Fila row{2, idioma::tr("Generación"), multNames, weftFills ? -1 : std::clamp(mult - 1, 1, fgpacing::kWeftMost - 1), helps, multCodes, {},
-             weftFills ? notApplied : multTag, 2};
+             weftFills ? notApplied : std::string(), 2};
+    if (weftTarget == 3 || crtFills) {
+      row.opc = {""}; row.code = {0}; row.elegida = -1;
+      row.help = {idioma::tr("Enciende o apaga la generación automática.")};
+      if (crtFills) row.tag = idioma::tr("prioridad a los originales");
+      else if (!g.beamOn && weftlimit::maximum(g.hzPantalla)) {
+        const int limit = weftlimit::display(deVideo ? g.videoAdaptiveFps : g.adaptiveFps, g.hzPantalla);
+        row.tag = idioma::tr("Límite de FPS");
+        row.opc = {"", "-", std::to_string(limit) + " FPS", "+"};
+        row.code = {0, weftlimit::minus, -1, weftlimit::plus};
+        row.help.resize(4, paceHelp[3]);
+      }
+    }
     row.power = true, row.on = on;
     filas.push_back(row);   /* first: on or off, then how it presents and keeps time */
     filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox", idioma::tr("Justo a tiempo")}, beamFifo && present == 1 ? 0 : present, weftPresentHelp, {}, {}, presentTag, 2});
     filas.push_back({paceRow, idioma::tr("Ritmo de salida"), {idioma::tr("Multiplicador"), idioma::tr("Refresco"), std::string(idioma::tr("Refresco")) + " / 2", idioma::tr("Adaptativo")}, weftTarget,
                      crtFills ? std::vector<std::string>{crtPaceHelp, crtPaceHelp, crtPaceHelp, crtPaceHelp} : weftPaceHelp, {}, {},
                      crtFills ? idioma::tr("fijo en un CRT") : g.beamOn ? idioma::tr("no aplica con ShaderBeam") : "", 2});   /* (3.0.6) as fgpacing::route */
+    if (!deVideo) {
+      const std::string help = idioma::tr("Con Weft activo, el visor ajusta solo la resolución interna de Neural Render. Al apagar esta opción se usa la resolución elegida en Efectos.");
+      const std::string targetsHelp = idioma::tr("Cada opción indica una cantidad de píxeles equivalente en 16:9. Debajo ves el tamaño aproximado que procesaría el modelo con tu imagen. La salida del juego conserva su resolución.");
+      Fila neural{0, "", {idioma::tr("Optimizar Neural Render con Weft"), idioma::tr(g.neuralExpanded ? "Ocultar" : "Avanzado")}, -1,
+                  {help, g.neural.automatic ? targetsHelp : help}, {weftneural::toggle, weftneural::expand}};
+      neural.power = true, neural.on = g.neural.automatic;
+      filas.push_back(neural);
+      if (g.neural.automatic && g.neuralExpanded) {
+        Fila targets{0, idioma::tr("Resolución interna de Neural Render con Weft"), {}, -1};
+        for (int code = weftneural::first; code <= weftneural::last; ++code) {
+          const int target = weftneural::targets[code - weftneural::first];
+          targets.code.push_back(code);
+          targets.opc.push_back(std::to_string(target) + "p");
+          targets.help.push_back(targetsHelp);
+          if (g.neural.target == target) targets.elegida = code - weftneural::first;
+          const float scale = weftneural::modelScale(g.neuralWidth, g.neuralHeight, target);
+          targets.notes.push_back(scale > 0.f ? std::to_string(std::lround(g.neuralWidth * scale)) + " × " +
+                                                 std::to_string(std::lround(g.neuralHeight * scale)) : "");
+        }
+        filas.push_back(targets);
+      }
+    }
   };
   /* MAKO's (in the game, and MAKO FG's host for videos): up to x4; x5 and x6 are there in grey, with why */
   const std::string makoTop = idioma::tr("MAKO llega a x4: x5 y x6 son de Weft");
@@ -2836,8 +3229,10 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     /* (2.6.17) who generates: MAKO FG (its host) or Weft; and, with Weft, how the viewer presents */
     /* (3.0.12) Automático (Weft) first and the default, then Weft, then MAKO FG's host; the codes stay aplicarFg's (0 MAKO, 1 Weft, 2 auto) */
     filas.push_back({-1, idioma::tr("VÍDEOS (POR DEFECTO)"), {}, -1, {}, {}, {}, idioma::tr("todos los vídeos"), 0});
-    filas.push_back({1, idioma::tr("Modelo"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG"}, g.videoModelo == 2 ? 0 : g.videoModelo == 1 ? 1 : 2,
-                     {autoHelp, weftHelp, makoHelp}, {2, 1, 0}, {idioma::tr("recomendado"), weftFull, makoFull}});
+    if (showModels) {
+      filas.push_back({1, idioma::tr("Modelo"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG"}, g.videoModelo == 2 ? 0 : g.videoModelo == 1 ? 1 : 2,
+                       {autoHelp, weftHelp, makoHelp}, {2, 1, 0}, {idioma::tr("recomendado"), weftFull, makoFull}});
+    }
     if (weft) weftRows(5, g.videoJit ? 2 : g.videoMailbox && !weftFills ? 1 : 0, g.videoMult, g.videoPuesta, {});
     else if (generates) makoMult(g.videoPuesta, g.videoMult, 0);
     /* (v1.18) and its upscaling (reescala.h; Rodolfo: «si se puede que tambien se puedan reescalar los videos desde
@@ -2850,29 +3245,35 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   } else if (vale && defaultsScope) {
     /* (3.0.12) the games' default (fg_defaults.h): its model, and the chosen one's rows, as the game's below */
     filas.push_back({kFgScope, idioma::tr("Ajustes de"), {idioma::tr("Este juego"), idioma::tr("Juegos (por defecto)")}, 1, {scopeHelp, scopeHelp}, {}, {}, "", 2});
-    filas.push_back({kFgDefaultModel, idioma::tr("Modelo por defecto"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG", "LSFG"}, g.defModel,
-                     {autoHelp, weftHelp, makoHelp, lsfgHelp}, {}, {idioma::tr("recomendado"), weftFull, makoFull, lsfgFull}, idioma::tr("en vivo"), 2});
+    if (showModels) {
+      filas.push_back({kFgDefaultModel, idioma::tr("Modelo por defecto"), {std::string(idioma::tr("Automático")) + " (Weft)", weftName, "MAKO FG", "LSFG"}, g.defModel,
+                       {autoHelp, weftHelp, makoHelp, lsfgHelp}, {}, {idioma::tr("recomendado"), weftFull, makoFull, lsfgFull}, idioma::tr("en vivo"), 2});
+    }
     if (weft) weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta, {});
     else makoMult(g.puesta, g.multiplicador, 1);
   } else if (vale) {
     /* (3.0.12) whose settings these are: this game's, or the games' default */
-    filas.push_back({kFgScope, idioma::tr("Ajustes de"), {idioma::tr("Este juego"), idioma::tr("Juegos (por defecto)")}, 0, {scopeHelp, scopeHelp}, {}, {},
-                     g.propio ? idioma::tr("propio") : idioma::tr("sigue al por defecto"), 2});
-    if (g.propio) filas.push_back({kFgBackToDefault, "", {idioma::tr("Volver al por defecto")}, -1, {idioma::tr("Este juego deja lo suyo y sigue a «Juegos (por defecto)».")}, {}, {}, "", 2});
-    /* (2.6.17) where: the viewer, live; or the game, as the launch allows */
-    filas.push_back({kFgWhere, idioma::tr("Dónde se generan los cuadros"), {std::string(idioma::tr("En el visor")) + " · Weft", std::string(idioma::tr("En el juego")) + " · MAKO FG / LSFG"}, weft ? 0 : g.mako ? 1 : -1,
-                     {weftHelp + " " + idioma::tr("Se enciende y se apaga en vivo, se haya abierto el juego como se haya abierto."),
-                      g.never ? neverWhy :
-                      std::string(idioma::tr("MAKO FG o Lossless Scaling generan dentro del juego, con la capa de MAKO. MAKO solo entra al abrir el juego y nunca va con la capa de gamescope: dentro de gamescope, el juego presenta entonces por Xwayland.")) +
-                          (g.mako && g.blocked != 0 ? " " + relaunchHelp : std::string())},
-                     {},
-                     {idioma::tr("recomendado · en vivo, sin tocar el juego"),
-                      !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.never ? idioma::tr("no se puede: juego de 32 bits, MAKO de 64")
-                      : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
+    if (!shield) {
+      filas.push_back({kFgScope, idioma::tr("Ajustes de"), {idioma::tr("Este juego"), idioma::tr("Juegos (por defecto)")}, 0, {scopeHelp, scopeHelp}, {}, {},
+                       g.propio ? idioma::tr("propio") : idioma::tr("sigue al por defecto"), 2});
+      if (!shield && g.propio) filas.push_back({kFgBackToDefault, "", {idioma::tr("Volver al por defecto")}, -1, {idioma::tr("Este juego deja lo suyo y sigue a «Juegos (por defecto)».")}, {}, {}, "", 2});
+      /* (2.6.17) where: the viewer, live; or the game, as the launch allows */
+      if (showModels) {
+        filas.push_back({kFgWhere, idioma::tr("Dónde se generan los cuadros"), {std::string(idioma::tr("En el visor")) + " · Weft", std::string(idioma::tr("En el juego")) + " · MAKO FG / LSFG"}, weft ? 0 : !shield && g.mako ? 1 : -1,
+                         {weftHelp + " " + idioma::tr("Se enciende y se apaga en vivo, se haya abierto el juego como se haya abierto."),
+                          g.never ? neverWhy :
+                          std::string(idioma::tr("MAKO FG o Lossless Scaling generan dentro del juego, con la capa de MAKO. MAKO solo entra al abrir el juego y nunca va con la capa de gamescope: dentro de gamescope, el juego presenta entonces por Xwayland.")) +
+                              (g.mako && g.blocked != 0 ? " " + relaunchHelp : std::string())},
+                         {},
+                         {idioma::tr("recomendado · en vivo, sin tocar el juego"),
+                          shield ? idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.") : !g.mako ? idioma::tr("hace falta MAKO, que no está instalado") : g.never ? idioma::tr("no se puede: juego de 32 bits, MAKO de 64")
+                          : g.blocked != 0 ? idioma::tr("se aplica al volver a abrir el juego") : idioma::tr("en vivo: MAKO ya está en este juego")}});
+      }
+    }
     if (weft) {
       filas.push_back({-1, std::string(idioma::tr("EN EL VISOR")) + " · WEFT", {}, -1, {}, {}, {}, idioma::tr("en vivo"), 0});
       weftRows(3, g.jit ? 2 : g.mailbox && !weftFills ? 1 : 0, g.multiplicador, g.puesta, weftOnHelp);
-    } else if (g.mako) {
+    } else if (g.mako && !shield) {
       /* the section's name says when its rows hold; live, only the two MAKO takes at launch say it */
       const std::string when = deferred ? std::string() : whenRelaunch;
       /* (3.2.18) what waits says so by name: «pendiente», until the game is opened again */
@@ -2889,7 +3290,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
           if (std::abs(g.flujo - kFlow[k]) < std::abs(g.flujo - kFlow[flow])) flow = k;
         filas.push_back({3, idioma::tr("Flujo"), {"50 %", "75 %", "85 %", "100 %"}, flow, {}, {}, {}, "", 1});
         filas.push_back({4, idioma::tr("Modo rendimiento"), {idioma::tr("No"), idioma::tr("Sí")}, g.rendimiento ? 1 : 0, {}, {}, {}, "", 1});
-        /* (v1.52) Rodolfo: «añade opcion fifo a mako». Row 6: the 5 is the install button */
+        // Row 6 controls presentation. Row 5 belongs to video pacing.
         filas.push_back({6, idioma::tr("Presentación"), {"FIFO", "Mailbox"}, g.mailbox ? 1 : 0, makoPresentHelp, {}, {}, when, 1});
       }
       /* (3.2.18) «Cerrar y aplicar» (close_and_apply.h) where the game is Steam's: the game and Steam close, what waits is applied
@@ -2908,11 +3309,16 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const auto codeOf = [](const Fila &f, size_t k) { return k < f.code.size() ? f.code[k] : (int)k; };
   auto disponible = [&](const Fila &f, size_t k) {
     const int id = f.id, code = codeOf(f, k);
-    if (id == kFgWhere) return code == 0 || (g.mako && !g.never);   /* (3.2.18) never in a 32-bit game with MAKO's 64-bit layer */
+    if (id == 0 && code >= weftneural::toggle)
+      return !deVideo && weft && (code == weftneural::toggle || g.neural.automatic);
+    if (shield && id == kFgScope) return false;
+    if (id == kFgWhere) return showModels && (code == 0 || (!shield && !g.never));   // Viewer-only protection
     if (id == kFgScope || id == kFgBackToDefault || id == kFgCloseApply) return true;   /* (3.0.12) */
     if (id == kFgDefaultModel) return code <= 1 || (g.mako && (code == 2 ? g.generador : g.lsfg));
     if (id == 2 && code == 0) return true;                                /* (2.7.5) the power button, always */
-    if (weft && id == 2) return !weftFills;                               /* «no aplica» */
+    if (weft && id == 2 && weftTarget == 3 && !g.beamOn)
+      return weftlimit::enabled(deVideo ? g.videoAdaptiveFps : g.adaptiveFps, g.hzPantalla, code);
+    if (weft && id == 2) return !weftFills && weftTarget != 3;                               /* «no aplica» */
     if (!weft && id == 2) return code <= 3;                               /* (2.7.5) MAKO: up to x4 */
     if (weft && id == (deVideo ? 5 : 3)) return !crtFills || code == 1;   /* a CRT: its refresh, always (not with ShaderBeam, 3.0.6) */
     if (id == 6 && code == 1 && weftFills) return false;   /* (2.6.17) a CRT, and filling to the refresh: FIFO, plain or just in time */
@@ -2924,22 +3330,31 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   /* the line below the rows: with a game, what was adjusted by itself; with a video, what its upscaling does */
   const std::string renglon = deVideo ? (g.reescala ? g.reescalaDicho : std::string()) : weft ? std::string() : g.automatico;
   const bool renglonAuto = vale && !renglon.empty();
-  const float mw = 320.0f, pad = 18.0f, inner = mw - 2.0f * pad, tam = 12.0f, gap = 3.0f, buttonH = 30.0f, tallH = 44.0f, labelH = 20.0f, after = 14.0f;
-  const float line = 16.0f, edge = 8.0f, sectionH = 30.0f;
+  const float mw = std::min(352.0f, (float)vw - 12), pad = 16, inner = mw - 2 * pad, tam = 12, gap = 3;
+  // Leave room for the pill and size the rows before deciding how much footer text fits.
+  const float edge = 8, line = 16;
+  const float reserved = st_.overlayOn ? pillPanel_.y + pillPanel_.h : 0.0f;
+  const float available = vh - reserved - 2 * edge;
+  const bool dense = available < 850, tight = available < 690;
+  const float buttonH = tight ? 24 : dense ? 26 : 30, tallH = tight ? 36 : dense ? 40 : 44;
+  const float labelH = tight ? 15 : dense ? 16 : 19, sectionH = dense ? 26 : 30;
+  float after = dense ? 6 : 11;
   /* up to four buttons in a row; more (the videos' final resolution), in rows of three; the ones with two lines, one per row */
-  auto perRow = [](const Fila &f) { return !f.notes.empty() ? (size_t)1 : f.power ? f.opc.size() : f.opc.size() > 4 ? (size_t)3 : std::max<size_t>(1, f.opc.size()); };
+  auto neuralTargets = [](const Fila &f) { return f.id == 0 && !f.code.empty() && f.code[0] == weftneural::first; };
+  auto perRow = [&](const Fila &f) { return neuralTargets(f) ? f.opc.size() : !f.notes.empty() ? (size_t)1 : f.power ? f.opc.size() : f.opc.size() > 4 ? (size_t)3 : std::max<size_t>(1, f.opc.size()); };
   auto rowsOf = [&](const Fila &f) { return (f.opc.size() + perRow(f) - 1) / perRow(f); };
-  auto heightOf = [&](const Fila &f) { return f.notes.empty() ? buttonH : tallH; };
-  auto tall = [&](const Fila &f) { return f.id < 0 ? sectionH : labelH + (heightOf(f) + gap) * (float)rowsOf(f) - gap + 6.0f + after; };
+  auto heightOf = [&](const Fila &f) { return neuralTargets(f) && !f.notes.front().empty() ? 58.f : f.notes.empty() ? buttonH : tallH; };
+  auto tall = [&](const Fila &f) { return f.id < 0 ? sectionH : (f.rot.empty() ? 0.f : labelH) + (heightOf(f) + gap) * (float)rowsOf(f) - gap + 6.0f + after; };
   /* (2.6.17) Weft at work, in three figures: what comes, what it makes and what each one costs */
   const bool tiles = weft && vale && !defaultsScope;   /* (3.0.12) the default has no figures of its own */
-  const float tileH = 46.0f, tilesTall = labelH + tileH + (g.weftJit ? line + 2.0f : 0.0f) + (g.weftLive && g.weftShare >= 0.0f ? line + 2.0f : 0.0f) + after;
+  const float tileH = 46.0f;
+  const float tilesTall = labelH + tileH + (g.weftJit ? line + 2 : 0) + (g.weftLive && g.weftShare >= 0.0f ? line + 2 : 0);
   /* (v1.18) without MAKO FG, its button below the options (Rodolfo: «offer an install button»): it downloads and installs
      it without root (see mako.h); while downloading, the same button is the progress bar */
-  const bool botonInstalar = !deVideo && !weft && g.mako && (!g.generador || g.instalando);
-  std::string pie = g.aviso;
+  const bool installProgress = !shield && !deVideo && !weft && g.mako && g.instalando;
+  std::string pie = shield && g.virtualProfile.empty() ? idioma::tr("Escudo activo. Solo se usa el visor. Si el juego ya estaba abierto, reinícialo.") : g.aviso;
   if (pie.empty() && defaultsScope) pie = scopeHelp;   /* (3.0.12) */
-  if (pie.empty() && !deVideo && vale && !weft && g.mako && g.launchNeuralForge && g.enGamescope)
+  if (pie.empty() && !deVideo && vale && !weft && g.mako && forgeAvailable && g.launchNeuralForge && g.enGamescope)
     pie = idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
   /* (3.2.18) what waits for the next launch stays said while it waits, after whatever the last touch said: the reason, what was
      turned off for it and comes back by itself, and that Weft goes on meanwhile */
@@ -2947,7 +3362,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     pie = (g.aviso.empty() ? std::string() : g.aviso + (g.aviso.back() == '.' ? " " : ". ")) + (g.closeArmed ? std::string() : pendingWhy);
     if (g.heldHdr && !g.closeArmed) pie += std::string(" ") + idioma::tr("El HDR queda apagado en este juego mientras MAKO genere en él, y vuelve solo después.");
     if (g.weftKeeps && !g.closeArmed) pie += std::string(" ") + idioma::tr("Mientras, Weft sigue generando en el visor hasta que cierres el juego.");
-    if (g.launchNeuralForge && g.enGamescope && !g.closeArmed)
+    if (forgeAvailable && g.launchNeuralForge && g.enGamescope && !g.closeArmed)
       pie += std::string(" ") + idioma::tr("Con Neural Forge, generar en el juego obliga a presentar por Xwayland, donde su captura se midió a 2–3 cuadros por segundo en un juego. Weft genera en el visor y deja al juego en la capa de gamescope.");
   }
   if (pie.empty() && deferred) pie = relaunchHelp;
@@ -2964,26 +3379,16 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     pie = idioma::tr(optconflict::check(optconflict::State().set(optconflict::kBeamMultiRefresh), optconflict::kWeftMailbox).reason);
   if (pie.empty() && g.weftJitDown)
     pie = idioma::tr("«Justo a tiempo» se ha parado y ahora va como FIFO: sus cuadros no llegaban a su refresco. Vuelve solo cuando las vueltas caben de nuevo.");
-  std::string above = multNames.back();   /* the multipliers above the one that fills: «x6», or «x3 a x6» */
-  if (fillsAt + 1 < fgpacing::kWeftMost)
-    above = idioma::trf("x{} a x6", {std::to_string(fillsAt + 1)});
-  if (pie.empty() && fillsAt >= 2 && fillsAt < fgpacing::kWeftMost)
-    pie = idioma::trf("Con {} cuadros de verdad por segundo, x{} ya llega a los {} Hz de la pantalla: desde ahí Weft hace un cuadro para cada refresco, en su instante exacto ({} distintos por segundo en pantalla), y {} se ven igual sin costar más.",
-                      {std::to_string((int)std::lround(g.weftReal)), std::to_string(fillsAt), std::to_string((int)std::lround(g.hzPantalla)),
-                       std::to_string((int)std::lround(g.weftShown)), above});
   if (pie.empty() && weft)
-    pie = idioma::tr("Weft genera los cuadros en el visor, a partir de lo capturado: no necesita MAKO ni nada dentro del juego. Es una prueba: puede fallar en los bordes que se tapan y en los movimientos muy rápidos.");
-  if (pie.empty() && deVideo && !generates)
-    pie = idioma::tr("Para generar cuadros en los vídeos hace falta MAKO FG: se instala en la pestaña FG del panel. El reescalado es por shader (FSR 1).");
+    pie = !showModels ? weftHelp : idioma::tr("Weft genera los cuadros en el visor, a partir de lo capturado: no necesita MAKO ni nada dentro del juego. Es una prueba: puede fallar en los bordes que se tapan y en los movimientos muy rápidos.");
   if (pie.empty() && deVideo)
     pie = idioma::tr("Los cuadros los genera el visor entre cuadro y cuadro del vídeo (con Movie Mode, ninguno). El reescalado es por shader (FSR 1): sus ajustes, en la pestaña Reescalado del panel.");
   if (pie.empty()) {
     if (!g.mako) pie = idioma::tr("MAKO no está instalado: sin él, los cuadros los puede generar Weft, en el visor.");
     else if (g.instalando)
       pie = idioma::tr("Bajando MAKO FG V1.24 de Hugging Face: cada archivo se comprueba (SHA-256) antes de ponerlo. No pide root.");
-    else if (g.exe.empty()) pie = idioma::tr("Sin un juego debajo: la generación de cuadros va en el juego, no en el vídeo.");
-    else if (!g.generador && !g.lsfg) pie = idioma::tr("MAKO no tiene con qué generar: instala MAKO FG con el botón (no pide root) o pon Lossless Scaling en Steam.");
-    else if (g.modelo == 1 && !g.generador) pie = idioma::tr("MAKO FG no está instalado: instálalo con el botón (no pide root); mientras, LSFG ya genera.");
+    else if (g.weftKey().empty()) pie = idioma::tr("Sin un juego debajo: la generación de cuadros va en el juego, no en el vídeo.");
+    else if (g.modelo == 1 && !g.generador) pie = idioma::tr("hace falta MAKO FG, que no está instalado");
     else if (g.modelo == 0 && !g.lsfg) pie = idioma::tr("Lossless Scaling no está en Steam: elige MAKO FG.");
     else if (!g.puesta && g.modoPresenta >= 0 && g.modoPresenta != 2 && g.modoPresenta != 3 && g.hzPantalla > 1.0f)
       pie = idioma::trf("El juego no presenta sincronizado con la pantalla (sin FIFO): a {} Hz puede verse a saltos. En Integraciones, «Límite de FPS» → «Pantalla» lo sincroniza con el máximo de cada pantalla.", {std::to_string((int)std::lround(g.hzPantalla))});   /* (v1.27) */
@@ -2998,29 +3403,28 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       pie = idioma::trf("Adaptativo: el juego da los cuadros que puede y MAKO genera los que faltan hasta el refresco de la pantalla, como mucho x{}.",
                         {std::to_string(g.multiplicador)});
     else pie = idioma::tr("Elige el multiplicador, el flujo (más flujo, más calidad y más coste) y el modo rendimiento: quedan en el perfil de MAKO de este juego.");
-    if (botonInstalar && !g.instalando)
-      pie += std::string(" ") + idioma::tr("MAKO FG V1.24 es de uso no comercial (licencia CC BY-NC 4.0).");
   }
-  std::vector<std::string> title = renglones(idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : "GENERACIÓN DE CUADROS"), 11.0f, inner);
+  const std::string title = idioma::tr(deVideo ? "VÍDEO · GENERACIÓN DE CUADROS Y REESCALADO" : "Generación de cuadros");
+  const std::string source = g.weftKey();
+  const float header = source.empty() ? 50.0f : tight ? 52.0f : 58.0f;
   const std::vector<std::string> autoLines = renglonAuto ? renglones(renglon, tam, inner) : std::vector<std::string>();
   std::vector<std::string> lineasPie = renglones(pie, 11.5f, inner);
-  float body = 14.0f + line * (float)title.size() + (g.exe.empty() ? 0.0f : line) + 10.0f;
-  for (const Fila &f : filas) body += tall(f);
-  if (tiles) body += tilesTall;
-  if (botonInstalar) body += buttonH + after;
-  if (renglonAuto) body += labelH + line * (float)autoLines.size() + after;
-  /* on a small canvas the footer is what gives way: the buttons go first */
-  const float most = (float)vh - 2.0f * edge;
-  bool cut = false;
-  while (lineasPie.size() > 1 && body + line * (float)lineasPie.size() + 10.0f > most) lineasPie.pop_back(), cut = true;
-  if (cut) lineasPie.back() += "…";
-  const float alto = body + line * (float)lineasPie.size() + 10.0f;
-  fgAlto_ = alto;
-  if (closed) {
-    fgWasOpen_ = false;
-    fuente_ = font;
-    return;
-  }
+  const auto bodyHeight = [&] {
+    float h = header;
+    for (const Fila &f : filas) h += tall(f);
+    if (tiles) h += tilesTall + after;
+    if (installProgress) h += buttonH + after;
+    if (renglonAuto) h += labelH + line * (float)autoLines.size() + after;
+    return h;
+  };
+  const float footerPad = 12;
+  const float desired = line * (float)lineasPie.size() + footerPad;
+  while (after > 3 && bodyHeight() + desired > available) --after;
+  const float body = bodyHeight();
+  const size_t lines = (size_t)std::max(0.f, std::floor((available - body - footerPad) / line));
+  if (!lines) lineasPie.clear();
+  else if (lineasPie.size() > lines) lineasPie = helpLines(pie, 11.5f, inner, (int)lines);
+  const float alto = body + line * (float)lineasPie.size() + footerPad;
   /* (1.98) where: always in the middle of the screen's height, over a game, a video or in ShaderHub alike (Rodolfo: «que en todas el framegen
      este elegante y a la misma altura»); below the pill if it would go under it */
   if (st_.menuFg && !fgWasOpen_) fgTop_ = 0.5f * ((float)vh - alto);
@@ -3033,11 +3437,10 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const size_t first = v_.size();
   const float alpha = alfaGlobal_, whole = alpha * fgShown_ * launcherAway_;
   alfaGlobal_ = whole;
-  /* (1.98) against the edge, like the pill, with its left corners round; its name calm, and each row a group of choices where the chosen
-     one has its colour as an outline and a tint, as in the pill */
-  mask9({x0, y0, mw + 14.0f, shownTall}, 1, 14.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
+  drawPlaybackCard({x0, y0, mw, shownTall}, accent);
   float lit[3];
-  for (int i = 0; i < 3; i++) lit[i] = accent[i] + (1.0f - accent[i]) * 0.38f;
+  // Small labels need a lighter foreground on the red and violet selection fills.
+  for (int i = 0; i < 3; i++) lit[i] = mezcla(accent[i], 1, 0.52f);
   /* (2.6.17) each thing's colour: the viewer's is the accent; the game's, warm (what waits for another launch is not the viewer's to give) */
   const float warm[3] = {1.0f, 0.66f, 0.28f}, warmLit[3] = {1.0f, 0.80f, 0.52f};
   const auto tintOf = [&](const Fila &f, size_t k, bool light) -> const float * {
@@ -3048,17 +3451,24 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   const auto over = [&](const Rect &r, int id, int code) {
     return st_.menuFg && (r.inside(mx_, my_) || (st_.pad && !st_.padPointer && id >= 0 && st_.padHit == (int)HitFgOpcion0 + id * 8 + code));
   };
-  float y = y0 + 16.0f;
-  icono({x0 + pad, y - 1.0f, 16.0f, 16.0f}, icoFg_, lit[0], lit[1], lit[2], 1.0f);
-  for (size_t i = 0; i < title.size(); i++) {
-    text(title[i], x0 + pad + (i == 0 ? 24.0f : 0.0f), y, 11.0f, ink[0], ink[1], ink[2], 0.92f);
-    y += line;
+  drawPlaybackIcon({x0 + pad, y0 + (source.empty() ? 10.0f : 13.0f), 30, 30}, icoFg_, accent);
+  const float titleX = x0 + pad + 40;
+  float titleSpace = inner - 40;
+  if (st_.menuFg && !st_.overlayOn && cuadroFps() && !st_.ask && !st_.oemAsk) {
+    dibujaCuadroFps(x0 + mw - pad, 30, true, true, accent, ink, dim, y0 + (header - 30) * 0.5f);
+    fpsBoxPainted_ = cuadroFps_;
+    if (cuadroFps_.w > 0) titleSpace -= cuadroFps_.w + 8;
   }
-  if (!g.exe.empty()) {
-    textoCabe(g.exe, x0 + pad, y, 10.5f, inner, dim[0], dim[1], dim[2], dim[3]);
-    y += line;
+  if (deVideo && source.empty() && textWidth(title, 12.5f) > titleSpace) {
+    const auto lines = helpLines(title, 12.5f, titleSpace, 2);
+    for (size_t i = 0; i < lines.size(); ++i)
+      textoCabe(lines[i], titleX, y0 + 9 + 15 * i, 12.5f, titleSpace, ink[0], ink[1], ink[2], 1);
+  } else {
+    textoCabe(title, titleX, y0 + (source.empty() ? 15 : 10), deVideo ? 12.5f : 15.5f,
+              titleSpace, ink[0], ink[1], ink[2], 1);
   }
-  y += 10.0f;
+  if (!source.empty()) textoCabe(source, titleX, y0 + 30, 11.f, titleSpace, dim[0], dim[1], dim[2], dim[3]);
+  float y = y0 + header;
   std::string hoverHelp;   /* (2.6.17) the option under the pointer has something to say */
   Rect hoverAt{};
   for (const Fila &f : filas) {
@@ -3069,29 +3479,40 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     if (f.id < 0) {   /* a section's name, under a hairline: whose rows follow, and when they hold */
       mask9({x0 + pad, y + 2.0f, inner, 1.0f}, 0, 0.5f, 1.0f, 1.0f, 1.0f, 0.10f);
       mask9({x0 + pad, y + 13.0f, 3.0f, 11.0f}, 0, 1.5f, rowTint[0], rowTint[1], rowTint[2], 0.95f);
-      const float tagW = f.tag.empty() ? 0.0f : textWidth(f.tag, 10.5f) + 8.0f;
-      textoCabe(f.rot, x0 + pad + 9.0f, y + 12.0f, 10.5f, inner - 9.0f - tagW, ink[0], ink[1], ink[2], 0.92f);
-      if (!f.tag.empty()) text(f.tag, x0 + pad + inner - tagW + 8.0f, y + 12.0f, 10.5f, rowLit[0], rowLit[1], rowLit[2], 0.95f);
+      const float headingY = std::round(y) + 11.0f;
+      const float tagW = f.tag.empty() ? 0.0f : textWidth(f.tag, 11.0f) + 8.0f;
+      textoCabe(f.rot, x0 + pad + 9.0f, headingY, 12.0f, inner - 9.0f - tagW, ink[0], ink[1], ink[2], 0.92f);
+      if (!f.tag.empty()) text(f.tag, x0 + pad + inner - tagW + 8.0f, headingY, 11.0f, rowLit[0], rowLit[1], rowLit[2], 0.95f);
       y += sectionH;
       continue;
     }
     const bool rowDeferred = deferred && f.tone == 1;
-    {
+    if (!f.rot.empty()) {
       const float tagW = f.tag.empty() ? 0.0f : std::min(inner * 0.62f, textWidth(f.tag, 10.5f)) + 8.0f;
-      textoCabe(f.rot, x0 + pad, y, tam, inner - tagW, dim[0], dim[1], dim[2], dim[3]);
+      textoCabe(f.rot, x0 + pad, y, tam, inner - tagW, ink[0], ink[1], ink[2], 0.90f);
       if (!f.tag.empty()) {
         const float *c = f.tone == 2 ? dim : rowLit;
         textoCabe(f.tag, x0 + pad + inner - tagW + 8.0f, y + 1.0f, 10.5f, tagW - 8.0f, c[0], c[1], c[2], f.tone == 2 ? dim[3] : 0.90f);
       }
+      y += labelH;
     }
-    y += labelH;
     const size_t n = std::min<size_t>(f.opc.size(), 8), cols = perRow(f), rows = rowsOf(f);
-    const float bh = heightOf(f), bw = std::floor((inner - 6.0f - gap * (float)(cols - 1)) / (float)cols);
+    const float bh = heightOf(f), cell = std::floor((inner - 6.0f - gap * (float)(cols - 1)) / (float)cols);
+    const bool neuralSwitch = f.id == 0 && f.power;
     /* the group's ground, with a little air around the choices */
-    mask9({x0 + pad, y, inner, (bh + gap) * (float)rows - gap + 6.0f}, 0, 10.0f, 1.0f, 1.0f, 1.0f, 0.045f);
+    mask9({x0 + pad, y, inner, (bh + gap) * (float)rows - gap + 6.0f}, 0, 18, 1, 1, 1, 0.055f);
     for (size_t k = 0; k < n; k++) {
-      const Rect r{std::round(x0 + pad + 3.0f + (float)(k % cols) * (bw + gap)), y + 3.0f + (float)(k / cols) * (bh + gap), bw, bh};
+      const float firstWidth = inner - 6.0f - gap - 76.f;
+      const float bw = neuralSwitch ? (k == 0 ? firstWidth : 76.f) : cell;
+      const float dx = (float)(k % cols) * ((neuralSwitch ? firstWidth : cell) + gap);
+      const Rect r{std::round(x0 + pad + 3.0f + dx), y + 3.0f + (float)(k / cols) * (bh + gap), bw, bh};
       const int code = codeOf(f, k);
+      if (code < 0) {
+        // A readout, not a fourth button in the controller focus ring.
+        mask9(r, 0, 15.0f, rowTint[0], rowTint[1], rowTint[2], 0.14f);
+        textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + (r.h - 15) * 0.5f, 12.0f, bw - 6.0f, rowLit[0], rowLit[1], rowLit[2], 1.0f, true);
+        continue;
+      }
       const bool puede = vale && disponible(f, k), said = k < f.help.size() && !f.help[k].empty();
       /* one that cannot be chosen keeps its place for the pointer if it has something to say: why not is what there is to say */
       if (st_.menuFg && f.id < kFgRows && code >= 0 && code < 8 && (puede || said || rowDeferred)) fgOpc_[f.id][code] = r, fgCan_[f.id][code] = puede;
@@ -3115,24 +3536,28 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       if (hov > 0.003f) icono({r.x - 12.0f, r.y - 9.0f, r.w + 24.0f, r.h + 18.0f}, softDisc_, tint[0], tint[1], tint[2], 0.20f * hov);
       /* chosen: its colour as an outline and a tint. One kept for the next launch, or one that cannot be: the same in grey */
       const float strength = !puede ? 0.30f : rowDeferred ? 0.36f : 1.0f;
-      if (sel > 0.003f) {
-        mask9(r, 0, 8.0f, tint[0], tint[1], tint[2], 0.62f * sel * strength);
-        mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 6.7f, 0.10f + tint[0] * 0.30f * strength, 0.10f + tint[1] * 0.30f * strength, 0.11f + tint[2] * 0.30f * strength, 0.96f * sel);
-      }
-      if (hov > 0.003f) mask9(r, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.07f * hov * (1.0f - sel));
-      if (f.power && !f.on && (int)k == f.elegida && puede) mask9(r, 0, 8.0f, 1.0f, 1.0f, 1.0f, 0.06f);   /* (2.7.5) off: the multiplier kept */
+      drawPlaybackChoice(r, tint, sel, hov, strength);
+      if (f.power && !f.on && (int)k == f.elegida && puede) mask9(r, 0, 15, 1, 1, 1, 0.06f);
       const float a = !puede ? 0.35f : rowDeferred ? mezcla(0.42f, 0.70f, std::max(sel, hov)) : mezcla(0.72f, 1.0f, std::max(sel, hov));
       const float c[3] = {mezcla(ink[0], tintLit[0], sel), mezcla(ink[1], tintLit[1], sel), mezcla(ink[2], tintLit[2], sel)};
       if (powerButton) {
-        icono({r.x + std::floor((bw - 16.0f) * 0.5f), r.y + std::floor((bh - 16.0f) * 0.5f), 16.0f, 16.0f}, icoEncender_, tintLit[0], tintLit[1], tintLit[2], a);
+        const bool named = !f.opc[k].empty();
+        icono({r.x + (named ? 9.0f : std::floor((bw - 16.0f) * 0.5f)), r.y + std::floor((bh - 16.0f) * 0.5f), 16.0f, 16.0f}, icoEncender_, tintLit[0], tintLit[1], tintLit[2], a);
+        if (named) textoCabe(f.opc[k], r.x + 32.0f, r.y + (r.h - 15) * 0.5f, 12.0f, bw - 38.0f, c[0], c[1], c[2], a);
+      } else if (neuralTargets(f)) {
+        const float cx = r.x + bw * 0.5f;
+        const char *caption = idioma::tr(k == 1 ? "Recomendado" : k == 0 ? "Rendimiento" : "Calidad");
+        textoCabe(f.opc[k], cx, r.y + 5.f, 12.5f, bw - 6.f, c[0], c[1], c[2], a, true);
+        textoCabe(caption, cx, r.y + 22.f, 10.5f, bw - 6.f, tintLit[0], tintLit[1], tintLit[2], 0.95f, true);
+        if (!f.notes[k].empty()) textoCabe(f.notes[k], cx, r.y + 37.f, 11.5f, bw - 4.f, c[0], c[1], c[2], a, true);
       } else if (f.notes.empty()) {
         /* off, the multiplier kept stands out a little from the others */
         const float kept = f.power && !f.on && (int)k == f.elegida && puede ? 0.14f : 0.0f;
-        textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + 8.0f, 12.0f, bw - 10.0f, c[0], c[1], c[2], std::min(1.0f, a + kept), true);
+        textoCabe(f.opc[k], r.x + bw * 0.5f, r.y + (r.h - 15) * 0.5f, 12.0f, bw - 10.0f, c[0], c[1], c[2], std::min(1.0f, a + kept), true);
       } else {   /* its name and, below, when it holds */
-        textoCabe(f.opc[k], r.x + 12.0f, r.y + 7.0f, 12.5f, bw - 24.0f, c[0], c[1], c[2], a);
+        textoCabe(f.opc[k], r.x + 12.0f, r.y + (r.h - 31) * 0.5f, 12.5f, bw - 24.0f, c[0], c[1], c[2], a);
         if (k < f.notes.size())
-          textoCabe(f.notes[k], r.x + 12.0f, r.y + 24.0f, 10.5f, bw - 24.0f, tintLit[0], tintLit[1], tintLit[2], !puede ? 0.40f : 0.78f);
+          textoCabe(f.notes[k], r.x + 12.0f, r.y + (r.h + 3) * 0.5f, 10.5f, bw - 24.0f, tintLit[0], tintLit[1], tintLit[2], !puede ? 0.40f : 0.92f);
       }
     }
     y += (bh + gap) * (float)rows - gap + 6.0f + after;
@@ -3145,15 +3570,24 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     y += labelH;
     const float live = anima(clv(195), g.weftLive ? 1.0f : 0.0f, 0.090f);
     const float tw = std::floor((inner - 2.0f * gap) / 3.0f);
-    const float shown[3] = {anima(clv(196, 0), g.weftReal, 0.160f, 60.0f), anima(clv(196, 1), g.weftMade, 0.160f, 60.0f), anima(clv(196, 2), g.weftCost, 0.160f, 4.0f)};
-    const char *under[3] = {idioma::tr("de verdad / s"), idioma::tr("generados / s"), idioma::tr("ms por cuadro")};
+    // Show a single measured video window. Animating the two rates
+    // independently mixed an old input count with new presentations.
+    const bool videoStats = deVideo && st_.fpsModo == 3 && g.videoWeft;
+    const float totalVideo = st_.fpsJuego + st_.fpsCapa;
+    const float realTile = videoStats ? float(std::lround(st_.fpsJuego)) : g.weftReal;
+    const float madeTile = videoStats ? float(videofps::roundedGenerated(totalVideo, st_.fpsJuego)) : g.weftMade;
+    const float shown[3] = {deVideo ? realTile : anima(clv(196, 0), realTile, 0.160f, 60.0f),
+                            deVideo ? madeTile : anima(clv(196, 1), madeTile, 0.160f, 60.0f),
+                            anima(clv(196, 2), g.weftCost, 0.160f, 4.0f)};
+    const char *under[3] = {videoStats ? idioma::tr("originales / s") : deVideo ? idioma::tr("entrada / s") : idioma::tr("de verdad / s"),
+                            videoStats ? idioma::tr("interpolados / s") : idioma::tr("generados / s"), idioma::tr("ms por cuadro")};
     for (int i = 0; i < 3; i++) {
       const Rect r{std::round(x0 + pad + (float)i * (tw + gap)), y, tw, tileH};
-      mask9(r, 0, 9.0f, 1.0f, 1.0f, 1.0f, 0.045f);
-      if (i == 1 && live > 0.003f) mask9(r, 0, 9.0f, accent[0], accent[1], accent[2], 0.16f * live);
+      mask9(r, 0, 14.0f, 1.0f, 1.0f, 1.0f, 0.045f);
+      if (i == 1 && live > 0.003f) mask9(r, 0, 14.0f, accent[0], accent[1], accent[2], 0.16f * live);
       char figure[16];
       /* whole figures as they are; a source of 37.5 frames (a CRT's 75 Hz, halved) and the milliseconds, with their decimal */
-      const float goal = i == 0 ? g.weftReal : i == 1 ? g.weftMade : g.weftCost;
+      const float goal = i == 0 ? realTile : i == 1 ? madeTile : g.weftCost;
       std::snprintf(figure, sizeof figure, i == 2 || std::fabs(goal - std::round(goal)) > 0.05f ? "%.1f" : "%.0f", (double)shown[i]);
       const bool there = g.weftLive && (i != 2 || g.weftCost > 0.0f);
       const float *c = i == 1 ? lit : ink;
@@ -3171,8 +3605,11 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     }
     if (g.weftLive && g.weftShare >= 0.0f) {   /* (3.0.12) how much of what is shown is generated, and the adaptive target's multiplier */
       y += 4.0f;
-      std::string said = idioma::trf("{} % de lo mostrado es generado", {std::to_string((int)std::lround(g.weftShare * 100.0f))});
-      if (g.weftAdaptiveMult > 0)
+      const float fraction = videoStats ? (realTile + madeTile > 0 ? madeTile / (realTile + madeTile) : 0.f) : g.weftShare;
+      std::string said = idioma::trf("{} % de lo mostrado es generado", {std::to_string((int)std::lround(fraction * 100.0f))});
+      if (g.weftAdaptiveMult < 0)
+        said += " · " + std::string(idioma::tr("Adaptativo"));
+      else if (g.weftAdaptiveMult > 0)
         said += " · " + (g.weftAdaptiveMult <= 1 ? std::string(idioma::tr("adaptativo: solo de verdad")) : idioma::trf("adaptativo: x{}", {std::to_string(g.weftAdaptiveMult)}));
       textoCabe(said, x0 + pad, y, 11.0f, inner, lit[0], lit[1], lit[2], 0.95f);
       y += line - 2.0f;
@@ -3188,7 +3625,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     const float in = anima(clv(197, clvTexto(hoverHelp)), 1.0f, 0.050f, 1.0f, 0.0f);   /* it comes eased, from the menu's side */
     fgHelp_ = card;
     alfaGlobal_ = whole * in;
-    mask9({card.x + (1.0f - in) * 6.0f, card.y, card.w, card.h}, 0, 10.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);
+    drawPlaybackCard({card.x + (1.0f - in) * 6.0f, card.y, card.w, card.h}, accent, 15);
     float at = card.y + cardPad;
     for (const std::string &l : said) {
       text(l, card.x + cardPad + (1.0f - in) * 6.0f, at, 11.5f, ink[0], ink[1], ink[2], 0.92f);
@@ -3196,25 +3633,13 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     }
     alfaGlobal_ = whole;
   }
-  if (botonInstalar) {
+  if (installProgress) {
     const Rect r{x0 + pad, y, inner, buttonH};
-    std::string rotulo;
-    if (g.instalando) {
-      const float a = std::max(0.0f, std::min(1.0f, g.avance));
-      mask9(r, 0, 10.0f, 1.0f, 1.0f, 1.0f, 0.06f);
-      if (a > 0.0f) mask9({r.x, r.y, std::max(20.0f, r.w * a), r.h}, 0, 10.0f, accent[0], accent[1], accent[2], 0.45f);
-      rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string((long)std::lround(a * (float)g.megas)), std::to_string(g.megas)});
-      textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 7.0f, 12.0f, r.w - 10.0f, ink[0], ink[1], ink[2], 1.0f, true);
-    } else {
-      if (st_.menuFg) fgOpc_[5][0] = r, fgCan_[5][0] = true;
-      const float hov = realce(clv(192, 5 * 8), over(r, 5, 0));
-      if (hov > 0.003f) icono({r.x - 12.0f, r.y - 9.0f, r.w + 24.0f, r.h + 18.0f}, softDisc_, accent[0], accent[1], accent[2], 0.20f * hov);
-      mask9(r, 0, 10.0f, accent[0], accent[1], accent[2], mezcla(0.62f, 0.85f, hov));
-      mask9({r.x + 1.3f, r.y + 1.3f, r.w - 2.6f, r.h - 2.6f}, 0, 8.7f, 0.10f + accent[0] * mezcla(0.30f, 0.40f, hov), 0.10f + accent[1] * mezcla(0.30f, 0.40f, hov),
-            0.11f + accent[2] * mezcla(0.30f, 0.40f, hov), 0.96f);
-      rotulo = idioma::trf("Instalar MAKO FG · {} MB", {std::to_string(g.megas)});
-      textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 8.0f, 12.0f, r.w - 10.0f, lit[0], lit[1], lit[2], 1.0f, true);
-    }
+    const float a = std::max(0.0f, std::min(1.0f, g.avance));
+    mask9(r, 0, 15.0f, 1.0f, 1.0f, 1.0f, 0.06f);
+    if (a > 0.0f) mask9({r.x, r.y, std::max(20.0f, r.w * a), r.h}, 0, 15.0f, accent[0], accent[1], accent[2], 0.45f);
+    const std::string rotulo = idioma::trf("Bajando MAKO FG… {} de {} MB", {std::to_string((long)std::lround(a * (float)g.megas)), std::to_string(g.megas)});
+    textoCabe(rotulo, r.x + r.w * 0.5f, r.y + 7.0f, 12.0f, r.w - 10.0f, ink[0], ink[1], ink[2], 1.0f, true);
     y += buttonH + after;
   }
   if (renglonAuto) {   /* (v1.18) what was adjusted by itself, or how the test is going */
@@ -3243,17 +3668,18 @@ bool Hud::menuFgBounds(float *x, float *y, float *w, float *h) const {
   return true;
 }
 
-bool Hud::fgStripBounds(float *x, float *y, float *w, float *h) const {
+bool Hud::fgStripBounds(float *x, float *y, float *w, float *h, bool left) const {
+  if (left && !st_.gpu.available) return false;
   if (!st_.fgEdge || W_ <= 0 || sc_ <= 0.0f) return false;
   const float vw = (float)W_ / sc_, vh = (float)H_ / sc_, tall = vh - edgemenu::kTop - edgemenu::kBottom;
   if (tall <= 0.0f) return false;
-  *x = (vw - edgemenu::kStrip) * sc_, *y = edgemenu::kTop * sc_, *w = edgemenu::kStrip * sc_, *h = tall * sc_;
+  *x = left ? 0.0f : (vw - edgemenu::kStrip) * sc_, *y = edgemenu::kTop * sc_, *w = edgemenu::kStrip * sc_, *h = tall * sc_;
   return true;
 }
 
-bool Hud::onFgStrip(float mx, float my) const {
+bool Hud::onFgStrip(float mx, float my, bool left) const {
   float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
-  return fgStripBounds(&x, &y, &w, &h) && mx >= x && mx <= x + w + 1.0f && my >= y && my <= y + h;
+  return fgStripBounds(&x, &y, &w, &h, left) && mx >= x && mx <= x + w + 1.0f && my >= y && my <= y + h;
 }
 
 bool Hud::onFgMenu(float mx, float my) const {
@@ -3267,7 +3693,7 @@ bool Hud::onFgMenu(float mx, float my) const {
 float Hud::anima(uint64_t clave, float objetivo, float tau, float rango, float desde) {
   auto it = anims_.find(clave);
   if (it == anims_.end()) {
-    const float v0 = animar_ && desde > -1e29f ? desde : objetivo;
+    const float v0 = animar_ && !waitForMotion_ && desde > -1e29f ? desde : objetivo;
     anims_.emplace(clave, Anim{v0, cuadroAnim_});
     if (v0 != objetivo) animando_ = true;
     return v0;
@@ -3343,10 +3769,11 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
   }
   for (const ImagenCpu &im : imagenes_) {
     /* what defines it (without its turn, which changes with any earlier square) and the box of its projection, with slack */
-    float d[24] = {im.caja.x, im.caja.y, im.caja.w, im.caja.h, im.recorte.x, im.recorte.y, im.recorte.w, im.recorte.h,
+    float d[] = {im.caja.x, im.caja.y, im.caja.w, im.caja.h, im.recorte.x, im.recorte.y, im.recorte.w, im.recorte.h,
                    (float)im.w, (float)im.h, im.radio, im.alfa, im.gris ? 1.0f : 0.0f, im.incX, im.incY, im.escala,
                    im.filo, im.filoAlfa, im.brilloX, im.brilloY, im.brillo, im.color[0] + 2.0f * im.color[1] + 4.0f * im.color[2],
-                   im.filoColor[0] + 2.0f * im.filoColor[1] + 4.0f * im.filoColor[2], im.lisa ? 1.0f : 0.0f};
+                   im.filoColor[0] + 2.0f * im.filoColor[1] + 4.0f * im.filoColor[2], im.lisa ? 1.0f : 0.0f,
+                   im.sheen.position, im.sheen.strength, im.coverShade};
     uint64_t hh = huella(d, sizeof d, 0x2545F4914F6CDD1Dull);
     hh = huella(&im.px, sizeof im.px, hh);
     if (im.previewStamp) hh = huella(&im.previewStamp, sizeof im.previewStamp, hh);
@@ -3368,23 +3795,30 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
   if (!hayPintado_ || pintadoW_ != W_ || pintadoH_ != H_) {
     x0 = 0.0f, y0 = 0.0f, x1 = (float)W_, y1 = (float)H_;
   } else {
-    /* what is there now and was not, and what was there before and no longer is. Without looking at the order: two equal
-       squares that only change turn do not occur (each row always paints its own in the same order) */
-    auto faltan = [&](const std::vector<Huella> &estos, const std::vector<Huella> &enEsos) {
-      std::unordered_map<uint64_t, int> cuenta;
-      cuenta.reserve(enEsos.size() * 2u);
-      for (const Huella &q : enEsos) cuenta[q.h]++;
-      for (const Huella &q : estos) {
-        auto it = cuenta.find(q.h);
-        if (it != cuenta.end() && it->second > 0) {
-          it->second--;
-          continue;
-        }
+    // A local change usually leaves both ends untouched, even if the vertex count changed.
+    size_t first = 0, oldEnd = pintado_.size(), newEnd = ahora.size();
+    while (first < oldEnd && first < newEnd && pintado_[first].h == ahora[first].h) ++first;
+    while (first < oldEnd && first < newEnd && pintado_[oldEnd - 1].h == ahora[newEnd - 1].h)
+      --oldEnd, --newEnd;
+    if (first < oldEnd || first < newEnd) {
+      auto include = [&](const Huella &q) {
         x0 = std::min(x0, q.x0), y0 = std::min(y0, q.y0), x1 = std::max(x1, q.x1), y1 = std::max(y1, q.y1);
+      };
+      // Match repeated quads by count. Unmatched copies in either frame need repainting.
+      std::unordered_map<uint64_t, size_t> remaining;
+      remaining.reserve((oldEnd - first) * 2u);
+      for (size_t i = first; i < oldEnd; ++i) ++remaining[pintado_[i].h];
+      for (size_t i = first; i < newEnd; ++i) {
+        auto it = remaining.find(ahora[i].h);
+        if (it != remaining.end() && it->second > 0) --it->second;
+        else include(ahora[i]);
       }
-    };
-    faltan(ahora, pintado_);
-    faltan(pintado_, ahora);
+      for (size_t i = oldEnd; i > first; --i) {
+        const Huella &q = pintado_[i - 1];
+        size_t &count = remaining[q.h];
+        if (count > 0) --count, include(q);
+      }
+    }
   }
   pintado_.swap(ahora);
   hayPintado_ = true;
@@ -3418,8 +3852,12 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
   };
   const Rect window = scaled(frame.window);
   const bool preview = frame.preview();
-  const float rim = 2.0f * scale;
-  mask9({window.x - rim, window.y - rim, window.w + 2.0f * rim, window.h + 2.0f * rim},
+  // The captured outline must belong to the window in both eyes. Keep one
+  // logical pixel clear for fractional scaling and the rear fill's filter.
+  // A placement preview is a separate layer without a window at that location.
+  const float inset = preview ? -padframe::kOutlinePadding * scale :
+                              std::min(scale, 0.25f * std::min(window.w, window.h));
+  mask9({window.x + inset, window.y + inset, window.w - 2.0f * inset, window.h - 2.0f * inset},
         2, (preview ? 15.0f : 8.0f) * scale, accent[0], accent[1], accent[2], preview ? 0.98f : 0.74f);
 
   fuente_ = hayBarlow_ ? 2 : 0;
@@ -3437,7 +3875,7 @@ void Hud::drawPadWindowFrame(const padframe::Layout &frame) {
     const float centerY = bar.y + bar.h * 0.5f;
     const auto sticks = frame.adjustment == padframe::Adjustment::MoveAndResize
                         ? idioma::tr("Stick izq. Mover · Stick der. Tamaño") : idioma::tr("Stick izq. Mover");
-    const auto buttons = idioma::tr("A Aplicar · B Cancelar");
+    const auto buttons = pad::prompt(idioma::tr("A Aplicar · B Cancelar"), st_.padFamily, st_.padGuideBindings, st_.padConfirmEast);
     const float size = std::min(18.0f * scale, bar.h * 0.32f);
     textoCabe(sticks, bar.x + pad, centerY - size * 1.05f, size, bar.w - 2 * pad, 0.92f, 0.95f, 1.0f, 1.0f);
     textoCabe(buttons, bar.x + pad, centerY + size * 0.06f, size, bar.w - 2 * pad, 0.98f, 0.98f, 1.0f, 1.0f);
@@ -3670,6 +4108,9 @@ void Hud::drawSidePreview(int vw, int vh, const std::string &file, const std::st
 }
 
 void Hud::begin(int w, int h, float altoLogico) {
+  const Rect previousFps = fpsBoxPainted_;
+  fpsBoxPainted_ = {};
+  crtBadgeLeft_ = -1;
   alfaGlobal_ = 1.0f;
   poseStrokeBegin_ = poseStrokeEnd_ = 0;
   poseCaptureBox_ = {};
@@ -3683,6 +4124,9 @@ void Hud::begin(int w, int h, float altoLogico) {
         return it.tipo == ItemPanel::VideoPreview || !it.previewFiles.empty();
       }))) clearVideoPreviews();
   coverBoxes_.clear();
+  shelfBoxes_.clear();
+  shelfArrows_.clear();
+  shelfArea_ = {};
   {
     /* (v1.18) the animations' clock: what went by since the previous `begin` (at most one frame at 30 per second: after a
        while still, the interface does not jump) and out with what the previous `begin` no longer used */
@@ -3695,6 +4139,8 @@ void Hud::begin(int w, int h, float altoLogico) {
     animando_ = false;
     launcherAway_ = anima(clv(180), st_.launcherCover.on ? 0.0f : 1.0f, 0.075f);
   }
+  const int previousW = W_, previousH = H_;
+  const float previousScale = sc_;
   W_ = w;
   H_ = h;
   /* The interface is drawn on a virtual canvas and then scaled to the panel's real pixel. With automatic size: the hub's
@@ -3705,6 +4151,8 @@ void Hud::begin(int w, int h, float altoLogico) {
   sc_ = scUser_ > 0.25f ? std::max(0.5f, std::min(3.0f, scUser_))
         : relacion > 0.25f ? std::max(1.0f, std::min(2.0f, relacion))
                            : std::max(1.0f, std::min(2.0f, (float)h / 1080.0f));
+  if (st_.panel && previousW && previousH && (w != previousW || h != previousH || previousScale != sc_))
+    resetPanelMotion();
   const int vw = (int)std::lround((float)w / sc_), vh = (int)std::lround((float)h / sc_);
   btnOem_ = oemBox_ = oemYes_ = oemNo_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.48) */
   menuFg_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.69) */
@@ -3785,11 +4233,8 @@ void Hud::begin(int w, int h, float altoLogico) {
     dibujaDepuraHaz(vw, vh, ink, dim);
   }
 
-  /* ---- top right pill (v0.78: a single row) ---- What is really touched while watching a video: the 3D switch, the two
-     sliders and, if the video came in through the card at the edge, the «do not ask again» checkbox. The network button
-     went (Samsung's is always used, as it is the one that measures best; keys 1 / 2 still change it), the face tracking row
-     (it informed, it did not command: if the camera fails the line at the bottom left says so), the lens's sign above the
-     pill and the scattered key notices, which now fit in one line. It is still STRAIGHT, as Rodolfo asked for it. */
+  // Clear the previous row before switching between the preview and the active controls.
+  sw3D_ = swKnob_ = pillModo_ = depTrack_ = popTrack_ = depKnob_ = popKnob_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   chkRecordar_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnEngranaje_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnEffectsEditor_ = btnEngranaje_;
@@ -3799,38 +4244,40 @@ void Hud::begin(int w, int h, float altoLogico) {
   for (Rect &b : btnPre_) b = {-10.0f, -10.0f, 0.0f, 0.0f};
   btnRayo_ = menuRend_ = btnFoco_ = btnAM_[0] = btnAM_[1] = {-10.0f, -10.0f, 0.0f, 0.0f};
   for (int k = 0; k < 4; k++) rendTrack_[k] = rendFila_[k] = {-10.0f, -10.0f, 0.0f, 0.0f};
+  for (Rect &r : parallaxOptions_) r = {};
   btnRed_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* there is no network button any more */
   cuadroFps_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
   p2dCerrar_ = p2dEfectos_ = p2dRend_ = p2dFg_ = p2dFgMenos_ = p2dFgMas_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
-  /* (v1.17) the pill hidden: the FPS box stays, in the corner */
-  if (!st_.overlayOn && !st_.panel && cuadroFps()) {
+  // Give the drawer its own readout instead of painting rows underneath it.
+  const bool fpsVisible = !st_.panel && !st_.ask && !st_.oemAsk && cuadroFps();
+  if (fpsVisible && !st_.overlayOn && (!st_.menuFg || st_.gpu.left)) {
     fuente_ = hayBarlow_ ? 1 : 0;
     const float alpha = alfaGlobal_;
-    alfaGlobal_ *= clearOfLauncher(11, fpsBoxPainted_);   // its box as last painted: this frame's is not known yet
-    dibujaCuadroFps((float)vw, st_.legado ? 76.0f : 56.0f, !st_.legado, true, accent, ink, dim);
+    alfaGlobal_ *= clearOfLauncher(11, previousFps);
+    dibujaCuadroFps((float)vw, st_.legado ? 76.0f : 56.0f, !st_.legado, false, accent, ink, dim);
     fpsBoxPainted_ = cuadroFps_;
     alfaGlobal_ = alpha;
   }
   drawCenterHint(vw, vh);
   /* (v1.18) the pill, on being shown again, becomes opaque little by little (what is no longer painted is forgotten: each
      time it comes out, it starts from zero) */
-  if (st_.overlayOn) alfaGlobal_ = anima(clv(70), 1.0f, 0.065f, 1.0f, 0.0f) * launcherAway_;
-  if (st_.overlayOn && st_.pastilla2D) {
+  if (st_.overlayOn) {
+    alfaGlobal_ = anima(clv(70), 1.0f, 0.065f, 1.0f, 0.0f) * launcherAway_;
+    // Fade in the new row without sliding any input targets underneath the pointer.
+    if (!previewingPill() && !st_.legado) alfaGlobal_ *= anima(clv(239), 1.0f, 0.045f, 1.0f, 0.75f);
+  }
+  if (previewingPill()) {
+    drawPillPreview(vw, accent, ink);
+  } else if (st_.overlayOn && st_.pastilla2D) {
     dibujaPastilla2D(vw, accent, ink, dim);   /* (v1.18) on a screen without 3D: effects and frame generation */
   } else if (st_.overlayOn) {
     const bool leg = st_.legado;
     fuente_ = hayBarlow_ ? 1 : 0;   /* (v1.16) the letters of the rest of the application */
-    const float aire = 16.0f, anchoDes = 140.0f;
+    const float aire = leg ? 16.0f : 6.0f, anchoDes = 140.0f;
+    const float menuGap = leg ? 26.0f : 6.0f;
     const char *rotRec = idioma::tr("No volver a preguntar");
     const float anchoRec = 18.0f + 8.0f + textWidth(rotRec, 12.5f);
-    /* the block on the right: the two icon buttons at the top (which kind of 3D), the checkbox below. It measures what the
-       checkbox with its letters does; without a checkbox, just enough for the two buttons. */
-    /* the normal mode's hub (experimental branch): converter with the network. Like the performance one: the switch, a
-       button with the «AI» chip that says Auto or Manual and its menu, and the gear. The sliders, the kind of video and the
-       checkbox go to the menu. */
-    /* (v1.12) the Depth and Pop-out pill went («el tercero ya no», Rodolfo: the sliders are already in Manual's menu):
-       outside the legacy mode, the pill is always this one. Without a converter (a split video as it is, or without the
-       network) Auto makes no sense: the button says Manual and its menu goes straight to the sliders. */
+    // The legacy layout keeps its sliders. The compact layout opens them from the preset menu.
     const bool hubNormal = !leg && !st_.rendimiento;
     const bool conAuto = st_.focoVisible;
     const bool autoPuesto = st_.focoAuto && conAuto;
@@ -3839,18 +4286,10 @@ void Hud::begin(int w, int h, float altoLogico) {
     /* the performance mode: a button with the bolt, the set preset and its menu's arrow */
     const char *nombrePre[3] = {idioma::tr("Suave"), idioma::tr("Medio"), idioma::tr("Intenso")};
     const std::string nombreRend = st_.preajuste >= 0 && st_.preajuste < 3 ? nombrePre[st_.preajuste] : idioma::tr("A mano");
-    float anchoRendimiento = 0.0f;
-    /* (v1.16) the second capsule, without an icon (Rodolfo: «solo manten los iconos de la izquierda, no los repitas en la
-       segunda capsula»): the text and the arrow */
-    if (st_.rendimiento) anchoRendimiento = 14.0f + textWidth(nombreRend, 13.0f) + 10.0f + 12.0f + 12.0f;
-    /* v1.07: in Chinese or Japanese the checkbox is short and the two buttons did not fit: the block measures at least
-       128 */
-    const float anchoBloque = st_.rendimiento ? anchoRendimiento
-                              : hubNormal ? 14.0f + textWidth(nombreFoco, 13.0f) + 10.0f + 12.0f + 12.0f
+    const float menuWidth = textWidth(st_.rendimiento ? nombreRend : nombreFoco, 13.0f);
+    const float anchoBloque = st_.rendimiento || hubNormal ? (leg ? menuWidth + 48.0f : std::max(74.0f, menuWidth + 34.0f))
                               : (st_.recordarVisible ? std::max(anchoRec, hayModo ? 128.0f : 0.0f) : (hayModo ? 128.0f : 0.0f));
-    /* (v1.12) on the left, the round power button (before, the ON/OFF switch) and, in the normal video's pill (with the
-       network or in performance), the panel's Neural | Rendimiento switch: the mode is changed right there, live. It
-       measures the same at both ends, as in the panel. */
+    // Reserve the wider label so switching sources does not move the power button.
     const bool hubConv = (hubNormal || st_.rendimiento) && !leg;
     const float anchoEnc = 32.0f;
     const char *nNeural = idioma::tr("Neural"), *nRendModo = idioma::tr("Rendimiento");
@@ -3858,23 +4297,22 @@ void Hud::begin(int w, int h, float altoLogico) {
     const bool oemMode = st_.depthSource == depthmem::kOem;   /* (v1.48) on: the capsule says what it goes back to */
     const int shownSource = oemMode ? st_.oemBase : st_.depthSource;
     /* (2.7.3) and, where neural rendering is at work in the game, where it acts */
-    const std::string nFuente = shownSource == 1 ? neuralSourceLabel(false, st_.neuralAt) : shownSource == 3 ? neuralSourceLabel(true, st_.neuralAt)
-                                : shownSource == 5 ? std::string(nRendModo) : std::string(nNeural);
+    const std::string nFuente = pillSourceLabel(shownSource, st_.neuralAt);
     const float wModo = std::max({28.0f, textWidth(nNeural, 13.0f), textWidth(nRendModo, 13.0f),
                                   st_.depthSource > 0 ? std::max({textWidth(idioma::tr("Nativa"), 13.0f), textWidth("DLSS", 13.0f), textWidth(nFuente, 13.0f)}) : 0.0f});
-    const float anchoModo = hubConv ? 4.0f + 26.0f + 10.0f + wModo + 14.0f : 0.0f;
-    const bool conOem = hubConv && st_.oemPill;
+    const float anchoModo = hubConv ? std::ceil(wModo) + 40.0f : 0.0f;
+    const bool conOem = hubConv && st_.oemPill && !st_.fg.outsideOnly;
     const float anchoOem = conOem ? textWidth("OEM", 13.0f) + 30.0f : 0.0f;
-    const float anchoSw = anchoEnc + (hubConv ? 12.0f + anchoModo : 0.0f) + (conOem ? 8.0f + anchoOem : 0.0f);
+    const float anchoSw = anchoEnc + (hubConv ? 5.0f + anchoModo : 0.0f) + (conOem ? 4.0f + anchoOem : 0.0f);
     /* in the performance mode and in the normal hub there are no sliders in the pill: the button goes next to the switch */
     float pw = (st_.rendimiento || hubNormal) ? aire + anchoSw + aire
                                               : aire + anchoSw + 26.0f + anchoDes + 24.0f + anchoDes + aire;
-    if (anchoBloque > 0.0f) pw += 26.0f + anchoBloque;
+    if (anchoBloque > 0.0f) pw += menuGap + anchoBloque;
     const bool effectsEditor = st_.engranaje && st_.effectsButton;
     const char *settingsLabel = idioma::tr("Ajustes"), *effectsLabel = idioma::tr("Efectos");
-    const float settingsWidth = std::max(36.0f, textWidth(settingsLabel, 10.5f) + 12.0f);
-    const float effectsWidth = std::max(36.0f, textWidth(effectsLabel, 10.5f) + 12.0f);
-    const float fpsWidth = 36.0f, toolGap = 6.0f;
+    const float settingsWidth = leg ? std::max(36.0f, textWidth(settingsLabel, 10.5f) + 12.0f) : 34.0f;
+    const float effectsWidth = leg ? std::max(36.0f, textWidth(effectsLabel, 10.5f) + 12.0f) : 34.0f;
+    const float fpsWidth = leg ? 36.0f : 34.0f, toolGap = leg ? 6.0f : 4.0f;
     const float toolsWidth = (st_.engranaje ? settingsWidth + toolGap : 0.0f) +
                              (effectsEditor ? effectsWidth + toolGap : 0.0f) + (st_.effectsButton ? fpsWidth + toolGap : 0.0f);
     pw += toolsWidth;
@@ -3882,8 +4320,9 @@ void Hud::begin(int w, int h, float altoLogico) {
        herramienta»), in the pill with the network and in the performance one; before, they went in the Relieve menu */
     const bool modosEnPastilla = (hubNormal || st_.rendimiento) && !leg && st_.modoVisible;
     const char *conversionLabel = modosEnPastilla ? idioma::tr("Conversión") : "";
-    const float modeWidth = std::max(44.0f, textWidth(conversionLabel, 10.5f) + 8.0f);
-    if (modosEnPastilla) pw += 2.0f * modeWidth + 6.0f + 12.0f;
+    const float modeWidth = 40.0f;
+    const float modeGroupWidth = modosEnPastilla ? 2.0f * modeWidth + 6.0f + 18.0f : 0.0f;
+    pw += modeGroupWidth;
     /* (v1.18) «Movie Mode», to the left of those buttons (or of the gear): only with a video at film pace */
     const std::string nPeliTexto = st_.peliHz > 0 ? "Movie Mode · " + std::to_string(st_.peliHz) + " Hz" : std::string("Movie Mode");
     const char *nPeli = nPeliTexto.c_str();
@@ -3896,38 +4335,23 @@ void Hud::begin(int w, int h, float altoLogico) {
             ? (!st_.teclasRendimiento.empty() ? st_.teclasRendimiento
                                               : std::string(idioma::tr("Ctrl+Shift+  1 el 3D · F1 oculta · Esc sale")))
         : !st_.teclas.empty() ? st_.teclas : std::string(idioma::tr("Ctrl+Shift+  1 el 3D · F1 oculta · Esc sale"));
-    /* the compact pill (performance, normal hub) is widened just enough for the line to be readable */
-    if (st_.rendimiento || hubNormal)
+    // Only the legacy row reserves room for printed shortcuts.
+    if (leg && st_.rendimiento)
       pw = std::max(pw, 2.0f * aire + textWidth(teclas, 9.5f) + toolsWidth);
 
     pw = std::min(pw, (float)vw - 48.0f);
-    /* (v1.16) of the height of the panel's bar (56), except the legacy mode, which carries sliders (Rodolfo: «integralo a
-      la barra de titulo en cuanto a tamaño, el ancho dejalo asi»); the line with the keys goes to the help that comes out
-      on hovering */
     const bool compacta = !leg;
-    const float ph = compacta ? 56.0f : 76.0f;
-    const float dy = compacta ? -5.0f : 0.0f;   /* what is inside, centred in the new height */
+    const float ph = compacta ? 44.0f : 76.0f;
+    const float dy = compacta ? -11.0f : 0.0f;   /* what is inside, centred in the new height */
     panelW_ = pw;
     panelH_ = ph;
-    /* (v1.16) at the top right again (Rodolfo: «devuelve el pill a la orilla superior derecha»), against both edges like a
-      piece of title bar: of the colour of the panel's bar, with the bottom left corner round. Its menus open downwards */
     const float x0 = (float)vw - pw, y0 = 0.0f;
     pillPanel_ = {x0, y0, pw, ph};
-    mask9({x0, y0 - 8.0f, pw + 8.0f, ph + 8.0f}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
+    if (compacta) drawCompactPlate(accent);
+    else mask9({x0, y0 - 8.0f, pw + 8.0f, ph + 8.0f}, 1, 8.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.94f);
     drawCrtRefresh(ink);
 
-    /* (v1.13) DLSS's little box to the left of the pill (Rodolfo: «junto al HUB quiero que en un cuadro pequeño indiques
-       los FPS del layer y los del juego»): the frames the game presents and the depths the layer sends per second (with the
-       frame generation, the game's are double). It is only looked at: it stays out of the input region and the mouse goes
-       through it. `fps_juego = no` in the settings removes it. */
-    /* (v1.13) without DLSS, with the network over a game, the same box says «Modelo de serie» and only the game's FPS (the
-       new frames that arrive; Rodolfo: «en los fps que no son de dlss solo deja los del juego»), in one line half way up */
-    /* (v1.18) no longer next to the pill: only with it hidden, in the corner (Rodolfo: «only show fps overlay once the hub
-       pill is hidden»). With the pill in sight, neither the box nor its menu */
-
-    /* ---- turning the 3D on (v1.12) ---- A round button (before, the ON/OFF switch, «en vez de on y off un boton redondo
-       de apagado», Rodolfo): on, in the pill's colour with the sign in white; off, grey. It sends the same hit as the
-       switch (Hit3D). */
+    // Hit3D is independent of the depth source and the menu.
     sw3D_ = {x0 + aire, y0 + 17.0f + dy, anchoEnc, 32.0f};
     swKnob_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     {
@@ -3936,38 +4360,30 @@ void Hud::begin(int w, int h, float altoLogico) {
       /* (v1.18) from grey to the accent on turning on, and a little lighter with the mouse, little by little */
       const float en = anima(clv(60), st_.weaveOn ? 1.0f : 0.0f, 0.070f), r3 = realce(clv(61), hov3);
       const float t = 1.0f + 0.12f * r3, g = 0.24f + 0.08f * r3;
-      mask9(sw3D_, 0, 4.0f, mezcla(g, std::min(1.0f, accent[0] * t), en), mezcla(g + 0.02f, std::min(1.0f, accent[1] * t), en),
+      mask9(sw3D_, 0, compacta ? 16.0f : 4.0f, mezcla(g, std::min(1.0f, accent[0] * t), en), mezcla(g + 0.02f, std::min(1.0f, accent[1] * t), en),
             mezcla(g + 0.05f, std::min(1.0f, accent[2] * t), en), 0.95f);
-      icono(ico, icoEncender_, mezcla(0.80f, 1.0f, en), mezcla(0.82f, 1.0f, en), mezcla(0.86f, 1.0f, en), mezcla(0.85f + 0.15f * r3, 1.0f, en));
-      if (compacta) text("3D", sw3D_.x + sw3D_.w * 0.5f, sw3D_.y + sw3D_.h,
-                         10.5f, ink[0], ink[1], ink[2], 0.95f, true);
+      const float powerInk = compacta ? 0.08f : 1.0f;
+      icono(ico, icoEncender_, mezcla(0.80f, powerInk, en), mezcla(0.82f, powerInk, en), mezcla(0.86f, powerInk, en), mezcla(0.85f + 0.15f * r3, 1.0f, en));
     }
-    /* ---- the Neural | Rendimiento switch (v1.12), the panel's own ---- Blue with the chip on the left (with the network)
-       or amber with the bolt on the right (without it); a click anywhere moves it to the other end, live (HitModoRed). */
     pillModo_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     if (hubConv) {
-      pillModo_ = {sw3D_.x + sw3D_.w + 12.0f, y0 + 17.0f + dy, anchoModo, 32.0f};
+      pillModo_ = {sw3D_.x + sw3D_.w + 5.0f, y0 + 17.0f + dy, anchoModo, 32.0f};
       const bool rend = st_.rendimiento || (oemMode && st_.oemBase == 5), hovM = pillModo_.inside(mx_, my_);
       /* (v1.16) the soft palette's purple or amber. (v1.48) With the OEM mode on it is off: grey */
       const float c[3] = {oemMode ? 0.46f : accent[0], oemMode ? 0.48f : accent[1], oemMode ? 0.52f : accent[2]};
-      const float t = 1.0f + 0.08f * realce(clv(62), hovM);
-      mask9(pillModo_, 0, 4.0f, std::min(1.0f, c[0] * t), std::min(1.0f, c[1] * t), std::min(1.0f, c[2] * t), 0.95f);
-      /* (v1.18) the knob slides from one end to the other */
-      const float pm = anima(clv(63), rend ? 1.0f : 0.0f, 0.070f);
-      const Rect bolaM{pillModo_.x + 4.0f + pm * (pillModo_.w - 8.0f - 26.0f), pillModo_.y + 3.0f, 26.0f, 26.0f};
-      mask9(bolaM, 0, 4.0f, 0.97f, 0.97f, 0.99f, 1.0f);
-      icono({bolaM.x + 4.0f, bolaM.y + 4.0f, 18.0f, 18.0f}, rend ? icoRayo_ : icoChip_, c[0] * 0.85f, c[1] * 0.85f, c[2] * 0.85f, 1.0f);
-      const std::string nombreModo = rend ? std::string(nRendModo) : nFuente;
-      const float huecoM = wModo - textWidth(nombreModo, 13.0f);
-      const float xtM = (rend ? pillModo_.x + 14.0f : pillModo_.x + 4.0f + 26.0f + 10.0f) + 0.5f * huecoM;
-      text(nombreModo, xtM, pillModo_.y + 8.0f, 13.0f, 0.08f, 0.09f, 0.11f, 1.0f);
+      const float hover = realce(clv(62), hovM);
+      mask9(pillModo_, 0, 16.0f, c[0], c[1], c[2], 0.21f + 0.12f * hover);
+      const float r = mezcla(c[0], 1.0f, 0.35f), g = mezcla(c[1], 1.0f, 0.35f), b = mezcla(c[2], 1.0f, 0.35f);
+      const Rect &icon = rend ? icoRayo_ : shownSource == 1 ? icoChip_ : icoCapas_;
+      icono({pillModo_.x + 9.0f, pillModo_.y + 7.0f, 18.0f, 18.0f}, icon, r, g, b, 1.0f);
+      text(rend ? std::string(nRendModo) : nFuente, pillModo_.x + 31.0f, pillModo_.y + 8.0f, 13.0f, r, g, b, 1.0f);
     }
     /* (v1.48) the OEM mode's pill, to the right of it: purple when on, and dark with purple letters when off */
     if (conOem) {
-      btnOem_ = {pillModo_.x + pillModo_.w + 8.0f, pillModo_.y, anchoOem, 32.0f};
+      btnOem_ = {pillModo_.x + pillModo_.w + 4.0f, pillModo_.y, anchoOem, 32.0f};
       const bool hovO = btnOem_.inside(mx_, my_);
       const float on = anima(clv(90), oemMode || st_.oemAsk ? 1.0f : 0.0f, 0.070f), ro = realce(clv(91), hovO);
-      mask9(btnOem_, 0, 4.0f, kOemPurple[0], kOemPurple[1], kOemPurple[2], mezcla(0.24f + 0.16f * ro, 0.95f, on));
+      mask9(btnOem_, 0, 16.0f, kOemPurple[0], kOemPurple[1], kOemPurple[2], mezcla(0.24f + 0.16f * ro, 0.95f, on));
       text("OEM", btnOem_.x + 0.5f * anchoOem, btnOem_.y + 8.0f, 13.0f, mezcla(0.82f, 0.06f, on), mezcla(0.68f, 0.03f, on), mezcla(1.0f, 0.10f, on), 1.0f, true);
     }
 
@@ -3994,13 +4410,14 @@ void Hud::begin(int w, int h, float altoLogico) {
       depTrack_ = popTrack_ = depKnob_ = popKnob_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     }
 
-    const float bloqueX = (st_.rendimiento || hubNormal) ? sw3D_.x + anchoSw + 26.0f : popTrack_.x + anchoDes + 26.0f;
+    const float bloqueX = (st_.rendimiento || hubNormal) ? sw3D_.x + anchoSw + menuGap : popTrack_.x + anchoDes + 26.0f;
     const bool cabeBloque = anchoBloque > 0.0f && bloqueX + anchoBloque + toolsWidth + aire <= x0 + pw + 0.5f;
-    // Lay out the last three actions from the right edge, with room for their translated captions.
+    // Keep the tools anchored to the right as optional controls appear.
     float toolsLeft = x0 + pw - aire;
     const auto toolBox = [&](float width) {
       toolsLeft -= width;
-      const Rect box{toolsLeft, y0 + (ph - 44.0f) * 0.5f, width, 44.0f};
+      const float height = compacta ? 34.0f : 44.0f;
+      const Rect box{toolsLeft, y0 + (ph - height) * 0.5f, width, height};
       toolsLeft -= toolGap;
       return box;
     };
@@ -4014,63 +4431,51 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
     if (st_.effectsButton) drawFpsToggle(toolBox(fpsWidth), accent);
 
-    /* ---- the two icon buttons: normal video and split video ---- Without letters, with the drawing of the card's tiles.
-       The one that is set comes out lit and with an edge; the other, off. The other one is clicked and the viewer changes
-       the kind of 3D without leaving.
-         - a whole image = normal video (the converter gives it the relief)
-         - the other is the split video. By default it goes SMOOTHED (one image with the dashed line in the middle: only one
-           of its two images is used and the converter gives the relief); if the smoothing was removed in the program's
-           settings, it carries the two separate images and weaves the video with the relief it brings. Since v0.84 there is
-           no third button: the smoothing is only removed in the settings (Rodolfo asked for it this way). */
-    /* (v1.16) the drawing fills the whole button, without the white edge, with the power one's corners of 4 (Rodolfo: «make
-       them fill their square and remove the white square border, make the borders as the on and off button one»): the set
-       one, lit; the other, off like the power button without 3D. `bajo` is the colour behind (the pill's bar or the menu's
-       card), to round the corners */
+    // Switch the 3D input without leaving playback. The selected landscape has a short underline.
     auto dibujaModos = [&](Rect b0, Rect b1, const float *bajo) {
       btnNormal_ = b0;
       btnDividido_ = b1;
-      const Rect bs[2] = {btnNormal_, btnDividido_};
+      const Rect boxes[] = {b0, b1};
       for (int i = 0; i < 2; i++) {
-        const Rect &b = bs[i];
-        const bool puesto = i == 0 ? st_.modo3d == 1 : st_.modo3d >= 2, hov = b.inside(mx_, my_);
-        const float luz = puesto ? 1.0f : (hov ? 0.62f : 0.42f);
-        /* the second one's drawing follows what is really set if it is already a split one (2 = as it is, 3 = smoothed); if
-           not, what clicking it would do */
-        const bool suave = st_.modo3d == 3 || (st_.modo3d != 2 && st_.suavizado);
-        if (i == 0 || suave) {
-          paisaje(b, 1.0f, luz, 4.0f, bajo, accent);
-          if (i == 1)   /* the whole image with the cut's dashed line: it comes split, it is seen in one piece */
-            for (int k = 0; k < 4; k++)
-              solid(b.x + b.w * 0.5f - 1.0f, b.y + 3.0f + (float)k * (b.h - 6.0f) / 4.0f, 2.0f, (b.h - 6.0f) / 8.0f + 1.5f, luz, luz, luz, 1.0f);
+        const Rect &b = boxes[i];
+        const bool active = i == 0 ? st_.modo3d == 1 : st_.modo3d >= 2;
+        const float light = active ? 1.0f : (b.inside(mx_, my_) ? 0.85f : 0.66f);
+        if (i == 0) {
+          paisaje(b, 1.0f, light, 4.0f, bajo, accent);
         } else {
-          const float mitad = (b.w - 3.0f) * 0.5f;
-          paisaje({b.x, b.y, mitad, b.h}, 0.5f, luz, 4.0f, bajo, accent);
-          paisaje({b.x + mitad + 3.0f, b.y, mitad, b.h}, 0.5f, luz, 4.0f, bajo, accent);
+          // The two frames always identify SBS. A dotted seam indicates smoothing.
+          const float half = (b.w - 4.0f) * 0.5f;
+          paisaje({b.x, b.y, half, b.h}, 0.5f, light, 3.0f, bajo, accent);
+          paisaje({b.x + half + 4.0f, b.y, half, b.h}, 0.5f, light, 3.0f, bajo, accent);
+          if (st_.modo3d == 3 || (st_.modo3d != 2 && st_.suavizado))
+            for (int k = 0; k < 4; k++)
+              solid(b.x + half + 1, b.y + 4 + k * 4, 2, 2, light, light, light, 0.85f);
         }
+        if (active) mask9({b.x + b.w * 0.25f, b.y + b.h + 2, b.w * 0.5f, 2}, 0, 1, accent[0], accent[1], accent[2], 0.95f);
       }
     };
     /* ---- «Movie Mode» (v1.18): set, filled with the accent; removed, a capsule like the others ---- */
     if (anchoPeli > 0.0f) {
-      float derP = toolsLeft - 6.0f;
-      if (modosEnPastilla) derP -= 2.0f * modeWidth + 6.0f + 12.0f;
+      const float derP = toolsLeft - 6.0f - modeGroupWidth;
       btnPeli_ = {derP - anchoPeli, y0 + (ph - 30.0f) * 0.5f, anchoPeli, 30.0f};
       const bool hovP = btnPeli_.inside(mx_, my_);
       const float rp = realce(clv(67), hovP), en = anima(clv(68), st_.peli ? 1.0f : 0.0f, 0.070f);
-      mask9(btnPeli_, 0, 4.0f, mezcla(canalMezcla(pal_.control, pal_.controlHov, 0, rp), accent[0], en),
+      mask9(btnPeli_, 0, compacta ? 15.0f : 4.0f, mezcla(canalMezcla(pal_.control, pal_.controlHov, 0, rp), accent[0], en),
             mezcla(canalMezcla(pal_.control, pal_.controlHov, 1, rp), accent[1], en),
             mezcla(canalMezcla(pal_.control, pal_.controlHov, 2, rp), accent[2], en), 1.0f);
       text(nPeli, btnPeli_.x + 14.0f, btnPeli_.y + 6.5f, 13.0f, mezcla(ink[0], 0.08f, en), mezcla(ink[1], 0.09f, en), mezcla(ink[2], 0.11f, en),
            st_.peli || hovP ? 1.0f : 0.90f);
     }
     if (modosEnPastilla) {
-      const float bw = modeWidth, bh = 28.0f, by = y0 + 7.0f;
       const float derM = toolsLeft - 6.0f;
-      const float barra[3] = {Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2)};
-      dibujaModos({derM - 2.0f * bw - 6.0f, by, bw, bh}, {derM - bw, by, bw, bh}, barra);
-      text(conversionLabel, btnNormal_.x + bw * 0.5f, by + bh + 3.0f, 10.5f, ink[0], ink[1], ink[2], 0.95f, true);
-      text("SBS", btnDividido_.x + bw * 0.5f, by + bh + 3.0f, 10.5f, ink[0], ink[1], ink[2], 0.95f, true);
-      btnNormal_.h += 14.0f;
-      btnDividido_.h += 14.0f;
+      const float barra[3] = {canal(pal_.barra, 0), canal(pal_.barra, 1), canal(pal_.barra, 2)};
+      const Rect normal{derM - 2.0f * modeWidth - 6.0f, y0 + 5.0f, modeWidth, 34.0f};
+      const Rect split{derM - modeWidth, normal.y, modeWidth, normal.h};
+      solid(normal.x - 6.0f, normal.y + 7.0f, 1.0f, 20.0f, 1.0f, 1.0f, 1.0f, 0.18f);
+      dibujaModos({normal.x + 3, normal.y + 6, normal.w - 6, 22}, {split.x + 3, split.y + 6, split.w - 6, 22}, barra);
+      // Both mouse and pad keep the full target around each landscape.
+      btnNormal_ = normal;
+      btnDividido_ = split;
     }
     if (cabeBloque && hayModo) {
       const float bw = (anchoBloque - 8.0f) * 0.5f, bh = 30.0f;
@@ -4086,11 +4491,11 @@ void Hud::begin(int w, int h, float altoLogico) {
       btnRayo_ = {bloqueX, by, anchoBloque, bh};
       const bool abierto = st_.menuRendimiento, hov = btnRayo_.inside(mx_, my_);
       const float rr = realce(clv(65), hov);   /* (v1.18) */
-      if (abierto) mask9(btnRayo_, 0, 4.0f, accent[0], accent[1], accent[2], 0.95f);
-      else mask9(btnRayo_, 0, 4.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rr), canalMezcla(pal_.control, pal_.controlHov, 1, rr), canalMezcla(pal_.control, pal_.controlHov, 2, rr), 1.0f);
+      if (abierto) mask9(btnRayo_, 0, compacta ? 15.0f : 4.0f, accent[0], accent[1], accent[2], 0.95f);
+      else mask9(btnRayo_, 0, compacta ? 15.0f : 4.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rr), canalMezcla(pal_.control, pal_.controlHov, 1, rr), canalMezcla(pal_.control, pal_.controlHov, 2, rr), 1.0f);
       const float t[3] = {abierto ? 0.10f : ink[0], abierto ? 0.08f : ink[1], abierto ? 0.04f : ink[2]};
-      text(nombreRend, bloqueX + 14.0f, by + 6.5f, 13.0f, t[0], t[1], t[2], abierto || hov ? 1.0f : 0.90f);
-      icono({btnRayo_.x + btnRayo_.w - 24.0f, by + 9.0f, 12.0f, 12.0f}, icoBajar_, t[0], t[1], t[2], abierto || hov ? 1.0f : 0.80f);
+      text(nombreRend, bloqueX + (compacta ? 10.0f : 14.0f), by + 6.5f, 13.0f, t[0], t[1], t[2], abierto || hov ? 1.0f : 0.90f);
+      icono({btnRayo_.x + btnRayo_.w - (compacta ? 19.0f : 24.0f), by + 9.0f, 12.0f, 12.0f}, icoBajar_, t[0], t[1], t[2], abierto || hov ? 1.0f : 0.80f);
     }
     /* ---- the normal hub: the «AI» chip's button (experimental branch) ---- The chip alone, in its light blue stroke
        (without a background of its own), «Auto» or «Manual» and the menu's arrow. Open, the button is tinted blue instead
@@ -4100,25 +4505,29 @@ void Hud::begin(int w, int h, float altoLogico) {
       btnFoco_ = {bloqueX, by, anchoBloque, bh};
       const bool abierto = st_.menuNormal, hov = btnFoco_.inside(mx_, my_);
       const float rfo = realce(clv(66), hov);   /* (v1.18) */
-      if (abierto) mask9(btnFoco_, 0, 4.0f, accent[0], accent[1], accent[2], 0.28f + 0.08f * rfo);
-      else mask9(btnFoco_, 0, 4.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rfo), canalMezcla(pal_.control, pal_.controlHov, 1, rfo), canalMezcla(pal_.control, pal_.controlHov, 2, rfo), 1.0f);
+      if (abierto) mask9(btnFoco_, 0, compacta ? 15.0f : 4.0f, accent[0], accent[1], accent[2], 0.28f + 0.08f * rfo);
+      else mask9(btnFoco_, 0, compacta ? 15.0f : 4.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rfo), canalMezcla(pal_.control, pal_.controlHov, 1, rfo), canalMezcla(pal_.control, pal_.controlHov, 2, rfo), 1.0f);
       /* (v1.16) without the chip or the spanner: the icon only goes in the capsule on the left */
-      text(nombreFoco, bloqueX + 14.0f, by + 6.5f, 13.0f, ink[0], ink[1], ink[2], abierto || hov ? 1.0f : 0.90f);
-      icono({btnFoco_.x + btnFoco_.w - 24.0f, by + 9.0f, 12.0f, 12.0f}, icoBajar_, ink[0], ink[1], ink[2], abierto || hov ? 1.0f : 0.80f);
+      text(nombreFoco, bloqueX + (compacta ? 10.0f : 14.0f), by + 6.5f, 13.0f, ink[0], ink[1], ink[2], abierto || hov ? 1.0f : 0.90f);
+      icono({btnFoco_.x + btnFoco_.w - (compacta ? 19.0f : 24.0f), by + 9.0f, 12.0f, 12.0f}, icoBajar_, ink[0], ink[1], ink[2], abierto || hov ? 1.0f : 0.80f);
     }
 
     /* ---- «do not ask again», inside the video ---- It is the same checkbox as the card at the edge. Ticked, this
        application goes straight to 3D the next time (with the kind set above); it is unticked right here and the service
        asks again. It only comes out when the video came through the service, which is the one that keeps the choice. */
+    auto drawCheck = [&](Rect caja, bool checked, bool hov) {
+      if (checked) {
+        mask9(caja, 0, 5, accent[0], accent[1], accent[2], 1);
+        icono({caja.x + 2, caja.y + 2, caja.w - 4, caja.h - 4}, icoPalomita_, 0.07f, 0.08f, 0.10f, 1);
+      } else {
+        mask9(caja, 0, 5, ink[0], ink[1], ink[2], hov ? 0.95f : 0.52f);
+        mask9({caja.x + 2, caja.y + 2, caja.w - 4, caja.h - 4}, 0, 3, 0.09f, 0.11f, 0.14f, 1);
+      }
+    };
     auto dibujaRecordar = [&](Rect caja) {
       chkRecordar_ = {caja.x - 6.0f, caja.y - 5.0f, anchoRec + 12.0f, caja.h + 10.0f};
       const bool hov = chkRecordar_.inside(mx_, my_);
-      const float c = hov ? 1.0f : 0.86f;
-      solid(caja.x, caja.y, caja.w, caja.h, c, c, c + 0.02f, 1.0f);
-      if (st_.recordar)
-        icono({caja.x + 2.0f, caja.y + 2.0f, caja.w - 4.0f, caja.h - 4.0f}, icoPalomita_, 0.07f, 0.08f, 0.10f, 1.0f);
-      else
-        solid(caja.x + 2.0f, caja.y + 2.0f, caja.w - 4.0f, caja.h - 4.0f, 0.03f, 0.03f, 0.035f, 1.0f);
+      drawCheck(caja, st_.recordar, hov);
       text(rotRec, caja.x + 26.0f, caja.y + (caja.h - 16.0f) * 0.5f, 12.5f, ink[0], ink[1], ink[2], hov ? 1.0f : 0.88f);
     };
     if (cabeBloque && st_.recordarVisible && !st_.rendimiento && !hubNormal)
@@ -4139,7 +4548,14 @@ void Hud::begin(int w, int h, float altoLogico) {
                          (st_.teselaMenu >= 0 || (mx_ >= chipsLeft_ - 8.0f && my_ <= panelCerrar_.y + panelCerrar_.h + 8.0f));
     if (compacta && pillPanel_.inside(mx_, my_) && !st_.menuNormal && !st_.menuRendimiento && !onChips &&
         !(pillModo_.w > 0.0f && pillModo_.inside(mx_, my_)) && !btnOem_.inside(mx_, my_)) {
-      const std::vector<std::string> lineas = {teclas};
+      std::vector<std::string> lineas;
+      if (sw3D_.inside(mx_, my_)) lineas.push_back(std::string(idioma::tr(st_.weaveOn ? "Apagar" : "Encender")) + " 3D");
+      else if (btnNormal_.inside(mx_, my_)) lineas.push_back(conversionLabel);
+      else if (btnDividido_.inside(mx_, my_)) lineas.push_back("SBS");
+      else if (btnEngranaje_.inside(mx_, my_)) lineas.push_back(settingsLabel);
+      else if (btnEffectsEditor_.inside(mx_, my_)) lineas.push_back(effectsLabel);
+      else if (btnFpsToggle_.inside(mx_, my_)) lineas.push_back("FPS");
+      lineas.push_back(teclas);
       const float wT = textWidth(teclas, 12.5f) + 24.0f;
       cajaAyuda(lineas, std::max(8.0f, x0 + pw - 8.0f - wT), y0 + ph + 8.0f + bajoAviso, 12.5f);
     }
@@ -4159,18 +4575,51 @@ void Hud::begin(int w, int h, float altoLogico) {
       cajaAyuda(renglones(idioma::tr("Modo SAMSUNG: como su programa con los juegos. La geometría tal cual, casi todo detrás de la pantalla, y plano en los menús. La primera vez avisa: puede disparar un antitrampas."), 12.5f, 420.0f),
                 std::min(btnOem_.x, (float)vw - 24.0f - 440.0f), pillPanel_.y + pillPanel_.h + 8.0f + bajoAviso, 12.5f);
 
+    /* Both menus share the same axis selector. Turning it off leaves the intensity and stabilization settings intact. */
+    const float axesHeight = st_.parallaxAxes >= 0 ? 64.0f : 0.0f;
+    const auto detailHeader = [&](const Rect &icon, const char *title) {
+      drawPlaybackCard(menuRend_, accent, 18);
+      drawPlaybackIcon({menuRend_.x + 16, menuRend_.y + 8, 22, 22}, icon, accent);
+      textoCabe(title, menuRend_.x + 46, menuRend_.y + 11, 12.5f, menuRend_.w - 62, ink[0], ink[1], ink[2], 1);
+    };
+    const auto detailOption = [&](Rect button, bool active, bool hovered) {
+      if (active) mask9(button, 0, 15, accent[0], accent[1], accent[2], 0.95f);
+      else mask9(button, 0, 15, 1, 1, 1, hovered ? 0.16f : 0.07f);
+    };
+    auto drawAxes = [&](float x, float y, float w) {
+      float titleWidth = w;
+      if (st_.parallaxAxes > 0) {
+        const char *label = idioma::tr("Estabilizar");
+        const float width = std::min(0.46f * w, textWidth(label, 12.0f) + 28.0f);
+        Rect &check = parallaxOptions_[3];
+        check = {x + w - width, y, width, 24.0f};
+        const bool hovered = check.inside(mx_, my_);
+        drawCheck({check.x + 3.0f, y + 4.0f, 16.0f, 16.0f}, st_.parallaxSteady, hovered);
+        textoCabe(label, check.x + 25.0f, y + 4.0f, 12.0f, width - 25.0f, ink[0], ink[1], ink[2], hovered ? 1.0f : 0.9f);
+        titleWidth -= width + 8.0f;
+      }
+      textoCabe(idioma::tr("Paralaje de la cabeza"), x, y + 4.0f, 12.0f, titleWidth, dim[0], dim[1], dim[2], dim[3]);
+      const char *choices[3] = {idioma::tr("Apagado"), idioma::tr("Horizontal"), idioma::tr("Ambos ejes")};
+      const float bw = (w - 12.0f) / 3.0f;
+      for (int k = 0; k < 3; ++k) {
+        Rect &button = parallaxOptions_[k];
+        button = {x + (float)k * (bw + 6.0f), y + 28.0f, bw, 30.0f};
+        const bool active = st_.parallaxAxes == k, hovered = button.inside(mx_, my_);
+        detailOption(button, active, hovered);
+        textoCabe(choices[k], button.x + bw * 0.5f, button.y + 7.0f, 12.5f, bw - 12.0f, active ? 0.10f : ink[0],
+                  active ? 0.08f : ink[1], active ? 0.04f : ink[2], active || hovered ? 1.0f : 0.85f, true);
+      }
+    };
     /* ---- the bolt's menu (experimental branch) ---- It hangs below the pill, against its right edge: the three presets
        and the performance mode's four fine sliders, which take effect as they are moved. On hovering a preset or a row, the
-       box with what it changes comes out on its left. Straight, like the pill. */
+       box with what it changes comes out on its left. */
     if (st_.rendimiento && st_.menuRendimiento && btnRayo_.w > 0.0f) {
       const float mw = std::min(400.0f, (float)vw - 48.0f), pad = 16.0f, filaAlto = 50.0f;
       const char *nota = idioma::tr("Volver a la red: el interruptor Neural | Rendimiento del panel");
-      const float mh = 78.0f + 4.0f * filaAlto + 26.0f;
+      const float mh = 78.0f + (st_.parallaxAxes == 0 ? 3.0f : 4.0f) * filaAlto + axesHeight + 26.0f;
       const float mx0 = x0 + pw - mw, my0 = y0 + ph + 6.0f;   /* (v1.16) below again, against its right edge */
       menuRend_ = {mx0, my0, mw, mh};
-      mask9({mx0, my0, mw, mh}, 1, 8.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);   /* (v1.16) vkDaedalus's card */
-      solid(mx0, my0, mw, 2.0f, accent[0], accent[1], accent[2], 0.9f);
-      text(idioma::tr("MODO RENDIMIENTO"), mx0 + pad, my0 + 14.0f, 11.0f, accent[0], accent[1], accent[2], 1.0f);
+      detailHeader(icoRayo_, idioma::tr("MODO RENDIMIENTO"));
       std::string ayuda;
       float ayudaY = 0.0f;
       /* the three presets, in one row */
@@ -4182,15 +4631,14 @@ void Hud::begin(int w, int h, float altoLogico) {
       for (int k = 0; k < 3; k++) {
         btnPre_[k] = {mx0 + pad + (float)k * (bw + 6.0f), my0 + 36.0f, bw, 30.0f};
         const bool puesto = st_.preajuste == k, hov = btnPre_[k].inside(mx_, my_);
-        if (puesto) mask9(btnPre_[k], 0, 4.0f, accent[0], accent[1], accent[2], 0.95f);
-        else mask9(btnPre_[k], 0, 4.0f, 1.0f, 1.0f, 1.0f, hov ? 0.16f : 0.07f);
+        detailOption(btnPre_[k], puesto, hov);
         textoCabe(nombrePre[k], btnPre_[k].x + bw * 0.5f, btnPre_[k].y + 7.0f, 12.5f, bw - 12.0f, puesto ? 0.10f : ink[0],
                   puesto ? 0.08f : ink[1], puesto ? 0.04f : ink[2], puesto || hov ? 1.0f : 0.85f, true);
         if (hov) ayuda = ayudaPre[k], ayudaY = btnPre_[k].y;
       }
       /* the four sliders: mix, strength, reach and parallax (ranges in rendimiento.h) */
       const char *rotulo[4] = {idioma::tr("Mezcla: suelo ↔ imagen"), idioma::tr("Fuerza del relieve"),
-                               idioma::tr("Alcance del relieve"), idioma::tr("Paralaje de la cabeza")};
+                               idioma::tr("Alcance del relieve"), idioma::tr(st_.parallaxAxes >= 0 ? "Intensidad" : "Paralaje de la cabeza")};
       const std::string ayudaFila[4] = {
           idioma::tr("Hacia 0 %: un plano inclinado, estable, igual en cada cuadro. Hacia 100 %: lo cercano se separa más del fondo, pero también sale hacia delante lo nítido aunque esté lejos (los subtítulos)."),
           idioma::tr("Más fuerza = más 3D. Pero si la fuerza pasa del alcance, el relieve se aplasta contra el tope y se ve como recortes planos: súbelo junto con el alcance."),
@@ -4204,7 +4652,12 @@ void Hud::begin(int w, int h, float altoLogico) {
         return std::string(b);
       };
       for (int k = 0; k < 4; k++) {
-        const float fy = my0 + 78.0f + (float)k * filaAlto;
+        float fy = my0 + 78.0f + (float)k * filaAlto;
+        if (k == 3 && st_.parallaxAxes >= 0) {
+          drawAxes(mx0 + pad, fy, mw - 2.0f * pad);
+          if (st_.parallaxAxes == 0) break;
+          fy += axesHeight;
+        }
         rendFila_[k] = {mx0, fy, mw, filaAlto};
         const rendimiento::Rango &r = rendimiento::kRangos[k];
         const float v = st_.rendValor[k];
@@ -4212,16 +4665,8 @@ void Hud::begin(int w, int h, float altoLogico) {
         const std::string valor = k == 0 ? std::to_string((int)std::lround(v * 100.0f)) + " %"
                                          : "x" + conComa(v, k == 3 ? 1 : 2);
         const bool hov = rendFila_[k].inside(mx_, my_);
-        if (hov) solid(mx0, fy, mw, filaAlto, 1.0f, 1.0f, 1.0f, 0.04f);
-        const float vw2 = textWidth(valor, 12.0f);
-        textoCabe(rotulo[k], mx0 + pad, fy + 6.0f, 12.0f, mw - 2.0f * pad - vw2 - 12.0f, dim[0], dim[1], dim[2], dim[3]);
-        text(valor, mx0 + mw - pad - vw2, fy + 6.0f, 12.0f, ink[0], ink[1], ink[2], ink[3]);
-        rendTrack_[k] = {mx0 + pad + 8.0f, fy + 32.0f, mw - 2.0f * pad - 16.0f, 4.0f};
-        const Rect &t = rendTrack_[k];
-        solid(t.x, t.y, t.w, 4.0f, 0.30f, 0.32f, 0.35f, 0.9f);
-        const float kx = t.x + frac * t.w, kr = 8.0f;
-        solid(t.x, t.y, kx - t.x, 4.0f, accent[0], accent[1], accent[2], 0.95f);
-        solid(kx - kr, t.y + 2.0f - kr, 2.0f * kr, 2.0f * kr, 0.95f, 0.96f, 0.98f, 1.0f);
+        if (hov) mask9({mx0 + 6, fy, mw - 12, filaAlto}, 0, 12, 1, 1, 1, 0.04f);
+        drawPlaybackSlider(rendTrack_[k], mx0 + pad, fy, mw - 2 * pad, rotulo[k], valor, frac, accent, ink);
         if (hov && ayuda.empty()) ayuda = ayudaFila[k], ayudaY = fy;
       }
       textoCabe(nota, mx0 + pad, my0 + mh - 22.0f, 11.0f, mw - 2.0f * pad, dim[0], dim[1], dim[2], 0.70f);
@@ -4263,15 +4708,14 @@ void Hud::begin(int w, int h, float altoLogico) {
       float alto = 36.0f + filaAM + presetRow + (manual ? 2.0f * filaAlto : 18.0f * (float)nota.size() + 30.0f);
       if (st_.reliefStrength >= 0 && withPresets) alto += filaAlto;
       if (st_.reachMargin >= 0) alto += filaAlto;
-      if (st_.headParallax >= 0) alto += filaAlto;
+      alto += axesHeight;
+      if (st_.headParallax >= 0 && st_.parallaxAxes != 0) alto += filaAlto;
       if (st_.modoVisible && !modosEnPastilla) alto += 46.0f;
       if (st_.recordarVisible) alto += 32.0f;
       alto += 8.0f;
       const float my0 = y0 + ph + 6.0f;
       menuRend_ = {mx0, my0, mw, alto};
-      mask9({mx0, my0, mw, alto}, 1, 8.0f, Hud::canal(pal_.tarjeta, 0), Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.97f);   /* (v1.16) vkDaedalus's card */
-      solid(mx0, my0, mw, 2.0f, accent[0], accent[1], accent[2], 0.9f);
-      text(idioma::tr("RELIEVE"), mx0 + pad, my0 + 14.0f, 11.0f, accent[0], accent[1], accent[2], 1.0f);
+      detailHeader(icoDeslizadores_, idioma::tr("RELIEVE"));
       std::string ayuda;
       float ayudaY = 0.0f;
       const char *opc[2] = {idioma::tr("Auto"), idioma::tr("Manual")};
@@ -4279,8 +4723,7 @@ void Hud::begin(int w, int h, float altoLogico) {
       for (int k = 0; k < 2 && conAuto; k++) {
         btnAM_[k] = {mx0 + pad + (float)k * (bw + 6.0f), my0 + 36.0f, bw, 30.0f};
         const bool puesto = (k == 0) == st_.focoAuto, hov = btnAM_[k].inside(mx_, my_);
-        if (puesto) mask9(btnAM_[k], 0, 4.0f, accent[0], accent[1], accent[2], 0.95f);
-        else mask9(btnAM_[k], 0, 4.0f, 1.0f, 1.0f, 1.0f, hov ? 0.16f : 0.07f);
+        detailOption(btnAM_[k], puesto, hov);
         textoCabe(opc[k], btnAM_[k].x + bw * 0.5f, btnAM_[k].y + 7.0f, 12.5f, bw - 12.0f, puesto ? 0.06f : ink[0],
                   puesto ? 0.10f : ink[1], puesto ? 0.16f : ink[2], puesto || hov ? 1.0f : 0.85f, true);
         if (hov) {
@@ -4294,8 +4737,7 @@ void Hud::begin(int w, int h, float altoLogico) {
         for (int k = 0; k < 3; k++) {
           btnRelief_[k] = {mx0 + pad + (float)k * (w3 + 6.0f), by, w3, 30.0f};
           const bool puesto = st_.reliefPreset == k, hov = btnRelief_[k].inside(mx_, my_);
-          if (puesto) mask9(btnRelief_[k], 0, 4.0f, accent[0], accent[1], accent[2], 0.95f);
-          else mask9(btnRelief_[k], 0, 4.0f, 1.0f, 1.0f, 1.0f, hov ? 0.16f : 0.07f);
+          detailOption(btnRelief_[k], puesto, hov);
           textoCabe(nombrePre[k], btnRelief_[k].x + w3 * 0.5f, btnRelief_[k].y + 7.0f, 12.5f, w3 - 12.0f, puesto ? 0.06f : ink[0],
                     puesto ? 0.10f : ink[1], puesto ? 0.16f : ink[2], puesto || hov ? 1.0f : 0.85f, true);
           if (hov) {
@@ -4317,15 +4759,7 @@ void Hud::begin(int w, int h, float altoLogico) {
       }
       float y = my0 + 36.0f + filaAM + presetRow;
       auto fila = [&](Rect *pista, const char *rotulo, float frac, const std::string &valor) {
-        const float vw2 = textWidth(valor, 12.0f);
-        textoCabe(rotulo, mx0 + pad, y + 6.0f, 12.0f, mw - 2.0f * pad - vw2 - 12.0f, dim[0], dim[1], dim[2], dim[3]);
-        text(valor, mx0 + mw - pad - vw2, y + 6.0f, 12.0f, ink[0], ink[1], ink[2], ink[3]);
-        *pista = {mx0 + pad + 8.0f, y + 32.0f, mw - 2.0f * pad - 16.0f, 4.0f};
-        const Rect &t = *pista;
-        solid(t.x, t.y, t.w, 4.0f, 0.30f, 0.32f, 0.35f, 0.9f);
-        const float kx = t.x + std::max(0.0f, std::min(1.0f, frac)) * t.w, kr = 8.0f;
-        solid(t.x, t.y, kx - t.x, 4.0f, accent[0], accent[1], accent[2], 0.95f);
-        solid(kx - kr, t.y + 2.0f - kr, 2.0f * kr, 2.0f * kr, 0.95f, 0.96f, 0.98f, 1.0f);
+        drawPlaybackSlider(*pista, mx0 + pad, y, mw - 2 * pad, rotulo, valor, frac, accent, ink);
         y += filaAlto;
       };
       if (manual) {
@@ -4360,8 +4794,13 @@ void Hud::begin(int w, int h, float altoLogico) {
           ayudaY = reachTrack_.y - 28.0f;
         }
       }
-      if (st_.headParallax >= 0) {   /* (v1.50) «quiero un poco de parallax en mis videos» */
-        fila(&parallaxTrack_, idioma::tr("Paralaje de la cabeza"), (float)st_.headParallax / (float)st_.headParallaxMost, std::to_string(st_.headParallax) + " %");
+      if (st_.parallaxAxes >= 0) {
+        drawAxes(mx0 + pad, y, mw - 2.0f * pad);
+        y += axesHeight;
+      }
+      if (st_.headParallax >= 0 && st_.parallaxAxes != 0) {
+        fila(&parallaxTrack_, idioma::tr(st_.parallaxAxes >= 0 ? "Intensidad" : "Paralaje de la cabeza"),
+             (float)st_.headParallax / (float)st_.headParallaxMost, std::to_string(st_.headParallax) + " %");
         if (Rect{mx0 + pad, parallaxTrack_.y - 28.0f, mw - 2.0f * pad, 44.0f}.inside(mx_, my_)) {
           ayuda = idioma::tr(inGame ? "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en los juegos (Nativa, DLSS y Neural). 100 % es la geometría real; más lo exagera y 0 % lo quita."
                              : oemMode ? "Cuánto se desliza lo cercano sobre lo lejano al mover la cabeza, en el modo OEM. 100 % es la geometría real; más lo exagera y 0 % lo quita."
@@ -4392,7 +4831,17 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
   }
   alfaGlobal_ = 1.0f;
-  drawEdgeHint(vw, vh, accent);   /* (1.98) after the pill: it goes below it */
+  if (fpsVisible && st_.overlayOn && !st_.legado && pillPanel_.w > 0) {
+    const int font = fuente_;
+    fuente_ = hayBarlow_ ? 1 : 0;
+    const float right = (crtBadgeLeft_ >= 0 ? crtBadgeLeft_ : pillPanel_.x) - 6;
+    alfaGlobal_ = launcherAway_ * clearOfLauncher(11, previousFps);
+    dibujaCuadroFps(right, 32, true, true, accent, ink, dim, (pillPanel_.h - 32) * 0.5f);
+    fpsBoxPainted_ = cuadroFps_;
+    alfaGlobal_ = 1;
+    fuente_ = font;
+  }
+  drawEdgeHint(vw, vh, accent);
   if (!st_.panel) dibujaMenuFg(vw, vh, accent, ink, dim);   /* (v1.69) with the pill in sight or hidden */
   drawOemAsk(vw, vh);   /* (v1.48) on top of the pill and its menus */
 
@@ -4628,7 +5077,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     const float tam = 12.0f, tw = textWidth(info_, tam);
     const float arriba = menuRend_.w > 0.0f ? menuRend_.y + menuRend_.h + 6.0f : pillPanel_.y + pillPanel_.h + 6.0f;
     /* (v1.69) beside the frame generation menu if they would meet */
-    const float der = menuFg_.w > 0.0f && menuFg_.y < arriba + 24.0f ? menuFg_.x - 8.0f : pillPanel_.x + pillPanel_.w;
+    const float der = !st_.gpu.left && menuFg_.w > 0.0f && menuFg_.y < arriba + 24.0f ? menuFg_.x - 8.0f : pillPanel_.x + pillPanel_.w;
     solid(der - tw - 20.0f, arriba, tw + 20.0f, 24.0f, 0.0f, 0.0f, 0.0f, 0.82f);
     text(info_, der - tw - 10.0f, arriba + 5.0f, tam, ink[0], ink[1], ink[2], 0.92f);
   }
@@ -4638,6 +5087,13 @@ void Hud::begin(int w, int h, float altoLogico) {
     const float k = std::clamp((float)H_ / 1080.0f, 0.65f, 2.0f) / sc_;
     text(idioma::tr("No hay mapa de profundidad"), (float)vw - 184.0f * k, (float)vh - 122.0f * k,
          13.0f * k, 0.93f, 0.94f, 0.96f, 1.0f, true);
+  }
+  if (st_.panelKeyboard && !padpanel::modal(st_) && !st_.headCal.on) {
+    padGuideBox_ = {};
+    padRing_ = {};
+    solid(panelCaja_.x, panelCaja_.y, panelCaja_.w, panelCaja_.h, 0.0f, 0.0f, 0.0f, 0.42f);
+    drawPadKeyboard();
+    return;
   }
   drawPadFocus(accent);
   if (st_.pad || (st_.panel && st_.padPointer)) drawPadHints(vw, vh, accent);
@@ -4796,6 +5252,8 @@ void Hud::drawWheelPulse(float cx, float cy) {
   askPanel_.h = std::max(askPanel_.h, pill.y + pill.h + 4.0f - askPanel_.y);
 }
 
+#include "pad_dashboard_hud.inc"
+
 void Hud::drawPadLauncher(int vw, int vh) {
   using padlauncher::Action;
   if (st_.padLauncher.recenterDot) {
@@ -4803,6 +5261,24 @@ void Hud::drawPadLauncher(int vw, int vh) {
     const float x = vw * 0.5f, y = vh * 0.5f;
     icono({x - 7, y - 7, 14, 14}, padLauncherDisc_, 0.10f, 0.10f, 0.10f, 0.9f);
     icono({x - 4, y - 4, 8, 8}, padLauncherDisc_, st_.padLauncher.recenterDone ? 0.3f : 1.0f, 1.0f, st_.padLauncher.recenterDone ? 0.5f : 1.0f, 1.0f);
+    return;
+  }
+  // One surface throughout the handoff. Fade the outgoing view for a few
+  // frames and let the new one perform its own entrance without double text.
+  bool dashboardVisible = st_.dashboard.active && !st_.padLauncher.pulse;
+  if ((st_.padLauncher.game || (!st_.padLauncher.media && !st_.dashboard.console)) && !st_.padLauncher.pulse) {
+    const float phase = anima(clv(416), dashboardVisible ? 1.f : 0.f, .052f);
+    if ((dashboardVisible && phase < .5f) || (!dashboardVisible && phase > .5f)) {
+      dashboardVisible = !dashboardVisible;
+      alfaGlobal_ *= .23f + .77f * std::fabs(2.f * phase - 1.f);
+    }
+  }
+  if (dashboardVisible) {
+    drawDashboard(vw, vh);
+    if (st_.panelKeyboard && st_.dashboard.findStart >= 0) {
+      solid(askPanel_.x,askPanel_.y,askPanel_.w,askPanel_.h,0,0,0,.38f);
+      drawPadKeyboard();
+    }
     return;
   }
   constexpr float margin = 22.0f;
@@ -4876,6 +5352,7 @@ void Hud::drawPadLauncher(int vw, int vh) {
       case Action::Desktop: icon = icoCerrar_; name = idioma::tr("Volver al escritorio"); break;
       case Action::Debug: icon = icoBarras_; name = idioma::tr("Depuración"); break;
       case Action::Steam: icon = icoCapas_; name = idioma::tr("Superposición de Steam"); break;
+      case Action::VmGuide: icon = icoCapas_; name = idioma::tr("Botón Xbox en Windows"); break;
       case Action::VideoFormat: name = idioma::tr("Conversión 3D / SBS"); break;
       case Action::WindowPlacement: icon = icoCapas_; name = idioma::tr("Ajustar ventana"); break;
       case Action::Overview: icon = settingsIcons_[7]; name = idioma::tr("Vista general de las ventanas"); break;
@@ -4906,9 +5383,9 @@ void Hud::drawPadLauncher(int vw, int vh) {
     else if (selected > 0.0f) icono(face, padLauncherDisc_, accent[0], accent[1], accent[2], selected * 0.28f);
     if (chosen) title = name;
     const float g = s * grow;
-    if (entry.action == Action::Steam) {
+    if (entry.action == Action::Steam || entry.action == Action::VmGuide) {
       icono({cx - 10.0f * g, cy - 17.0f * g, 20.0f * g, 20.0f * g}, icon, 0.94f, 0.95f, 0.98f, 0.90f);
-      text("Steam", cx, cy + 5.0f * g, 10.0f * g, 0.94f, 0.95f, 0.98f, 1.0f, true);
+      text(entry.action == Action::Steam ? "Steam" : "Xbox", cx, cy + 5.0f * g, 10.0f * g, 0.94f, 0.95f, 0.98f, 1.0f, true);
     } else if (entry.action == Action::VideoFormat) {
       const float ground[] = {canal(pal_.control, 0), canal(pal_.control, 1), canal(pal_.control, 2)};
       paisaje({cx - 16.5f * g, cy - 9.0f * g, 15.0f * g, 18.0f * g}, 0.5f, 0.9f, 3.0f * g, ground, accent);
@@ -4925,8 +5402,17 @@ void Hud::drawPadLauncher(int vw, int vh) {
   textoCabe(title, x, y - 20.0f * s, 17.0f * s, 174.0f * s, 0.94f, 0.95f, 0.98f, 1.0f, true);
   const bool appChosen = st_.padLauncher.selected == Action::Exclude3D;
   if (appChosen) textoCabe(st_.desktop3DApp, x, y + 5.0f * s, 12.0f * s, 174.0f * s, 0.83f, 0.88f, 0.95f, 1.0f, true);
-  text(idioma::tr(st_.padConfirmEast ? "B para elegir · A para volver" : "A para elegir · B para volver"),
-       x, y + (appChosen ? 27.0f : 9.0f) * s, 11.5f * s, 0.72f, 0.77f, 0.83f, 1.0f, true);
+  const auto accept = padGuideButton(st_.padConfirmEast ? pad::B : pad::A);
+  const auto cancel = padGuideButton(st_.padConfirmEast ? pad::A : pad::B);
+  const float hintY = y + (appChosen ? 33.f : 15.f) * s;
+  auto wheelKey = [&](const std::string &key, const char *label, float left) {
+    const int shape = pad::shape(key);
+    if (shape >= 0) drawPadShape(shape, left+8*s, hintY, 14*s);
+    else textoCabe(key, left+8*s, hintY-7*s, 12*s, 17*s, .95f,.96f,1.f,1.f,true);
+    textoCabe(label, left+21*s, hintY-6*s, 11.5f*s, 60*s, .78f,.83f,.89f,1.f);
+  };
+  wheelKey(accept, idioma::tr("Elegir"), x-85*s);
+  wheelKey(cancel, idioma::tr("Atrás"), x+3*s);
   // Where the stick is: a small dot that travels from the centre to the ring of buttons and fades out at rest.
   if (dotShown > 0.003f) {
     const float px = x + dotX * 84.0f * s, py = y + dotY * 84.0f * s, r = (4.5f + 1.5f * dotShown) * s;
@@ -4963,16 +5449,25 @@ void Hud::drawGamepadTest(Rect area, const std::string &deviceLabel) {
     fill(r, 7.0f, !analog && pressure > 0.0f ? pal_.acento : pal_.control);
     if (analog && pressure > 0.0f) fill({r.x, r.y + r.h - 4.0f * s, r.w * pressure, 4.0f * s}, 2.0f, pal_.acento);
     const float ink = !analog && pressure > 0.0f && light ? 0.10f : 0.95f;
-    text(label, r.x + r.w * 0.5f, r.y + (r.h - 13.0f * s) * 0.5f, 13.0f * s, ink, ink, ink, 1.0f, true);
+    const bool named = st_.padFamily != pad::Family::Xbox && b >= pad::View && b <= pad::Guide;
+    const auto symbol = b <= pad::RT || named ? pad::symbol(st_.padFamily, b) : label;
+    const int shape = pad::shape(symbol);
+    if (shape >= 0) {
+      drawPadShape(shape, r.x + r.w*.5f, r.y + r.h*.5f, r.h*.78f);
+      return;
+    }
+    const float size = (named ? 10.f : 13.f) * s;
+    textoCabe(symbol, r.x + r.w * .5f, r.y + (r.h - size) * .5f, size, r.w - 2*s, ink, ink, ink, 1.f, true);
   };
   button(pad::LT, "LT", 43, 0, 66, 24), button(pad::RT, "RT", 339, 0, 66, 24);
   button(pad::LB, "LB", 43, 28, 66), button(pad::RB, "RB", 339, 28, 66);
-  button(pad::View, "", 164, 37), button(pad::Guide, "", 211, 35), button(pad::Menu, "≡", 257, 37);
+  button(pad::View, "", 153, 37, 48), button(pad::Guide, "", 211, 35), button(pad::Menu, "≡", 247, 37, 48);
   auto keyIcon = [&](pad::Button b, Rect icon, float bx, float by) {
     const float ink = light && input.pressure[b] > 0.0f ? 0.10f : 0.95f;
     icono(box(bx, by, 13, 13), icon, ink, ink, ink, 1.0f);
   };
-  keyIcon(pad::View, icoCapas_, 171, 42), keyIcon(pad::Guide, icoAnillo_, 218, 40);
+  if (st_.padFamily == pad::Family::Xbox)
+    keyIcon(pad::View, icoCapas_, 171, 42), keyIcon(pad::Guide, icoAnillo_, 218, 40);
   button(pad::Effects, "+", 211, 65);
   button(pad::Up, "", 63, 59), button(pad::Down, "", 63, 108);
   button(pad::Left, "", 34, 83), button(pad::Right, "", 92, 83);
@@ -5020,20 +5515,62 @@ void Hud::dibujaPanel(int vw, int vh) {
   vistaRect_ = {0.0f, 0.0f, 0.0f, 0.0f}, corteVista_ = 0.0f;
   rayaZona_ = {0.0f, 0.0f, 0.0f, 0.0f};   /* (v1.18) the effects' preview sets it */
   lienzoW_ = (float)vw, lienzoH_ = (float)vh;
-  /* (v1.16) vkDaedalus-style (State::marco): its «soft» palette (the one Rodolfo has set in vkDaedalus), its letters
-     (Barlow) and its measures (overlay/frame_layout.hpp: a 1280 x 720 design canvas, the 56 bar, the contents of 980 at the
-     centre, the tiles from 88 and the card from 304) */
+  // Keep the desktop's 1280 x 720 reference grid and use the dashboard's mode colours.
   const bool marco = st_.marco;
+  // Keep the viewer, side previews and controller sheets on their own paint paths.
+  const bool desktopStyle = marco && st_.onDesktop && !st_.controllerLayout && !st_.desdePastilla &&
+                            !st_.vistaEnVivo && !st_.effectsFromViewer && !st_.depuracion && !enColumna();
+  const bool desktopControls = desktopStyle && !st_.dashboardChild && !st_.pad && !st_.neuralPassEditor;
+  const bool settingsHome = st_.pestana == 3 && st_.settingsSection.empty() && !st_.reportPage;
+  const bool categoryPage = st_.pestana == 3 && !st_.categoryIndex.empty() && !st_.reportPage && !st_.items.empty() &&
+                            st_.items.front().tipo == ItemPanel::Seccion && !st_.items.front().letter.empty();
   if (!floatingColumns()) floatingSide_ = -1;
-  panelBack_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.77) */
+  panelBack_ = panelConsole_ = {-10.0f, -10.0f, 0.0f, 0.0f};
   panelPages_.assign(st_.pageButtons.size(), Rect{-10.0f, -10.0f, 0.0f, 0.0f});   /* (2.2) */
   auto hex = [](uint32_t c, int k) { return (float)((c >> (16 - 8 * k)) & 0xFFu) / 255.0f; };
   float accent[3] = {st_.acentoPanel[0], st_.acentoPanel[1], st_.acentoPanel[2]};
   if (st_.sin3D) accent[0] = marca::rojo()[0], accent[1] = marca::rojo()[1], accent[2] = marca::rojo()[2];   /* (v1.18) ShaderHub, in red */
   float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
   float dim[4] = {0.68f, 0.70f, 0.74f, 0.90f};
-  if (marco)
-    for (int k = 0; k < 3; k++) accent[k] = hex(pal_.acento, k), ink[k] = hex(0xE9ECEFu, k), dim[k] = hex(0xA3ACB6u, k);
+  float panelLight[3];
+  for (int k = 0; k < 3; ++k) {
+    const float white = hex(0xF7FAFFu, k);
+    if (marco) {
+      accent[k] = hex(pal_.acento, k);
+      ink[k] = mezcla(accent[k], white, 0.84f);
+      dim[k] = mezcla(hex(pal_.elevado, k), ink[k], 0.75f);
+    }
+    panelLight[k] = mezcla(accent[k], white, 0.26f);
+  }
+  const auto panelGlow = [&](Rect r, float opacity) {
+    icono(r, icoGlowLying_, accent[0], accent[1], accent[2], opacity);
+  };
+  // Fields and active choices share a thin edge in the selected monitor's palette.
+  // Draw inside the hit rectangle so the outer rim remains clickable.
+  const auto desktopField = [&](Rect box, float radius, float focus, bool selected = false) {
+    if (box.w <= 3 || box.h <= 3) return;
+    const float edge = selected ? 0.48f + 0.38f * focus : 0.07f + 0.65f * focus;
+    const auto rim = [&](int c) { return mezcla(hex(pal_.filo, c), panelLight[c], edge); };
+    const auto fill = [&](int c) {
+      const float base = canalMezcla(pal_.control, pal_.controlHov, c, focus);
+      return selected ? mezcla(base, accent[c], 0.22f + 0.08f * focus) : base;
+    };
+    mask9(box, 1, radius, rim(0), rim(1), rim(2), 1);
+    mask9({box.x + 1, box.y + 1, box.w - 2, box.h - 2}, 1, radius - 1, fill(0), fill(1), fill(2), 1);
+  };
+  // Every desktop settings button: one height, corner, type size and edge.
+  // Primary acts, plain opens or explains, danger removes, off waits.
+  enum class Push { Plain, Primary, Danger, Off };
+  constexpr float kPushHeight = 32.0f, kPushRadius = 10.0f, kPushText = 13.5f, kPushPad = 15.0f;
+  const auto pushButton = [&](Rect box, const std::string &label, Push kind, float focus, float size = 13.5f) {
+    desktopField(box, kPushRadius, kind == Push::Off ? 0.0f : focus, kind == Push::Primary);
+    if (kind == Push::Danger) {
+      const float red[3] = {0.93f, 0.40f, 0.36f};
+      mask9(box, 1, kPushRadius, red[0], red[1], red[2], 0.26f + 0.34f * focus);
+    }
+    const float seen = kind == Push::Off ? 0.45f : kind == Push::Plain ? 0.86f + 0.14f * focus : 1.0f;
+    text(label, box.x + box.w * 0.5f, box.y + (box.h - size) * 0.5f - 1.75f, size, ink[0], ink[1], ink[2], seen, true);
+  };
   const bool acentoClaro = 0.299f * accent[0] + 0.587f * accent[1] + 0.114f * accent[2] > 0.62f;
   const float tinta[3] = {acentoClaro ? 0.08f : ink[0], acentoClaro ? 0.09f : ink[1], acentoClaro ? 0.11f : ink[2]};
   fuente_ = marco && hayBarlow_ ? 1 : 0;
@@ -5064,7 +5601,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* the frame: the whole screen, or on the desktop a window of 1012 (the contents of 980 and its margins) with the bar,
        the tiles and the card inside, closer together (without vkDaedalus's row of notices) */
     const bool ventana = st_.windowLayout();
-    const float s = ventana ? 1.0f : std::max(0.5f, std::min(1.0f, std::min((float)vw / 1280.0f, (float)vh / 720.0f)));
+    // Keep the desktop width preference untouched while making controls
+    // easier to read from a couch. Preserve space for the bottom guide.
+    const bool controller = st_.controllerLayout;
+    const float maxScale = controller ? 1.25f : 1.0f;
+    const float s = ventana ? 1.0f : std::max(0.5f, std::min(maxScale, std::min((float)vw / 1280.0f, (float)vh / 720.0f)));
     const float a = std::max(0.0f, std::min(1.0f, st_.aparicion));
     /* (v1.16) the middle part, of 1160 (before, 980): the two halves of the depth network fit with their letters (Rodolfo:
       «make the main hub a bit bigger if needed»). On the minimum canvas of 1280 there are 60 of margin left on each side.
@@ -5096,16 +5637,20 @@ void Hud::dibujaPanel(int vw, int vh) {
       for (size_t i = 0; i < st_.pestanas.size(); i++) orden.push_back((int)i);
     for (int i : orden)
       if (i >= 0 && (size_t)i < st_.pestanas.size() && (i == 0 || !st_.pestanas[(size_t)i].empty()) && !(halves && i == 1) && !(st_.sin3D && i == 0) &&
-          (!isPage(i) || !st_.ordenPestanas.empty()))   /* (3.1) a page only as a pinned tab (the row is pinned_tabs.h's) */
+          !isPage(i))
         vistas.push_back(i);   /* (v1.94) the 3D one, only on a 3D monitor (Rodolfo: «la pestaña 3d debe estar oculta si el monitor no es 3d»); before, in grey */
     std::vector<int> rowPages;
-    for (int i : {5, 6})
+    for (int i : pinnedtabs::kQuickPages)
       if ((size_t)i < st_.pestanas.size() && !st_.pestanas[(size_t)i].empty() && std::find(vistas.begin(), vistas.end(), i) == vistas.end()) rowPages.push_back(i);
     // The existing rail keeps its position. Tabs with individual placements use their chosen edges.
+    if (st_.dashboardChild) {
+      vistas.clear();
+      rowPages.clear();
+    }
     const bool splitBands = st_.splitTabBands;
     const pinnedtabs::Side tabSide = halves ? pinnedtabs::Side::Top : (pinnedtabs::Side)std::clamp(st_.tabsSide, 0, 3);
     const int primaryBand = (int)tabSide;
-    const bool tabsColumn = pinnedtabs::upright(tabSide);
+    const bool tabsColumn = !st_.dashboardChild && pinnedtabs::upright(tabSide);
     const auto bandOf = [&](int tab) {
       if (splitBands) {
         if (std::find(st_.leftTabs.begin(), st_.leftTabs.end(), tab) != st_.leftTabs.end()) return 2;
@@ -5115,6 +5660,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       return primaryBand;
     };
     const auto bandUsed = [&](int band) {
+      if (st_.dashboardChild) return false;
       return (band == primaryBand && (!splitBands || !rowPages.empty())) ||
              std::any_of(vistas.begin(), vistas.end(), [&](int tab) { return bandOf(tab) == band; });
     };
@@ -5128,16 +5674,21 @@ void Hud::dibujaPanel(int vw, int vh) {
     const float ts = std::clamp(std::min(anchoC / 1100.0f, F.h / s / 720.0f), 0.82f, 1.35f);
     tabScale_ = ts;
     const float arribaC = arribaT + (tabsAbove ? panellayout::kTabs * ts + panellayout::kGap : 0.0f);
-    /* the veil: it does not move, it only darkens on opening (vkDaedalus's is 5,7,10); in the window, its background and
-       its edge */
-    /* (v1.18) the effects' preview goes in the column, like the debug one */
+    // The veil is fixed during the entrance. Side previews leave the desktop uncovered.
     const bool enColumna = this->enColumna();   /* (2.0) and Fondos' */
-    if (!ventana && !enColumna) solid(0.0f, 0.0f, (float)vw, (float)vh, 5.0f / 255.0f, 7.0f / 255.0f, 10.0f / 255.0f, 0.62f * a);
+    if (!ventana && !enColumna)
+      solid(0, 0, vw, vh, hex(pal_.ventana, 0), hex(pal_.ventana, 1), hex(pal_.ventana, 2), 0.72f * a);
+    if (desktopStyle && !ventana) {
+      // Bound the two pools of light even on an ultrawide desktop.
+      const float w = std::min(440.0f * s, vw * .6f), h = std::min(340.0f * s, vh * .8f);
+      panelGlow({F.x - .38f * w, F.y + 56 * s - .28f * h, w, h}, .17f * a);
+      panelGlow({F.x + F.w - .57f * w, F.y + F.h - .62f * h, w, h}, .13f * a);
+    }
     /* the rest comes out of the pill (Rodolfo: «la herramienta desplace el resto de la interfaz hacia la pantalla»; and
        with the pill at the top again, «quiero que presionar la herramientita saque el menu»): it comes down from the top
        and becomes opaque */
     alfaGlobal_ = a;
-    desplazY_ = -(1.0f - a) * (1.0f - a) * 90.0f * s;
+    desplazY_ = stationaryPanel_ ? 0.f : -(1.0f - a) * (1.0f - a) * 90.0f * s;
     auto relleno = [&](Rect r, float radio, uint32_t c, float al) {
       if (radio <= 0.0f) solid(r.x, r.y, r.w, r.h, hex(c, 0), hex(c, 1), hex(c, 2), al);
       else mask9(r, 1, radio, hex(c, 0), hex(c, 1), hex(c, 2), al);
@@ -5278,13 +5829,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
         mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
         const bool fwd = chippage::backArrowForward(dock);   /* (3.2.4) toward the tab column on the right */
-        icono({fwd ? panelBack_.x + panelBack_.w - 32.0f * s : panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, fwd ? icoAdelante_ : icoBack_,
-              tinta[0], tinta[1], tinta[2], 1.0f);
-        text(adonde, panelBack_.x + (fwd ? 16.0f : 40.0f) * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
-        const std::string titulo = (size_t)st_.pestana < st_.pestanas.size() ? st_.pestanas[(size_t)st_.pestana] : std::string();
+        drawBackContent(fwd, s, adonde, tinta);
+        const std::string titulo = st_.pestana == 5 && st_.subPage == 1 ? std::string(idioma::tr("Renderizado neuronal")) :
+                                   (size_t)st_.pestana < st_.pestanas.size() ? st_.pestanas[(size_t)st_.pestana] : std::string();
         fuente_ = hayBarlow_ ? 2 : 0;
         const float titleX = chippage::backAtRight(dock) ? bands.head.x + 18.0f * s : panelBack_.x + panelBack_.w + 16.0f * s;
-        text(titulo, titleX, bands.head.y + 17.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+        const float titleEnd = chippage::backAtRight(dock) ? panelBack_.x - 8.0f * s : bands.head.x + bands.head.w - 12.0f * s;
+        textoCabe(titulo, titleX, bands.head.y + 17.0f * s, 20.0f * s, std::max(0.0f, titleEnd - titleX), 1.0f, 1.0f, 1.0f, 1.0f);
         fuente_ = hayBarlow_ ? 1 : 0;
       }
       /* (v1.18) the effects' preview: the viewer paints the game on the whole screen with its effects, whole (Rodolfo: «on
@@ -5343,17 +5894,18 @@ void Hud::dibujaPanel(int vw, int vh) {
         alfaGlobal_ = alfaCol;
       }
     } else {
-    /* the top bar: the logo and the name; on the right, the update and the cross */
+    const bool showConsole = !st_.dashboardChild && !st_.controllerLayout && st_.onDesktop && !st_.pad && !st_.padPointer && !st_.dashboard.console;
+    // The title bar shares the dashboard's dark surface and thin, inset divider.
     if (ventana) {
-      relleno(F, 8.0f, pal_.filo, 1.0f);
-      relleno({F.x + 1.0f, F.y + 1.0f, F.w - 2.0f, F.h - 2.0f}, 7.0f, pal_.ventana, 0.98f);
-      relleno({F.x + 1.0f, F.y + 1.0f, F.w - 2.0f, 56.0f}, 7.0f, pal_.barra, 1.0f);   /* the bar, with the top corners */
-      relleno({F.x + 1.0f, F.y + 28.0f, F.w - 2.0f, 29.0f}, 0.0f, pal_.barra, 1.0f);
+      relleno(F, 19.0f, pal_.filo, 1.0f);
+      relleno({F.x + 1.0f, F.y + 1.0f, F.w - 2.0f, F.h - 2.0f}, 18.0f, pal_.ventana, 0.99f);
     } else {
-      relleno({0.0f, 0.0f, (float)vw, 56.0f * s}, 0.0f, pal_.barra, 0.97f);
+      relleno({0.0f, 0.0f, (float)vw, 56.0f * s}, 0.0f, pal_.ventana, 0.97f);
     }
+    relleno({F.x + 16.0f * s, F.y + 55.0f * s, F.w - 32.0f * s, s}, 0, pal_.filo, 0.85f);
+    panelGlow({F.x + 5.0f * s, F.y + 2.0f * s, 172.0f * s, 52.0f * s}, 0.10f);
     {
-      const Rect baldosa{F.x + 16.0f * s, F.y + 17.0f * s, 22.0f * s, 22.0f * s};
+      const Rect baldosa{F.x + 16.0f * s, F.y + 14.0f * s, 28.0f * s, 28.0f * s};
       logoMarca(baldosa);
       fuente_ = hayBarlow_ ? 2 : 0;
       const std::string productName = st_.productName();
@@ -5367,13 +5919,26 @@ void Hud::dibujaPanel(int vw, int vh) {
       chipTip_ = ChipTip{};
       panelFull3d_ = fuera;
       float px = finTitulo + 28.0f * s;
-      /* (3.1) up to the title bar's buttons on the right (last frame's left end of them): in a narrow window the chips shrink, never under them */
-      /* (3.1) the monitors' chips first, up to the pill and the cross (they always stay); the buttons there take what is left after them */
-      const float tope = std::max(px + 60.0f * s, F.x + F.w - (ventana ? 150.0f : 230.0f) * s), alto = 30.0f * s, tam = 12.5f * s, tamC = 10.5f * s;
+      const float alto = 30.0f * s, tam = 12.5f * s, tamC = 10.5f * s;
       const float gap = 8.0f * s;
       const float count = (float)std::max<size_t>(1, st_.pantallas.size());
+      float tope = std::max(px + 60.0f * s, F.x + F.w - (ventana ? 150.0f : 230.0f) * s);
+      if (showConsole) {
+        // Shorten a model name before hiding the gamepad. Keep room for
+        // every connector, even when the window cannot fit all shortcuts.
+        float tools = 58.0f + (st_.windowCan ? 80.0f : 0.0f) + (st_.puerto3d ? 76.0f : 38.0f);
+        for (const auto &item : st_.teselas) tools += item.menu ? 62.0f : 38.0f;
+        const float connectors = px + count * 102.0f * s + (count - 1.0f) * gap;
+        tope = std::min(tope, std::max(connectors, F.x + F.w - (tools + 80.0f) * s));
+      }
       const float maxWidth = (tope - px - gap * (count - 1.0f)) / count;
-      for (size_t k = 0; k < st_.pantallas.size(); k++) {
+      if (st_.dashboardChild) {
+        const float width = textWidth(st_.panelOutput, 16.0f * s);
+        if (F.w > width + 260.0f * s)
+          text(st_.panelOutput, F.x + F.w - width - 65.0f * s, F.y + 19.0f * s, 16.0f * s, ink[0], ink[1], ink[2], .88f);
+        icono({F.x + F.w - 50.0f * s, F.y + 14.0f * s, 30.0f * s, 28.0f * s}, icoGamepadTab_, accent[0], accent[1], accent[2], 1.0f);
+      }
+      for (size_t k = 0; !st_.dashboardChild && k < st_.pantallas.size(); k++) {
         if (maxWidth <= 16.0f * s) break;
         const Hud::State::PantallaVista &pv = st_.pantallas[k];
         const std::string clase = pv.clase == 1 ? "3D" : "2D";
@@ -5390,7 +5955,10 @@ void Hud::dibujaPanel(int vw, int vh) {
         const Rect r{px, F.y + (56.0f * s - alto) * 0.5f, ancho, alto};
         panelPantallas_[k] = r;
         const bool elegida = (int)k == st_.pantalla, hp = r.inside(mx_, my_);
-        relleno(r, 6.0f * s, elegida ? pal_.control : pal_.elevado, elegida ? 1.0f : 0.45f + 0.40f * realce(clv(40, k), hp));
+        const float hover = realce(clv(40, k), hp);
+        if (elegida) mask9(r, 1, 10.0f * s, accent[0], accent[1], accent[2], 0.42f);
+        relleno({r.x + s, r.y + s, r.w - 2*s, r.h - 2*s}, 9.0f * s, elegida ? pal_.control : pal_.elevado,
+                elegida ? 1.0f : 0.48f + 0.45f * hover);
         const Rect c{r.x + 8.0f * s, r.y + (alto - 18.0f * s) * 0.5f, wc, 18.0f * s};
         if (showClass) {
           if (pv.clase == 1) mask9(c, 1, 4.0f * s, accent[0], accent[1], accent[2], elegida ? 1.0f : 0.70f);
@@ -5453,14 +6021,14 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
     }
-    panelCerrar_ = {F.x + F.w - 16.0f * s - 32.0f * s, F.y + 12.0f * s, 32.0f * s, 32.0f * s};
+    panelCerrar_ = st_.dashboardChild ? fuera : Rect{F.x + F.w - 48.0f * s, F.y + 12.0f * s, 32.0f * s, 32.0f * s};
     /* (v1.17) without the arrow to go back to the pill (Rodolfo: «quita la flecha»): closing already gives the video back,
        and the arrow also sent `capa = mostrar` right when KWin gives the focus back to the browser */
     panelVolver_ = fuera;
-    {
+    if (!st_.dashboardChild) {
       const bool hc = panelCerrar_.inside(mx_, my_);
       const float rc = realce(clv(41), hc);   /* (v1.18) */
-      if (rc > 0.004f) relleno(panelCerrar_, 4.0f * s, pal_.control, rc);
+      if (rc > 0.004f) relleno(panelCerrar_, 10.0f * s, pal_.controlHov, rc);
       icono({panelCerrar_.x + 8.0f * s, panelCerrar_.y + 8.0f * s, 16.0f * s, 16.0f * s}, icoCerrar_, ink[0], ink[1], ink[2], 0.80f + 0.20f * rc);
     }
     /* (v1.16) without the update arrow next to the cross (Rodolfo: «quita el boton de update de arriba, mismo
@@ -5483,7 +6051,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (3.1) with the tabs under the card, the card first and the row right below it */
     /* (3.1) the full card's cap counts the tab row's height when the row is not above it: with the column at a side the card used to stop a
        row short of the screen's bottom, an empty band (Rodolfo: «aprovecha el borde inferior cuando no hay pestañas, lo dejas hueco») */
-    const float cardH = std::max(160.0f, std::min((ventana ? 4000.0f : 900.0f + (tabsColumn ? panellayout::kTabs * ts + panellayout::kGap : 0.0f)) * s, F.h - arribaC * s - 16.0f * s - (tabsBelow ? (panellayout::kTabs * ts + panellayout::kGap) * s : 0.0f)));
+    const float guideHeight = padpanel::footerHeight(st_, vw, vh, fondoVelado());
+    const float cardH = std::max(160.0f, std::min((ventana ? 4000.0f : 900.0f + (tabsColumn ? panellayout::kTabs * ts + panellayout::kGap : 0.0f)) * s, F.h - guideHeight - arribaC * s - 16.0f * s - (tabsBelow ? (panellayout::kTabs * ts + panellayout::kGap) * s : 0.0f)));
     const float izqC = halves && !st_.gamesRight ? leftAll + otherHalf : leftAll;
     const float topY = F.y + arribaT * s, bottomY = F.y + arribaC * s + cardH + panellayout::kGap * s;
     const float arriba = tabSide == pinnedtabs::Side::Bottom ? bottomY : topY;
@@ -5499,6 +6068,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     if (st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage)
       for (int v : vistas)
         if (v >= pinnedtabs::kSectionTab && pinnedtabs::keyOf(v) == "ajustes:" + st_.settingsSection) litTab = v;
+    // Gamepad opened from Ajustes' tiles belongs to Ajustes.
+    if (st_.pestana == panellayout::kGamepadTab && std::find(vistas.begin(), vistas.end(), litTab) == vistas.end()) litTab = 3;
     /* (3.1.2) the sliding line never goes to Ajustes (Rodolfo: «quita la rayita de las pestañas cuando se vaya a Ajustes, es un salto
        innecesario; que se quede mientras en la última que estuvo de las fijadas»): it stays on the last other tab picked; Ajustes shows it
        is open by its own tint and accent icon. Nor does it follow a page opened from a chip (not a tab) */
@@ -5521,19 +6092,17 @@ void Hud::dibujaPanel(int vw, int vh) {
         if ((size_t)vistas[(size_t)k] < panelPestanas_.size() && panelPestanas_[(size_t)vistas[(size_t)k]].inside(mx_, my_)) underT = k;
     auto nombreT = [&](int i) { return i == 0 ? std::string(idioma::tr("3D")) : (size_t)i < st_.pestanas.size() ? st_.pestanas[(size_t)i] : std::string(); };
     const float tabGap = (tabsColumn ? 4.0f : 6.0f) * s * ts, iconOnly = 52.0f * s * ts;   /* (3.1) a little more air between tabs in a row */
-    /* (3.1) Efectos and Fondos when they are not pinned: a small chip each at the end of the row (its right end, or the column's foot), icons
-       alone with their name on hovering, never in the page's title nor in the title bar. Only where they apply: their tab has a name then */
-    /* (3.1) icon-only, smaller than a tab; in a row they keep their own room at its right end, past a gap with a thin divider, so the tabs never
-       reach them (Rodolfo: «los botones quedan pegados a las pestañas») */
-    const float chipSide = std::round(tabsH * (tabsColumn ? 0.78f : 0.62f)), chipGap = 6.0f * s * ts, chipsLead = 28.0f * s * ts;
-    const float chipsW = rowPages.empty() ? 0.0f : (float)rowPages.size() * chipSide + (float)(rowPages.size() - 1) * chipGap + chipsLead;
+    // Effects, wallpapers and neural rendering share one row whenever available.
+    const float preferredChip = std::round(tabsH * (tabsColumn ? 0.78f : 0.62f)), chipGap = 6.0f * s * ts, chipsLead = 28.0f * s * ts;
     std::vector<float> fullW((size_t)nT);
     fuente_ = hayBarlow_ ? 2 : 0;
     float widestT = iconOnly;
     for (int k = 0; k < nT; k++) {
       const int i = vistas[(size_t)k];
-      fullW[(size_t)k] = ((i == 3 ? 46.0f : 54.0f) * s + textWidth(nombreT(i), 16.5f * s) + (i == 3 ? 12.0f : 20.0f) * s) * ts;
-      widestT = std::max(widestT, fullW[(size_t)k]);
+      // Reserve the same room before and after hover so the title never shifts or clips.
+      const float margins = desktopControls ? 84.0f : (i == 3 ? 58.0f : 74.0f);
+      fullW[(size_t)k] = (margins * s + textWidth(nombreT(i), 16.5f * s)) * ts;
+      if (bandOf(i) >= 2) widestT = std::max(widestT, fullW[(size_t)k]);
     }
     fuente_ = hayBarlow_ ? 1 : 0;
     /* the column: as wide as its widest name, or icons alone when that would take too much of the card */
@@ -5541,15 +6110,20 @@ void Hud::dibujaPanel(int vw, int vh) {
     const int columns = int(leftColumn) + int(rightColumn);
     const float gapWidth = 12.0f * s;
     const float columnBudget = std::min(250.0f * s * ts, anchoC * s * (columns == 2 ? 0.17f : 0.24f));
-    const bool colNames = widestT <= columnBudget;
+    const bool colNames = pinnedtabs::columnLabels(F.w >= F.h, leftColumn, rightColumn, widestT, columnBudget);
     const float colW = colNames ? widestT : iconOnly;
-    const float cardX = izqC + (leftColumn ? colW + gapWidth : 0.0f);
-    const float cardW = anchoC * s - columns * (colW + gapWidth);
+    const auto shortcuts = pinnedtabs::quickRow(colW, preferredChip, tabGap, s, (int)rowPages.size());
+    const float chipSide = tabsColumn ? shortcuts.side : preferredChip;
+    const float chipsW = rowPages.empty() ? 0.0f : (float)rowPages.size() * chipSide + (float)(rowPages.size() - 1) * chipGap + chipsLead;
+    // Split layouts can have a second column. Only the column carrying the shortcuts needs their width.
+    const float leftW = primaryBand == 2 ? shortcuts.width : colW, rightW = primaryBand == 3 ? shortcuts.width : colW;
+    const float cardX = izqC + (leftColumn ? leftW + gapWidth : 0.0f);
+    const float cardW = anchoC * s - (cardX - izqC) - (rightColumn ? rightW + gapWidth : 0.0f);
     const float cardY = F.y + arribaC * s, cardHh = cardH;
     contentW_ = cardW / s;
     const Rect topBand{cardX, topY, cardW, tabsH};
     const Rect bottomBand{cardX, tabsBelow ? bottomY : F.y + F.h - tabsH - 16.0f * s, cardW, tabsH};
-    const Rect bandBoxes[4] = {topBand, bottomBand, {izqC, cardY, colW, cardHh}, {izqC + anchoC * s - colW, cardY, colW, cardHh}};
+    const Rect bandBoxes[4] = {topBand, bottomBand, {izqC, cardY, leftW, cardHh}, {izqC + anchoC * s - rightW, cardY, rightW, cardHh}};
     const Rect &rowBox = bandBoxes[primaryBand];
     tabRow_ = bandUsed(primaryBand) ? rowBox : fuera;
     upperTabRow_ = tabsAbove && primaryBand != 0 ? topBand : fuera;
@@ -5642,14 +6216,14 @@ void Hud::dibujaPanel(int vw, int vh) {
       const auto &order = orders[band];
       if (order.empty()) continue;
       const bool footSettings = order.back() >= 0 && vistas[(size_t)order.back()] == 3;
-      const float chipRoom = band != primaryBand || rowPages.empty() ? 0.0f : chipSide + tabGap + (footSettings ? 4.0f * s : 0.0f);
+      const float chipRoom = band != primaryBand || rowPages.empty() ? 0.0f : chipSide + 2.0f * tabGap + (footSettings ? 4.0f * s : 0.0f);
       const float available = cardHh - 12.0f * s - chipRoom - (float)(order.size() - 1) * tabGap;
-      const float height = splitBands ? std::clamp(available / (float)order.size(), 1.0f, tabsH) : tabsH;
+      const float height = std::clamp(available / (float)order.size(), 1.0f, tabsH);
       if (band == primaryBand) sideTabH = height;
       float y = cardY + 6.0f * s;
       for (size_t j = 0; j < order.size(); j++) {
         const int k = order[j];
-        const Rect r{bandBoxes[band].x, (footSettings && j + 1 == order.size()) ? cardY + cardHh - height - 6.0f * s : y, colW, height};
+        const Rect r{bandBoxes[band].x, (footSettings && j + 1 == order.size()) ? cardY + cardHh - height - 6.0f * s : y, bandBoxes[band].w, height};
         if (k == -2) phantomAt = r;
         else places[(size_t)k] = r, named[(size_t)k] = colNames;
         y += height + tabGap;
@@ -5692,17 +6266,18 @@ void Hud::dibujaPanel(int vw, int vh) {
         x += widths[j] + gap;
       }
     }
-    titlePages_[0] = titlePages_[1] = fuera;
+    for (Rect &box : titlePages_) box = fuera;
     for (size_t j = 0; j < rowPages.size(); j++) {
-      const int slot = rowPages[j] == 5 ? 0 : 1;
+      const int slot = rowPages[j] == 5 ? 0 : rowPages[j] == 6 ? 1 : 2;
       if (tabsColumn) {   /* at the column's foot, above Ajustes when it sits there */
         const bool footSettings = !orderT.empty() && orderT.back() >= 0 && vistas[(size_t)orderT.back()] == 3;
         const float bottom = cardY + cardHh - 6.0f * s - (footSettings ? sideTabH + tabGap + 4.0f * s : 0.0f);
         /* (3.1) side by side in one row, centred in the column (Rodolfo: one row for both, not one each) */
         const float rowW = (float)rowPages.size() * chipSide + (float)(rowPages.size() - 1) * tabGap;
-        titlePages_[slot] = {rowBox.x + std::floor((rowBox.w - rowW) * 0.5f) + (float)j * (chipSide + tabGap), bottom - chipSide - tabGap, chipSide, chipSide};
+        titlePages_[slot] = {rowBox.x + std::max(0.0f, std::floor((rowBox.w - rowW) * 0.5f)) + (float)j * (chipSide + tabGap),
+                             bottom - chipSide - tabGap, chipSide, chipSide};
       } else {
-        const float first = izqC + anchoC * s - chipsW + chipsLead;   /* anchored at the row's right end */
+        const float first = rowBox.x + rowBox.w - chipsW + chipsLead;   /* anchored at the row's right end */
         titlePages_[slot] = {first + (float)j * (chipSide + chipGap), arriba + std::floor((tabsH - chipSide) * 0.5f), chipSide, chipSide};
       }
     }
@@ -5716,9 +6291,14 @@ void Hud::dibujaPanel(int vw, int vh) {
       const bool rowHeld = st_.movingRow;
       const bool vertical = band >= 2;
       const float y = bandBoxes[band].y;
-      const Rect ground = vertical ? Rect{bandBoxes[band].x - 4.0f * s, cardY, colW + 8.0f * s, cardHh}
+      const Rect ground = vertical ? Rect{bandBoxes[band].x - 4.0f * s, cardY, bandBoxes[band].w + 8.0f * s, cardHh}
                                      : Rect{groupLeft[band] - 4.0f * s, y - 4.0f * s, groupRight[band] - groupLeft[band] + 8.0f * s, tabsH + 8.0f * s};
-      mask9(ground, 1, 10.0f * s, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), rowHeld ? 0.85f : vertical ? 0.55f : 0.32f);
+      if (desktopStyle && !vertical && !rowHeld) {
+        relleno({ground.x, y + tabsH - s, ground.w, s}, 0, pal_.filo, .68f);
+      } else {
+        relleno(ground, 16.0f * s, pal_.filo, rowHeld ? 0.92f : 0.62f);
+        relleno({ground.x + s, ground.y + s, ground.w - 2*s, ground.h - 2*s}, 15.0f * s, pal_.ventana, 0.97f);
+      }
       if (rowHeld)
         for (const Rect &e : {Rect{ground.x, ground.y, ground.w, 1.5f}, Rect{ground.x, ground.y + ground.h - 1.5f, ground.w, 1.5f}, Rect{ground.x, ground.y, 1.5f, ground.h},
                               Rect{ground.x + ground.w - 1.5f, ground.y, 1.5f, ground.h}})
@@ -5755,7 +6335,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       const float tenueT = gris ? 0.38f : 1.0f;
       /* (v1.18) the tile lightens with the mouse and goes to the set one's background little by little; the icon takes the
          accent when chosen. The set one's line does not jump: it slides from the previous to the new one */
-      const float rh = realce(clv(44, (uint64_t)i), hov && !puesta), rp = anima(clv(45, (uint64_t)i), puesta ? 1.0f : 0.0f, 0.070f);
+      const float rh = realce(clv(44, (uint64_t)i), hov && !puesta), rp = anima(clv(45, (uint64_t)i), puesta ? 1.0f : 0.0f, desktopStyle ? .044f : .070f);
       /* (v1.79) with icons alone, the chosen one and the one under the mouse open, and the others make room. In the hand along its row it
          follows the pointer along it; out of the row, everywhere */
       Rect d = t;
@@ -5777,11 +6357,29 @@ void Hud::dibujaPanel(int vw, int vh) {
       const float says = anima(clv(103, (uint64_t)i), !nota.empty() && (over || news) && open > 0.5f ? 1.0f : 0.0f, 0.060f);
       const float lift = moving && heldOut ? 0.80f : 1.0f;
       if (gris) {
-        relleno(d, 6.0f * s, pal_.gris, 0.97f * lift);
+        relleno(d, 12.0f * s, pal_.gris, 0.84f * lift);
       } else {
-        mask9(d, 1, 6.0f * s, mezcla(canalMezcla(pal_.elevado, pal_.control, 0, rh), hex(pal_.suave, 0), rp),
-              mezcla(canalMezcla(pal_.elevado, pal_.control, 1, rh), hex(pal_.suave, 1), rp),
-              mezcla(canalMezcla(pal_.elevado, pal_.control, 2, rh), hex(pal_.suave, 2), rp), moving ? lift : 0.97f);
+        const float lit = std::max(rh, rp);
+        if (desktopStyle && !vertical && !moving) {
+          // Use the dashboard underline. Keep the full tab for pointer input.
+          if (rh > .004f) {
+            relleno(d, 12*s, pal_.elevado, .67f*rh);
+            panelGlow(d,.16f*rh);
+            const float trail = d.w*.38f*rh;
+            mask9({d.x+(d.w-trail)*.5f,d.y+d.h-2*s,trail,2*s},0,s,
+                  panelLight[0],panelLight[1],panelLight[2],.66f*rh);
+          }
+        } else if (desktopStyle && !moving && lit > .004f) {
+          mask9(d, 1, 12 * s, panelLight[0], panelLight[1], panelLight[2], .35f * rh + .72f * rp);
+          const float inset = 1.5f * s;
+          relleno({d.x + inset, d.y + inset, d.w - 2 * inset, d.h - 2 * inset}, 10.5f * s, pal_.elevado, .46f + .50f * lit);
+        } else {
+          relleno(d, 12.0f * s, pal_.elevado, moving ? lift : 0.46f + 0.50f * lit);
+        }
+        if (lit > 0.004f && (!desktopStyle || vertical || moving)) {
+          mask9(d, 1, 12.0f * s, accent[0], accent[1], accent[2], (0.07f * rh + 0.11f * rp) * lift);
+          panelGlow(d, 0.10f * lit);
+        }
       }
       if (moving) {   /* its edge, in the accent */
         for (const Rect &e : {Rect{d.x, d.y, d.w, 1.5f}, Rect{d.x, d.y + d.h - 1.5f, d.w, 1.5f}, Rect{d.x, d.y, 1.5f, d.h}, Rect{d.x + d.w - 1.5f, d.y, 1.5f, d.h}})
@@ -5795,44 +6393,58 @@ void Hud::dibujaPanel(int vw, int vh) {
             mask9({d.x + (4.0f + 4.0f * (float)fx) * s * ts, d.y + d.h * 0.5f + (-6.0f + 5.5f * (float)fy) * s * ts, 2.2f * s, 2.2f * s}, 0, 1.1f * s, ink[0], ink[1], ink[2],
                   (moving ? 0.90f : 0.40f) * rd);
       if (i == lineTab_ && !(moving && heldOut))
-        rayaPuesta = vertical ? Rect{band == 2 ? d.x : d.x + d.w - 3.0f * s, d.y, 3.0f * s, d.h}
-                                : Rect{d.x + 0.18f * d.w, d.y + d.h - 2.0f * s, 0.64f * d.w, 2.0f * s};   /* (3.1) a thinner, shorter line in a row */
+        rayaPuesta = vertical ? Rect{band == 2 ? d.x : d.x + d.w - 3.0f * s, d.y + 0.19f * d.h, 3.0f * s, 0.62f * d.h}
+                                : Rect{d.x + 0.18f * d.w, d.y + d.h - 3.0f * s, 0.64f * d.w, 3.0f * s};
       /* (3.1) an Ajustes section pinned as a tab: its icon */
       /* (3.1) «Pantalla y 3D» pinned is the 3D tab: the cube, as the old one, and its full name on hovering */
       const bool threeDTab = i == pinnedtabs::kSectionTab + settingssections::Display && !st_.sin3D;
-      const Rect *tabIcon = threeDTab ? &icoCubo_ : i < panellayout::kTabsThereAre ? iconoPest[i] : i >= pinnedtabs::kSectionTab && i < pinnedtabs::kSectionTab + settingssections::kCount ? &settingsIcons_[i - pinnedtabs::kSectionTab] : nullptr;
+      const Rect *tabIcon = i == panellayout::kDesktopHome ? &icoHome_ : threeDTab ? &icoCubo_ : i < panellayout::kTabsThereAre ? iconoPest[i] : i >= pinnedtabs::kSectionTab && i < pinnedtabs::kSectionTab + settingssections::kCount ? &settingsIcons_[i - pinnedtabs::kSectionTab] : nullptr;
       if (threeDTab && over && heldT < 0) chipHelp = idioma::tr("Pantalla y 3D");
       const float is = std::min(24.0f * s * ts, std::min(d.h, d.w) * 0.82f);
       /* (3.1) a tab wider than what it says (few tabs filling the row): its icon and its name in its middle */
       const float inset = !vertical && named[(size_t)k] ? std::max(0.0f, 0.5f * (d.w - fullW[(size_t)k])) : 0.0f;
       if (tabIcon) {
         const float ix = d.x + mezcla((d.w - is) * 0.5f, 16.0f * s * ts + inset, open);
-        icono({ix, d.y + (d.h - is) * 0.5f, is, is}, *tabIcon, mezcla(hex(0xC9D0D7u, 0), accent[0], rp),
-              mezcla(hex(0xC9D0D7u, 1), accent[1], rp), mezcla(hex(0xC9D0D7u, 2), accent[2], rp), (0.85f + 0.15f * std::max(rh, rp)) * tenueT);
+        const float lit = std::max(rh, rp);
+        icono({ix, d.y + (d.h - is) * 0.5f, is, is}, *tabIcon, mezcla(dim[0], panelLight[0], lit),
+              mezcla(dim[1], panelLight[1], lit), mezcla(dim[2], panelLight[2], lit), (0.91f + 0.09f * lit) * tenueT);
         if (news) mask9({ix + is - 5.0f * s, d.y + (d.h - is) * 0.5f - 3.0f * s, 8.0f * s, 8.0f * s}, 0, 4.0f * s, 0.98f, 0.76f, 0.18f, 1.0f);
       }
-      /* (v1.18) the entry tab's pin, at the top right of the tile: lit on the one that has it, and faint near that corner to put it there */
-      const Rect pin{t.x + t.w - 22.0f * s, t.y + 4.0f * s, 18.0f * s, 18.0f * s};
-      const bool juntoAlPin = over && mx_ >= pin.x - 12.0f * s && my_ <= pin.y + pin.h + 8.0f * s;
-      const bool withPin = !gris && heldT < 0 && open > 0.5f && (i == st_.pestanaInicio || juntoAlPin);
+      // Keep the pin in the tab corner, independent of centred labels and their width.
+      const float unit = s * ts;
+      const bool compactPin = !named[(size_t)k] || t.w < 86.0f * unit;
+      const float pinSize = std::min((compactPin ? 17.0f : 26.0f) * unit, t.h);
+      const Rect pin{t.x + t.w - pinSize, t.y, pinSize, pinSize};
+      const bool withPin = desktopControls && !gris && heldT < 0 && t.w >= 36.0f * unit &&
+                           (i == st_.pestanaInicio || over);
       if (open > 0.01f) {
-        const float x = d.x + inset + 52.0f * s * ts, room = d.w - inset - 52.0f * s * ts - (withPin ? 26.0f : 10.0f) * s;
+        const float x = d.x + inset + 52.0f * unit;
+        const float room = std::max(0.0f, d.x + d.w - x - (desktopControls ? (compactPin ? 18.0f : 30.0f) * unit : 10.0f * s));
         fuente_ = hayBarlow_ ? 2 : 0;
         const float fs = 16.5f * s * ts;
-        textoCabe(nombrePest(i), x, d.y + (d.h - fs) * 0.5f - mezcla(1.0f, 9.0f * ts, says) * s, fs, room, 1.0f, 1.0f, 1.0f, (0.92f + 0.08f * std::max(rh, rp)) * tenueT * open);
+        textoCabe(nombrePest(i), x, d.y + (d.h - fs) * 0.5f - mezcla(1.0f, 9.0f * ts, says) * s, fs, room,
+                  ink[0], ink[1], ink[2], (0.83f + 0.17f * std::max(rh, rp)) * tenueT * open);
         fuente_ = hayBarlow_ ? 1 : 0;
         /* in grey, the note says why: it is only opened on the desktop; the 3D's on a screen that does not have it, that it is a 2D monitor
            (v1.18); and (v1.21) Efectos (5) and FG (4) on the desktop: they are about what is being watched */
         if (says > 0.01f)
-          textoCabe(nota, x, d.y + d.h * 0.5f + (5.0f * ts - 4.0f * (1.0f - says)) * s, 12.5f * s * std::min(ts, 1.15f), d.w - 62.0f * s * ts, gris ? dim[0] : accent[0], gris ? dim[1] : accent[1],
+          textoCabe(nota, x, d.y + d.h * 0.5f + (5.0f * ts - 4.0f * (1.0f - says)) * s, 12.5f * s * std::min(ts, 1.15f), desktopControls ? room : d.w - 62.0f * s * ts, gris ? dim[0] : accent[0], gris ? dim[1] : accent[1],
                     gris ? dim[2] : accent[2], (gris ? 0.7f : 1.0f) * says * open);
       }
       if (withPin) {
         const bool esInicio = i == st_.pestanaInicio, hp = pin.inside(mx_, my_);
         panelPinPestana_[(size_t)i] = pin;
-        if (hp) mask9(pin, 0, 9.0f * s, 1.0f, 1.0f, 1.0f, 0.12f), pinPestanaHov_ = i;
-        icono({pin.x + 3.0f * s, pin.y + 3.0f * s, 12.0f * s, 12.0f * s}, icoPin_, esInicio ? accent[0] : ink[0], esInicio ? accent[1] : ink[1],
-              esInicio ? accent[2] : ink[2], esInicio ? 1.0f : (hp ? 0.90f : 0.45f));
+        if (hp) pinPestanaHov_ = i;
+        const float *color = esInicio ? panelLight : ink;
+        // Only direct hover gets a badge. Keep the larger pointer area at the edge.
+        const float centerX = pin.x + pin.w - (compactPin ? 8.f : 10.5f) * unit;
+        const float centerY = pin.y + (compactPin ? 8.f : 10.5f) * unit;
+        const float radius = (compactPin ? 6.5f : 9.f) * unit;
+        if (hp)
+          mask9({centerX-radius,centerY-radius,2*radius,2*radius}, 0, radius, color[0], color[1], color[2], .18f);
+        const float glyph = (compactPin ? 9.f : 11.f) * unit;
+        const float opacity = hp ? 1.f : over ? (esInicio ? .70f : .46f) : .34f;
+        icono({centerX-glyph*.5f,centerY-glyph*.5f,glyph,glyph}, icoPin_, color[0], color[1], color[2], opacity);
       }
     };
     for (int k = 0; k < nT; k++)
@@ -5849,7 +6461,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         rayaPuesta.x = rail.x + anima(clv(224, layout), rayaPuesta.x - rail.x, still, 240.0f * s);
         rayaPuesta.w = anima(clv(225, layout), rayaPuesta.w, still, 240.0f * s);
       }
-      relleno(rayaPuesta, 0.0f, pal_.acento, 1.0f);
+      panelGlow({rayaPuesta.x - 10*s, rayaPuesta.y - 10*s, rayaPuesta.w + 20*s, rayaPuesta.h + 20*s}, 0.22f);
+      mask9(rayaPuesta, 0, 1.5f * s, panelLight[0], panelLight[1], panelLight[2], 1.0f);
     }
     /* (3.1) what a drag would do, said where it would happen: the room a tile takes in the row, the edge the row would go to, or that a tab
        leaves the row */
@@ -5875,7 +6488,7 @@ void Hud::dibujaPanel(int vw, int vh) {
                                                             : Rect{izqC + anchoC * s - thick, F.y + arribaT * s, thick, F.h - arribaT * s - 16.0f * s};
       ghost_.says = idioma::tr("Suelta para llevar las pestañas a este borde");
     } else if (dropNow == pinnedtabs::Drop::Unpin) {
-      ghost_.says = idioma::tr("Suelta para quitarla de las pestañas: sigue en Ajustes");
+      ghost_.says = idioma::tr("Suelta para quitarla de las pestañas: vuelve a Ajustes");
     } else if (dropNow == pinnedtabs::Drop::KeepSettings) {
       ghost_.says = idioma::tr("Ajustes siempre está en las pestañas"), ghost_.warn = true;
     } else if (dropNow == pinnedtabs::Drop::Full) {
@@ -5902,11 +6515,23 @@ void Hud::dibujaPanel(int vw, int vh) {
        beside it, the card leaves it its line. MEASURED by painting at 1366x768 and 1280x720 */
     /* (3.0.14) no longer: with the interface over it, the button tucks into the bottom edge instead (above) */
     const float sitioError = 0.0f;
-    const int nO = (int)st_.teselas.size();
+    const int nO = st_.dashboardChild ? 0 : (int)st_.teselas.size();
     /* (3.0.56) the options left the row under the card for the title bar: the card takes their height */
     const float optionsH = 0.0f;
     const Rect tarjeta{cardX, cardY, cardW, cardH - sitioError - optionsH};
-    relleno(tarjeta, 8.0f * s, pal_.tarjeta, 0.97f);
+    const auto drawCard = [&](Rect r) {
+      relleno(r, 18.0f * s, pal_.filo, 0.8f);
+      relleno({r.x + s, r.y + s, r.w - 2*s, r.h - 2*s}, 17.0f * s, pal_.ventana, 0.98f);
+      if (desktopStyle) {
+        panelGlow({r.x + s, r.y + s, std::min(550*s, r.w - 2*s), std::min(205*s, r.h - 2*s)}, .115f);
+        const float inset = 20 * s;
+        if (st_.pestana != panellayout::kDesktopHome && r.w > 2 * inset && r.h > 60 * s)
+          relleno({r.x + inset, r.y + 52 * s, r.w - 2 * inset, s}, 0, pal_.filo, .80f);
+      } else {
+        panelGlow({r.x + s, r.y + s, std::min(500*s, r.w - 2*s), std::min(168*s, r.h - 2*s)}, 0.052f);
+      }
+    };
+    drawCard(tarjeta);
 
     /* (v1.79) the options, in a row under the card and as wide as it: what was at the sides of the tabs. They are dragged to the order each one
        likes (Rodolfo: «que se puedan arrastrar estaría muy bien»); on a 2D monitor there are four, without the 3D's */
@@ -5929,7 +6554,7 @@ void Hud::dibujaPanel(int vw, int vh) {
        el de modo ventana importa»): the pill and the cross always stay */
     const bool narrowBar = ventana && F.w < 900.0f * s;
     const float barLeft = std::max(F.x + 200.0f * s, titleEnd_ + 4.0f * s);
-    if (st_.windowCan && !st_.pad && !st_.padPointer) {   /* (3.1) not while the controller drives: then it is always the full card */
+    if (!st_.dashboardChild && st_.windowCan && !st_.pad && !st_.padPointer) {   /* (3.1) not while the controller drives: then it is always the full card */
       const float h = 32.0f * s, y = panelCerrar_.y, half = 34.0f * s;
       fuente_ = hayBarlow_ ? 1 : 0;
       const std::string names[2] = {idioma::tr("Ventana"), idioma::tr("Pantalla completa")};
@@ -6002,14 +6627,15 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (left < 1e8f && tabRow_.h < tabRow_.w)
         solid(left - 14.0f * s, tabRow_.y + 0.25f * tabRow_.h, 1.0f, 0.5f * tabRow_.h, 1.0f, 1.0f, 1.0f, 0.14f);
     }
-    for (int j = 0; j < 2; j++) {
-      const int i = j == 0 ? 5 : 6;
+    for (size_t j = 0; j < std::size(titlePages_); j++) {
+      const int i = pinnedtabs::kQuickPages[j];
       const Rect b = titlePages_[j];
       if (b.w <= 0.0f) continue;
       const bool grey = (size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i];
       const bool padOn = st_.pad && !st_.padPointer && st_.padHit == (int)HitPanelPestana && st_.padSub == i;
       const bool hov = (b.inside(mx_, my_) || padOn) && !grey;
-      const float rh = realce(clv(134, (uint64_t)i), padOn), on = st_.pestana == i ? 1.0f : 0.0f;   /* static with the mouse: its tooltip only */
+      const int activePage = st_.pestana == 5 && st_.subPage == 1 ? pinnedtabs::kNeuralPage : st_.pestana;
+      const float rh = realce(clv(134, (uint64_t)i), padOn), on = activePage == i ? 1.0f : 0.0f;   /* static with the mouse: its tooltip only */
       (void)hov;
       const float hk = realce(clv(136, (uint64_t)i), b.inside(mx_, my_) && !grey);
       mask9(b, 1, 0.5f * b.h, hex(pal_.filo, 0), hex(pal_.filo, 1), hex(pal_.filo, 2), 0.9f);
@@ -6017,13 +6643,15 @@ void Hud::dibujaPanel(int vw, int vh) {
             canalMezcla(pal_.barra, pal_.control, 1, std::max(rh, hk)), canalMezcla(pal_.barra, pal_.control, 2, std::max(rh, hk)), 0.97f);
       if (on > 0.004f) mask9({b.x + 4.0f * s, b.y + 4.0f * s, b.w - 8.0f * s, b.h - 8.0f * s}, 0, 0.5f * b.h - 4.0f * s, accent[0], accent[1], accent[2], 0.22f * on);
       const float is = std::round(b.h * 0.56f);
-      icono({b.x + (b.w - is) * 0.5f, b.y + (b.h - is) * 0.5f, is, is}, i == 6 ? icoFondos_ : icoEfectos_, mezcla(hex(0xC9D0D7u, 0), accent[0], on),
+      icono({b.x + (b.w - is) * 0.5f, b.y + (b.h - is) * 0.5f, is, is}, i == pinnedtabs::kNeuralPage ? settingsIcons_[settingssections::Neural] : i == 6 ? icoFondos_ : icoEfectos_, mezcla(hex(0xC9D0D7u, 0), accent[0], on),
             mezcla(hex(0xC9D0D7u, 1), accent[1], on), mezcla(hex(0xC9D0D7u, 2), accent[2], on), grey ? 0.35f : 0.62f + 0.38f * std::max(rh, on));
       if (b.inside(mx_, my_) || padOn) chipHelp = st_.pestanas[(size_t)i];
     }
     {
       const float chipH = 32.0f * s, chipY = panelCerrar_.y, iconBox = 34.0f * s, gap = 4.0f * s;
-      const int held = st_.movingTile, falls = held >= 0 ? tileSlot() : -1;
+      const bool byPad = st_.padOrder.option >= 0 && st_.padOrder.count == nO;
+      const int held = byPad ? st_.padOrder.option : st_.movingTile;
+      const int falls = byPad ? st_.padOrder.slot : held >= 0 ? tileSlot() : -1;
       /* each one's width (its name opening), then the order (the one in the hand where it would fall), then where each goes from the cross */
       std::vector<float> widths((size_t)nO, iconBox), opens((size_t)nO, 0.0f);
       std::vector<bool> hovs((size_t)nO, false), pads((size_t)nO, false);
@@ -6040,7 +6668,7 @@ void Hud::dibujaPanel(int vw, int vh) {
            menu opens on a click (Rodolfo: «que los botones de arriba no estén animados, sólo el de modo ventana»). With the controller's ring
            on one, which has no tooltip, it opens with its name as before */
         (void)nueva;
-        opens[(size_t)k] = anima(clv(109, clvTexto(te.id)), pads[(size_t)k] && held != k ? 1.0f : 0.0f, 0.060f);
+        opens[(size_t)k] = anima(clv(109, clvTexto(te.id)), pads[(size_t)k] && (held != k || byPad) ? 1.0f : 0.0f, 0.060f);
         widths[(size_t)k] = iconBox + wFlecha + opens[(size_t)k] * wName;
       }
       std::vector<int> order;
@@ -6073,7 +6701,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool padOn = pads[(size_t)k], hov = hovs[(size_t)k] || held == k;
         const float wFlecha = te.menu ? 24.0f * s : 0.0f, open = opens[(size_t)k];
         Rect t = places[(size_t)k];
-        if (held == k) t.x = std::clamp(mx_ - movingGrab_, chipsLeft_, chipsRight - t.w);
+        if (held == k && !byPad) t.x = std::clamp(mx_ - movingGrab_, chipsLeft_, chipsRight - t.w);
         if (held == k) mask9(t, 1, 8.0f * s, accent[0], accent[1], accent[2], 0.35f);
         panelTeselas_[(size_t)k] = places[(size_t)k];
         const float rt = realce(clv(48, clvTexto(te.id)), padOn);   /* (3.1) the mouse: no highlight that fades in, the tooltip says it */
@@ -6113,9 +6741,37 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
     }
 
+    // Use the gap between displays and quick actions. Keep the target stationary
+    // as the window switch expands and never displace a monitor or shortcut.
+    if (showConsole) {
+      const float left = barLeft + 16.0f * s;
+      float right = std::min(chipsLeft_, chipsRight);
+      for (const Rect &button : panelTeselas_)
+        if (button.w > 0.0f) right = std::min(right, button.x);
+      const float room = right - left - 8.0f * s;
+      if (room >= 42.0f * s) {
+        const std::string label = idioma::tr("Consola");
+        fuente_ = hayBarlow_ ? 2 : 0;
+        const float size = 15.0f * s, width = textWidth(label, size) + 56.0f * s;
+        const bool named = width <= room;
+        const Rect b{left, panelCerrar_.y, named ? width : 42.0f * s, 32.0f * s};
+        panelConsole_ = b;
+        const bool hover = b.inside(mx_, my_);
+        const float lit = realce(clv(226), hover);
+        relleno({left - 14.0f * s, b.y + 6.0f * s, s, 20.0f * s}, 0, pal_.filo, 1.0f);
+        mask9(b, 1, 11.0f * s, panelLight[0], panelLight[1], panelLight[2], 0.55f + 0.45f * lit);
+        relleno({b.x + s, b.y + s, b.w - 2*s, b.h - 2*s}, 10.0f * s, pal_.suave, 1.0f);
+        panelGlow(b, 0.14f + 0.30f * lit);
+        icono({b.x + (named ? 11.0f : 9.0f) * s, b.y + 4.0f * s, 24.0f * s, 24.0f * s}, icoMando_,
+              panelLight[0], panelLight[1], panelLight[2], 1.0f);
+        if (named) text(label, b.x + 42.0f * s, b.y + 7.0f * s, size, ink[0], ink[1], ink[2], 1.0f);
+        else if (hover) chipHelp = label;
+        fuente_ = hayBarlow_ ? 1 : 0;
+      }
+    }
     /* (v1.79) the edges the interface is widened and narrowed by, just outside the card: a short line that lights up as the mouse comes near */
     panelGrip_[0] = panelGrip_[1] = fuera;
-    if (!ventana && (halves ? panellayout::widestHalves(canvasW_) > 2.0f * panellayout::kHalfLeast + panellayout::kHalfGap + 1.0f : panellayout::widest(canvasW_) > panellayout::kNarrowest + 1.0f))
+    if (!st_.dashboardChild && !ventana && (halves ? panellayout::widestHalves(canvasW_) > 2.0f * panellayout::kHalfLeast + panellayout::kHalfGap + 1.0f : panellayout::widest(canvasW_) > panellayout::kNarrowest + 1.0f))
       for (int g = 0; g < 2; g++) {
         const float edge = g == 0 ? leftAll : leftAll + total * s;
         panelGrip_[g] = {g == 0 ? edge - 8.0f * s : edge - 2.0f * s, tarjeta.y, 10.0f * s, tarjeta.h};
@@ -6134,46 +6790,104 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (1.98) the stores' icons next to Juegos' title: each one shows its games alone, and the same one again all of them, mixed (Rodolfo:
        «con el icono de cada una junto al texto de juegos dentro de la pestaña», «la vista general no debe tener tiendas separadas») */
     panelStores_.clear();
-    auto drawStores = [&](float x, float y) {
-      const float box = 30.0f * s, gap = 6.0f * s;
-      int hovered = -1;
-      for (size_t k = 0; k < st_.stores.size(); k++) {
-        const State::Store &t = st_.stores[k];
-        const Rect b{x + (float)k * (box + gap), y, box, box};
-        panelStores_.push_back(b);
-        const bool on = st_.storeView == (int)k, hov = b.inside(mx_, my_) && !st_.menuIdioma;
-        if (hov) hovered = (int)k;
-        const float rh = realce(clv(150, (uint64_t)k), hov), ro = anima(clv(151, (uint64_t)k), on ? 1.0f : 0.0f, 0.060f);
-        const float seen = st_.storeView >= 0 && !on ? 0.45f + 0.40f * rh : 1.0f;
-        /* like the 1.98 pill's buttons: the chosen one with an outline of the accent and a soft tint of it, so that its icon still reads */
-        const float base = 0.16f + 0.05f * rh;
-        if (ro > 0.004f) mask9(b, 0, R(9.0f * s), accent[0], accent[1], accent[2], 0.85f * ro);
-        const Rect fill = ro > 0.004f ? Rect{b.x + 1.5f * s, b.y + 1.5f * s, b.w - 3.0f * s, b.h - 3.0f * s} : b;
-        mask9(fill, 0, R(8.0f * s), mezcla(base, 0.10f + accent[0] * 0.30f, ro), mezcla(base + 0.01f, 0.10f + accent[1] * 0.30f, ro),
-              mezcla(base + 0.025f, 0.11f + accent[2] * 0.30f, ro), 0.96f);
-        const float in = 4.0f * s;
-        if (t.icon && t.iconW > 0 && t.iconH > 0) {
-          ImagenCpu im{Rect{b.x + in, b.y + in, box - 2.0f * in, box - 2.0f * in}, Rect{0.0f, 0.0f, 1e6f, 1e6f}, t.icon->data(), t.iconW, t.iconH, 0.0f,
-                       v_.size(), alfaGlobal_ * seen, false};
-          imagenes_.push_back(im);
-        } else if (!t.name.empty()) {
-          text(t.name.substr(0, 1), b.x + box * 0.5f, b.y + 7.0f * s, 15.0f * s, ink[0], ink[1], ink[2], seen, true);
-        }
-      }
-      /* the name of the one under the mouse, or of the one seen alone, with how many games it has */
-      const int named = hovered >= 0 ? hovered : st_.storeView;
-      if (named >= 0 && named < (int)st_.stores.size()) {
-        const State::Store &t = st_.stores[(size_t)named];
+    panelStoreSync_ = {};
+    // Keep store slots stable. The final slot clears the filter and is drawn first.
+    auto drawStores = [&](float x, float y, float right) {
+      if (right <= x) return;
+      if (!st_.storeSyncLabel.empty() && right-x >= 62*s) {
+        const int originalFont = fuente_;
+        fuente_ = hayBarlow_ ? 2 : 0;
+        const float room = right-x, h = 30*s;
+        const float width = textWidth(st_.storeSyncLabel,14*s)+45*s;
+        const bool full = width+float(st_.stores.size()+1)*33*s+10*s < room;
+        const float w = full ? width : h;
+        const Rect button{right-w,y,w,h};
+        panelStoreSync_ = button;
+        const bool hover = button.inside(mx_,my_) && !st_.menuIdioma;
+        const float alpha = st_.storeSyncBusy ? .53f : 1.f;
+        mask9(button,1,10*s,panelLight[0],panelLight[1],panelLight[2],hover ? .9f : .46f);
+        mask9(button,0,10*s,panelLight[0],panelLight[1],panelLight[2],hover ? .19f : .08f);
+        icono({button.x+(full ? 10.f : 7.f)*s,y+7*s,16*s,16*s},icoSync_,panelLight[0],panelLight[1],panelLight[2],alpha);
+        if (full) text(st_.storeSyncLabel,button.x+32*s,y+6.5f*s,14*s,ink[0],ink[1],ink[2],alpha);
+        right = button.x-10*s;
         fuente_ = hayBarlow_ ? 1 : 0;
-        text(t.name + " · " + std::to_string(t.games), x + (float)st_.stores.size() * (box + gap) + 4.0f * s, y + 8.0f * s, 13.0f * s, dim[0], dim[1],
-             dim[2], 0.95f);
+        const auto &note = st_.storeSyncNote;
+        const float nw = textWidth(note,13*s);
+        if (!note.empty() && right-x > nw+float(st_.stores.size()+1)*121*s+12*s) {
+          text(note,right-nw,y+8*s,13*s,dim[0],dim[1],dim[2],.97f);
+          right -= nw+12*s;
+        }
+        if (hover) chipHelp = st_.storeSyncLabel + " · " + idioma::tr("Automática cada 6 h") + (note.empty() ? "" : " · "+note);
+        fuente_ = originalFont;
       }
+      if (st_.stores.empty() || right <= x) return;
+      State::Store all;
+      all.name = idioma::tr("Todas");
+      const float span = right - x, count = float(st_.stores.size()+1);
+      const float gap = std::min(7.0f * s, span / (count * 8.0f));
+      const float box = std::min(32.0f * s, (span - (count - 1) * gap) / count);
+      const float size = 14.0f * s;
+      const int savedFont = fuente_;
+      fuente_ = hayBarlow_ ? 2 : 0;
+      float required = box + textWidth(all.name, size);
+      for (const auto &store : st_.stores)
+        required += gap + box + textWidth(store.name, size) + 20.0f * s;
+      const bool labels = required <= span;
+      int hovered = -1;
+      panelStores_.resize(st_.stores.size()+1);
+      for (int index = -1; index < int(st_.stores.size()); ++index) {
+        const size_t k = index < 0 ? st_.stores.size() : size_t(index);
+        const auto &store = index < 0 ? all : st_.stores[k];
+        const bool icon = store.icon && store.iconW > 0 && store.iconH > 0;
+        const float w = labels ? box + textWidth(store.name, size) + (icon ? 20.f : -6.f) * s : box;
+        const Rect button{x, y + (30.0f * s - box) * .5f, w, box};
+        panelStores_[k] = button;
+        const bool selected = st_.storeView == index;
+        const bool hover = button.inside(mx_, my_) && !st_.menuIdioma;
+        if (hover) hovered = int(k);
+        const float focus = realce(clv(150, k), hover);
+        const float active = anima(clv(151, k), selected ? 1.0f : 0.0f, .060f);
+        const float lit = std::max(focus, active);
+        const float radius = std::min(11.0f * s, box * .4f);
+        mask9(button, 1, radius, panelLight[0], panelLight[1], panelLight[2], .22f + .68f * lit);
+        const float edge = std::min(s, box * .1f);
+        relleno({button.x + edge, button.y + edge, w - 2*edge, box - 2*edge}, radius - edge, pal_.suave, 1.0f);
+        if (selected) mask9(button, 0, radius, panelLight[0], panelLight[1], panelLight[2], .19f);
+        panelGlow(button, .06f + .3f * lit);
+        if (icon) {
+          const float pad = box * .16f;
+          ImagenCpu im{Rect{x + pad + (labels ? 3.0f * s : 0.0f), button.y + pad, box - 2*pad, box - 2*pad},
+                       Rect{0,0,1e6f,1e6f}, store.icon->data(), store.iconW, store.iconH, 0.0f, v_.size(), alfaGlobal_, false};
+          imagenes_.push_back(im);
+        }
+        if (labels || (!icon && !store.name.empty())) {
+          const auto name = labels ? store.name : index < 0 ? std::string("*") : store.name.substr(0, 1);
+          const float tx = x + (w + (labels && icon ? box - 5.f * s : 0.f)) * .5f;
+          const float font = std::min(size, box * .6f);
+          text(name, tx, button.y + (box - font) * .5f - s, font, ink[0], ink[1], ink[2], .85f + .15f * lit, true);
+        }
+        if (active > .004f)
+          mask9({x + w * .28f, button.y + box - 2.f * s, w * .44f, 2.f * s}, 0, s, panelLight[0], panelLight[1], panelLight[2], active);
+        x += w + gap;
+      }
+      if (hovered == int(st_.stores.size()) && !labels) chipHelp = all.name;
+      const int named = hovered >= 0 ? hovered : st_.storeView;
+      if (named >= 0 && named < int(st_.stores.size())) {
+        const auto &store = st_.stores[size_t(named)];
+        const auto label = store.name + " · " + idioma::tr("Instalados") + " " + std::to_string(store.games);
+        fuente_ = hayBarlow_ ? 1 : 0;
+        if (x + textWidth(label, 13*s) + 4*s <= right)
+          text(label, x + 4*s, y + 8*s, 13*s, dim[0], dim[1], dim[2], .95f);
+        else if (hovered >= 0) chipHelp = label;
+      }
+      fuente_ = savedFont;
     };
     /* (3.1.2) a page its chip opened (Fondos, Efectos) carries its head on the tab row's edge, the way back at the chips' end (chip_page.h):
        with the row at the bottom, the head along the card's bottom, under the footer. Every other page and tab: on top, as before */
     const pinnedtabs::Side pageSide = isPage(st_.pestana) ? (pinnedtabs::Side)pageDock() : pinnedtabs::Side::Left;
     const bool pageFromChip = isPage(st_.pestana) && st_.chipPage == st_.pestana;
-    const chippage::Bands cardBands = chippage::bands(pageSide, pageFromChip, {tarjeta.x, tarjeta.y, tarjeta.w, tarjeta.h}, 52.0f * s, 44.0f, 6.0f * s, 10.0f * s);
+    const bool homeContent = st_.pestana == panellayout::kDesktopHome && !st_.depuracion && !st_.hdrTest;
+    const chippage::Bands cardBands = chippage::bands(pageSide, pageFromChip, {tarjeta.x, tarjeta.y, tarjeta.w, tarjeta.h}, (homeContent ? 6.0f : 52.0f) * s, 44.0f, 6.0f * s, 10.0f * s);
     const float headY = cardBands.head.y;
     bool backAtRightHere = false;
     if (const std::string back = backLabel(); !back.empty()) {   /* (2.2) and a page's (Efectos, Fondos) in the panel in a window */
@@ -6185,10 +6899,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelBack_ = {bb.x, bb.y, bb.w, bb.h};
       if (chippage::headBelow(pageSide, pageFromChip)) solid(cardBands.head.x + 20.0f, headY + 1.0f, cardBands.head.w - 40.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.08f);
       const float rb = realce(clv(73), panelBack_.inside(mx_, my_) && !st_.menuIdioma);
-      mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
-      icono({fwd ? panelBack_.x + panelBack_.w - 32.0f * s : panelBack_.x + 14.0f * s, panelBack_.y + 8.0f * s, 18.0f * s, 18.0f * s}, fwd ? icoAdelante_ : icoBack_,
-            tinta[0], tinta[1], tinta[2], 1.0f);
-      text(back, panelBack_.x + (fwd ? 16.0f : 40.0f) * s, panelBack_.y + 8.0f * s, tamB, tinta[0], tinta[1], tinta[2], 1.0f);
+      if (desktopControls) desktopField(panelBack_, 10 * s, rb);
+      else mask9(panelBack_, 0, R(17.0f * s), accent[0], accent[1], accent[2], 0.86f + 0.14f * rb);
+      drawBackContent(fwd, s, back, desktopControls ? ink : tinta);
       backAtRightHere = chippage::backAtRight(backSide);
       if (!backAtRightHere) titleX = panelBack_.x + panelBack_.w + 16.0f * s;
     }
@@ -6217,10 +6930,12 @@ void Hud::dibujaPanel(int vw, int vh) {
     };
     /* (3.0.30) a section of Ajustes: its icon and its name for a title. (3.0.56) Ajustes is one list: the title is the section in sight, which
        the index outside the list's edge marks too (the strip of letters) */
-    const bool settingsPage = settingsIndex();
+    // A category is a page: its icon, name, state and notices are the title.
+    const bool sectionTitle = categoryPage;
+    const bool settingsPage = st_.pestana == 3 && !sectionTitle && settingsIndex();
     const int hereK = settingsPage ? std::max(0, std::min((int)letters_.size() - 1, settingsindex::here(settingsAt_))) : -1;
-    if (settingsPage) {
-      const int icon = letters_[(size_t)hereK].icon;
+    if (settingsPage || sectionTitle) {
+      const int icon = sectionTitle ? st_.items.front().icon : letters_[(size_t)hereK].icon;
       if (icon >= 0 && icon < 16) {
         icono({titleX, tarjeta.y + 13.0f * s, 24.0f * s, 24.0f * s}, settingsIcons_[icon], accent[0], accent[1], accent[2], 1.0f);
         titleX += 34.0f * s;
@@ -6228,20 +6943,42 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     fuente_ = hayBarlow_ ? 2 : 0;
     /* (3.1) Ajustes' tiles are its «Categorías», as its way back says */
-    const std::string cardTitle = settingsPage ? letters_[(size_t)hereK].name : st_.pestana == 3 && st_.settingsSection.empty() && !st_.reportPage
-                                                                                  ? std::string(idioma::tr("Categorías")) : nombrePest(st_.pestana);
+    const int editor = st_.dashboardChild && st_.pestana == 3 && !st_.reportPage ? settingssections::byKey(st_.settingsSection) : -1;
+    const std::string cardTitle = sectionTitle ? st_.items.front().rotulo : editor >= 0 ? idioma::tr(editor == settingssections::Display && st_.sin3D ? "Pantalla" : settingssections::info(editor).name)
+        : settingsPage ? letters_[(size_t)hereK].name
+        : settingsHome ? std::string(idioma::tr("Categorías")) : nombrePest(st_.pestana);
     /* (3.1) with the tab column beside the card, the tab already says the page's name: the card does not repeat it (Ajustes' «Categorías»
        and a section's name stay, they say more than the tab) */
-    const bool titleRepeatsTab = tabsColumn && !settingsPage && cardTitle == nombrePest(st_.pestana);
-    if (!titleRepeatsTab) text(cardTitle, titleX, headY + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
-    if (st_.pestana == 1 && !halves && !st_.stores.empty())
-      drawStores(titleRepeatsTab ? titleX : titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s);
+    const bool titleRepeatsTab = tabsColumn && !settingsPage && !sectionTitle && cardTitle == nombrePest(st_.pestana);
+    if (!homeContent && !titleRepeatsTab) text(cardTitle, titleX, headY + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+    if (sectionTitle) {
+      const ItemPanel &head = st_.items.front();
+      const float cy = tarjeta.y + 25.0f * s;
+      float right = backAtRightHere && panelBack_.w > 0.0f ? panelBack_.x - 14.0f * s : tarjeta.x + tarjeta.w - 14.0f * s;
+      const float nameEnd = titleX + textWidth(cardTitle, 20.0f * s) + 14.0f * s;
+      float x = nameEnd;
+      const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
+      const bool notice = !head.pastilla.empty();
+      const float *tone = notice ? head.peligro ? danger : warn : dim;
+      if (notice && x + 22.0f * s < right) {
+        const float w = std::max(22.0f * s, textWidth(head.pastilla, 12.5f * s) + 12.0f * s);
+        mask9({x, cy - 11.0f * s, w, 22.0f * s}, 0, 11.0f * s, tone[0], tone[1], tone[2], 1.0f);
+        text(head.pastilla, x + w * 0.5f, cy - 7.0f * s, 12.5f * s, 0.07f, 0.08f, 0.10f, 1.0f, true);
+        x += w + 10.0f * s;
+      }
+      fuente_ = hayBarlow_ ? 1 : 0;
+      if (!head.nota.empty() && right - x > 60.0f * s)
+        textoCabe(head.nota, x, cy - 7.0f * s, 14.0f * s, right - x, tone[0], tone[1], tone[2], 1.0f);
+    }
+    if (st_.pestana == 1 && !halves && (!st_.stores.empty() || !st_.storeSyncLabel.empty()))
+      drawStores(titleRepeatsTab ? titleX : titleX + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, tarjeta.y + 11.0f * s,
+                 (backAtRightHere && panelBack_.w > 0 ? panelBack_.x : tarjeta.x + tarjeta.w) - 18.0f * s);
     if (settingsPage) {
       /* (3.0.40) with the controller, each bumper says where it goes: «LB · Fluidez (FG)», «Offload · RB» */
       const int count = (int)letters_.size();
       float x = backAtRightHere && panelBack_.w > 0.0f ? panelBack_.x - 10.0f * s : tarjeta.x + tarjeta.w - 14.0f * s;   /* (3.2.4) left of the way back */
       const float y = tarjeta.y + 10.0f * s;
-      auto bumper = [&](const char *word, int dir) {
+      auto bumper = [&](const std::string &word, int dir) {
         const std::string &to = count > 1 ? letters_[(size_t)((hereK + dir + count) % count)].name : std::string();
         fuente_ = hayBarlow_ ? 1 : 0;
         const std::string label = to.empty() ? std::string(word) : dir > 0 ? to + " · " + word : std::string(word) + " · " + to;
@@ -6251,7 +6988,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         text(label, x + w * 0.5f, y + 10.0f * s, 12.0f * s, dim[0], dim[1], dim[2], 0.95f, true);
         x -= 8.0f * s;
       };
-      if (st_.pad || st_.padTabShown) bumper("RB", 1), bumper("LB", -1);
+      if (!st_.dashboardChild && (st_.pad || st_.padTabShown)) bumper(padGuideButton(pad::RB), 1), bumper(padGuideButton(pad::LB), -1);
       fuente_ = hayBarlow_ ? 1 : 0;
     }
     /* (3.1) no Efectos / Fondos button beside a page's title any more (3D, Juegos, Ajustes): they were the tabs again. They are tabs, or
@@ -6269,6 +7006,7 @@ void Hud::dibujaPanel(int vw, int vh) {
        narrower, on the side it leaves (~150 ms) and fades in on the other; what moves along it (the letter in sight, the wave) is as before */
     gutter_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     gutterFade_ = 1.0f;
+    const bool fullPage = categoryPage || (desktopControls && st_.pestana == 2);   // nothing hangs at the side of its rows
     if (!halves) {
       const float gw = 44.0f;
       const bool hops = st_.pestana == 1 || settingsPage;
@@ -6279,19 +7017,26 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (leaving && gutterFade_ <= 0.02f) gutterLeft_ = stripLeft_;   /* gone from the old side: it comes in on the new one */
       const float toRight = gutterLeft_ ? 0.0f : 1.0f, narrow = 0.88f + 0.12f * gutterFade_;
       gutter_ = {panelCuerpo_.x + toRight * (panelCuerpo_.w - gw) + (gutterLeft_ ? 0.0f : (1.0f - narrow) * gw), panelCuerpo_.y, gw * narrow, panelCuerpo_.h};
-      panelCuerpo_.w -= gw + 6.0f;
-      panelCuerpo_.x += (1.0f - toRight) * (gw + 6.0f);
+      // The alphabet can follow the mouse without sliding the game grid and its hit boxes under it.
+      const bool games = st_.pestana == 1;
+      // The categories have no index. Keep the footer button's anchor without reserving a blank strip.
+      // The library keeps a gutter on both sides, so the index and the scroll
+      // bar change side with the pointer and never cover a cover action.
+      if (st_.unifiedGames || (!settingsHome && !homeContent && !fullPage)) {
+        panelCuerpo_.w -= (games ? 2.0f : 1.0f) * (gw + 6.0f);
+        panelCuerpo_.x += (games ? 1.0f : 1.0f - toRight) * (gw + 6.0f);
+      }
     }
     pieCaja = {cardBands.foot.x, cardBands.foot.y, cardBands.foot.w, cardBands.foot.h};
     if (halves) {   /* (v1.89) Juegos, as tall as the tabs, the card and the options together */
       const float gTop = std::min(arriba, tarjeta.y), gBottom = std::max(tarjeta.y + tarjeta.h + optionsH, arriba + panellayout::kTabs * s);   /* (3.1) tabs above or below */
       const Rect g{st_.gamesRight ? leftAll + otherHalf : leftAll, gTop, anchoC * s, gBottom - gTop};
       gamesHalf_.card = g;
-      relleno(g, 8.0f * s, pal_.tarjeta, 0.97f);
+      drawCard(g);
       icono({g.x + 18.0f * s, g.y + 14.0f * s, 24.0f * s, 24.0f * s}, icoMando_, accent[0], accent[1], accent[2], 1.0f);
       fuente_ = hayBarlow_ ? 2 : 0;
       text(nombrePest(1), g.x + 54.0f * s, g.y + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
-      if (!st_.stores.empty()) drawStores(g.x + 54.0f * s + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, g.y + 11.0f * s);   /* (1.98) */
+      if (!st_.stores.empty()) drawStores(g.x + 54.0f * s + textWidth(nombrePest(1), 20.0f * s) + 18.0f * s, g.y + 11.0f * s, g.x + g.w - 18.0f * s);   /* (1.98) */
       fuente_ = hayBarlow_ ? 1 : 0;
       gamesHalf_.body = {g.x + 6.0f * s, g.y + 52.0f * s, g.w - 12.0f * s, g.h - 52.0f * s - 44.0f};
       gamesHalf_.foot = {g.x, g.y + g.h - 44.0f, g.w, 44.0f};
@@ -6407,7 +7152,20 @@ void Hud::dibujaPanel(int vw, int vh) {
     static const std::string none;
     return it.elegido >= 0 && (size_t)it.elegido < it.previewFiles.size() ? it.previewFiles[(size_t)it.elegido] : none;
   };
-  auto alto = [&](const ItemPanel &it) {
+  // Preserve row IDs, shortcuts and the section index. Only the passive
+  // label immediately repeating its own heading can give up its height.
+  const auto rowHeight = [&](size_t index) {
+    const auto &it = st_.items[index];
+    if (categoryPage && index == 0) return 10.f;   // its text is the card's title; only the gap under it stays
+    if (desktopControls && it.tipo == ItemPanel::Seccion && it.icon < 0 && !it.plegable &&
+        !it.nested && it.nota.empty() && index > 0) {
+      const auto &previous = st_.items[index - 1];
+      if (previous.tipo == ItemPanel::Seccion && previous.icon >= 0 && !previous.letter.empty()) {
+        const auto label = it.talCual ? it.rotulo : enFrase(it.rotulo);
+        if (previous.rotulo == label ||
+            (previous.icon == settingssections::Smoothness && previous.rotulo == label + " (FG)")) return 0.0f;
+      }
+    }
     switch (it.tipo) {
       case ItemPanel::Linea: {
         const std::string &t = it.valorTexto.empty() ? it.rotulo : it.valorTexto;
@@ -6422,7 +7180,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Juego: return 56.0f;
       case ItemPanel::Nota: return 32.0f;
       case ItemPanel::GamepadTest: return 184.0f;
-      case ItemPanel::Tarjeta: return 88.0f;   /* (3.0.34) name and state, one line of text, the buttons */
+      case ItemPanel::Tarjeta: return desktopControls ? 100.0f : 88.0f;   /* (3.0.34) name and state, one line of text, the buttons */
       case ItemPanel::VideoPreview: return sideRoom_ ? 0.0f : it.rotulo.empty() ? 154.0f : 178.0f;   /* (2.6.17) beside the column, if it fits there */
       case ItemPanel::Escena: return 196.0f;   /* (2.0) */
       case ItemPanel::Avisos: return 46.0f + settingsgrid::kGap;   /* (3.0.30) */
@@ -6438,6 +7196,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float hueco = 14.0f, anchoCarta = (panelCuerpo_.w - 32.0f - 10.0f - hueco * (float)(kCols - 1)) / (float)kCols;
   const float altoCarta = anchoCarta * 1.5f + 40.0f;
   std::vector<Rect> sitio(st_.items.size());
+  size_t hintRow = st_.items.size();
   gridRuns_.clear();
   /* (v1.79) with room for it, the sections go in two columns: one that ends before the next one starts, whole on one side. Not those with halves
      or covers of their own, nor one with a Steam line, nor the effects, which are dragged up and down. Once shared out they stay on their side
@@ -6454,15 +7213,15 @@ void Hud::dibujaPanel(int vw, int vh) {
     return j;
   };
   /* (3.1) Ajustes' list: room above its first section and under its last, so that every one can come to the middle */
-  const float listPad = st_.pestana == 3 && !st_.settingsSection.empty() ? std::floor(0.32f * panelCuerpo_.h) : 0.0f;
+  const float listPad = st_.categoryIndex.empty() && !st_.dashboardChild && st_.pestana == 3 && !st_.settingsSection.empty() ? std::floor(0.32f * panelCuerpo_.h) : 0.0f;
   {
     float editorY = 8.0f;
-    float yy = listPad, filaY = 0.0f, ownColumnBottom = 0.0f;
+    float yy = listPad, filaY = 0.0f;
     int col = 0, run = 0;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
       if (it.passEditorRow) {
-        sitio[i] = {passEditorBox_.x + 6.0f, editorY, passEditorBox_.w - 12.0f, alto(it)};
+        sitio[i] = {passEditorBox_.x + 6.0f, editorY, passEditorBox_.w - 12.0f, rowHeight(i)};
         editorY += sitio[i].h;
         continue;
       }
@@ -6473,7 +7232,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         while (j < st_.items.size() && sectionEnd(j) > j) {
           const size_t e = sectionEnd(j);
           float h = 0.0f;
-          for (size_t k = j; k < e; k++) h += alto(st_.items[k]);
+          for (size_t k = j; k < e; k++) h += rowHeight(k);
           starts.push_back(j), heights.push_back(h);
           j = e;
         }
@@ -6493,7 +7252,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           for (size_t k = 0; k < starts.size(); k++) {
             const int c = (int)k < left ? 0 : 1;
             for (size_t m = starts[k]; m < (k + 1 < starts.size() ? starts[k + 1] : j); m++)
-              sitio[m] = {x0 + (c ? wm + 24.0f : 0.0f), y[c], wm, alto(st_.items[m])}, y[c] += alto(st_.items[m]);
+              sitio[m] = {x0 + (c ? wm + 24.0f : 0.0f), y[c], wm, rowHeight(m)}, y[c] += sitio[m].h;
           }
           yy = std::max(y[0], y[1]);
           i = j - 1;
@@ -6504,50 +7263,60 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (it.tipo == ItemPanel::Avisos) {
         col = 0;
         sitio[i] = {panelCuerpo_.x + 16.0f, yy + 6.0f, panelCuerpo_.w - 38.0f, 46.0f};
-        yy += alto(it) + 6.0f;
+        yy += rowHeight(i) + 6.0f;
+        continue;
+      }
+      if (settingsHome && it.tipo == ItemPanel::Nota && i + 1 < st_.items.size() && st_.items[i + 1].tipo == ItemPanel::Mosaico) {
+        col = 0;
+        hintRow = i;
+        const float width = der0 - izq0;
+        if (categoryHintWidth_ != width || categoryHint_ != it.rotulo) {
+          const auto saved = fuente_;
+          fuente_ = hayBarlow_ ? 1 : 0;
+          categoryHint_ = it.rotulo;
+          categoryHintWidth_ = width;
+          categoryLines_ = renglones(categoryHint_, 12.5f, width);
+          fuente_ = saved;
+        }
+        const float h = std::max(32.0f, 16.0f * (float)categoryLines_.size());
+        sitio[i] = {izq0 - 12.0f, yy, width + 24.0f, h};
+        yy += h;
         continue;
       }
       if (it.tipo == ItemPanel::Mosaico) {
         col = 0;
         size_t j = i;
         while (j < st_.items.size() && st_.items[j].tipo == ItemPanel::Mosaico) j++;
-        float x0 = panelCuerpo_.x + 16.0f, w0 = panelCuerpo_.w - 38.0f;
-        const float top = yy + 6.0f;
-        /* (3.2.4) «Páginas propias» (the heading and the tiles after this run) in a slim column on the side opposite the tab bar, when wide enough */
-        size_t ownEnd = j;
-        const bool ownHead = st_.pestana == 3 && st_.settingsSection.empty() && j < st_.items.size() && st_.items[j].tipo == ItemPanel::Seccion && st_.items[j].talCual;
-        const int ownSide = ownHead && !(st_.halves && st_.ultrawide && !enColumna()) ? settingsgrid::ownColumnSide(st_.tabsSide, w0, st_.cardScale) : -1;
-        if (ownSide >= 0) {
-          const float cw = settingsgrid::kOwnColumnWidth, gap = settingsgrid::kGap;
-          const float cx = ownSide == 0 ? x0 : x0 + w0 - cw;
-          size_t k = j + 1;
-          while (k < st_.items.size() && st_.items[k].tipo == ItemPanel::Mosaico) k++;
-          sitio[j] = {cx, top, cw, 30.0f};
-          float oy = top + 34.0f;
-          for (size_t m = j + 1; m < k; m++) sitio[m] = {cx, oy, cw, 54.0f}, oy += 54.0f + 10.0f;   /* (3.2.10) from 48, gap 8 */
-          gridRuns_.push_back({(int)j + 1, (int)(k - j - 1), 1});
-          ownEnd = k, ownColumnBottom = oy;
-          if (ownSide == 0) x0 += cw + gap;
-          w0 -= cw + gap;
+        const float x0 = panelCuerpo_.x + 16.0f, w0 = panelCuerpo_.w - 38.0f, top = yy + 6.0f;
+        size_t end = j;
+        if (settingsHome && j + 1 < st_.items.size() && st_.items[j].tipo == ItemPanel::Seccion && st_.items[j].talCual &&
+            st_.items[j + 1].tipo == ItemPanel::Mosaico) {
+          end = j + 1;
+          while (end < st_.items.size() && st_.items[end].tipo == ItemPanel::Mosaico) end++;
         }
-        /* (3.2.10) the rows fill the height left; when «Páginas propias» comes under them (no side column) its heading and tiles keep their room */
-        float below = 0.0f;
-        if (ownHead && ownSide < 0) {
-          size_t k = j + 1;
-          while (k < st_.items.size() && st_.items[k].tipo == ItemPanel::Mosaico) k++;
-          const int ownCols = std::max(1, std::min(settingsgrid::widest(w0, st_.cardScale), (int)(k - j - 1)));
-          const int ownRows = ((int)(k - j - 1) + ownCols - 1) / ownCols;
-          below = 52.0f + (float)ownRows * (settingsgrid::kLeastHeight + settingsgrid::kGap);
+        const int count = (int)(j - i), links = end > j ? (int)(end - j - 1) : 0;
+        float labelWidth = 0;
+        if (links) {
+          const auto saved = fuente_;
+          fuente_ = hayBarlow_ ? 2 : 0;
+          labelWidth = std::ceil(textWidth(st_.items[j].rotulo, 15.0f)) + 24.0f;
+          fuente_ = saved;
         }
-        const bool ownRun = i > 0 && st_.items[i - 1].tipo == ItemPanel::Seccion && st_.items[i - 1].talCual;
-        const settingsgrid::Grid g =
-            settingsgrid::layout(w0, ownRun ? 0.0f : panelCuerpo_.h - top - 12.0f - below, (int)(j - i), st_.cardScale);
-        float total = 0.0f;
-        const std::vector<panellayout::Cell> cells = panellayout::cardGrid(x0, top, w0, g.columns, std::vector<float>(j - i, g.h), &total);
-        for (size_t k = i; k < j; k++) sitio[k] = {cells[k - i].x, cells[k - i].y, cells[k - i].w, cells[k - i].h};
-        gridRuns_.push_back({(int)i, (int)(j - i), g.columns});
-        yy = std::max(top + total + 12.0f, ownEnd > j ? ownColumnBottom + 4.0f : 0.0f);
-        i = ownEnd - 1;
+        const int side = st_.halves && st_.ultrawide && !enColumna() ? -1 : st_.tabsSide;
+        const auto plan = settingsgrid::home(w0, panelCuerpo_.h - top - 12.0f, count, links, st_.cardScale, side, labelWidth);
+        auto place = [&](size_t k, panellayout::Cell cell) { sitio[k] = {x0 + cell.x, top + cell.y, cell.w, cell.h}; };
+        for (int k = 0; k < count; k++) place(i + (size_t)k, plan.category(k));
+        if (links) {
+          place(j, plan.heading);
+          for (int k = 0; k < links; k++) place(j + 1 + (size_t)k, plan.page(k));
+        }
+        if (plan.joined) gridRuns_.push_back({(int)i, count + links, plan.main.columns, count});
+        else {
+          gridRuns_.push_back({(int)i, count, plan.main.columns});
+          if (links) gridRuns_.push_back({(int)j + 1, links, plan.pages.columns});
+        }
+        yy = top + plan.height + 12.0f;
+        i = end - 1;
         continue;
       }
       if (it.tipo == ItemPanel::Tarjeta && !it.valor) {
@@ -6556,7 +7325,7 @@ void Hud::dibujaPanel(int vw, int vh) {
         col = 0;
         size_t j = i;
         std::vector<float> heights;
-        for (; j < st_.items.size() && st_.items[j].tipo == ItemPanel::Tarjeta && !st_.items[j].valor; j++) heights.push_back(alto(st_.items[j]));
+        for (; j < st_.items.size() && st_.items[j].tipo == ItemPanel::Tarjeta && !st_.items[j].valor; j++) heights.push_back(rowHeight(j));
         float total = 0.0f;
         const float x0 = panelCuerpo_.x + 4.0f, w0 = panelCuerpo_.w - 14.0f;
         const std::vector<panellayout::Cell> cells = panellayout::cardGrid(x0, yy, w0, panellayout::cardColumns(w0, st_.cardScale), heights, &total);
@@ -6564,7 +7333,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         gridRuns_.push_back({(int)i, (int)(j - i), panellayout::cardColumns(w0, st_.cardScale)});
         yy += total + panellayout::kCardGap;
         i = j - 1;
+      } else if (st_.unifiedGames) {
+        const auto t = desktophome::tile(panelCuerpo_.w, panelCuerpo_.h, (int)i, !st_.library.shelf.empty());
+        sitio[i] = {panelCuerpo_.x + t.x, t.y, it.tipo == ItemPanel::Nota ? panelCuerpo_.w-t.x-12 : t.w, t.h};
+        yy = std::max(yy, t.y + t.h + 12);
       } else if (it.tipo == ItemPanel::Juego) {
+        if (i == 0 || st_.items[i - 1].tipo != ItemPanel::Juego) gridRuns_.push_back({(int)i, 0, kCols});
+        ++gridRuns_.back().count;
         if (col == 0) {
           filaY = yy + 6.0f;
           yy += altoCarta + hueco;
@@ -6577,24 +7352,27 @@ void Hud::dibujaPanel(int vw, int vh) {
            half) */
         col = 0;
         const float x0 = panelCuerpo_.x + 4.0f, w0 = panelCuerpo_.w - 14.0f, entre = 24.0f;
-        const float wm = st_.depuracion ? w0 : (w0 - entre) * 0.5f;
+        const bool preview = desktopControls && st_.items[i].lado != 0 && st_.pestana == 3;
+        const bool stacked = st_.depuracion || (preview && w0 < 685.f);
+        const float wm = stacked ? w0 : (w0 - entre) * (preview ? .355f : .5f);
+        const float controlsW = stacked ? w0 : w0 - wm - entre;
         size_t j = i;
         while (j < st_.items.size() && st_.items[j].lado != 0) j++;
         float yIzq = yy;
         for (size_t k = i; k < j; k++)
-          if (st_.items[k].lado == 1) sitio[k] = {x0, yIzq, wm, alto(st_.items[k])}, yIzq += alto(st_.items[k]);
+          if (st_.items[k].lado == 1) sitio[k] = {x0, yIzq, wm, rowHeight(k)}, yIzq += sitio[k].h;
         /* (v1.18) in the column, the second list goes below the first one with a little air (before, it started half way
            up, and a gap was left in the middle that covered the image without showing anything) */
-        float yDer = st_.depuracion ? std::max(yIzq, yy) + (yIzq > yy ? 8.0f : 0.0f) : yy;
+        float yDer = stacked ? std::max(yIzq, yy) + (yIzq > yy ? 8.0f : 0.0f) : yy;
         for (size_t k = i; k < j; k++)
           if (st_.items[k].lado != 1)
-            sitio[k] = {st_.depuracion ? x0 : x0 + wm + entre, yDer, wm, alto(st_.items[k])}, yDer += alto(st_.items[k]);
+            sitio[k] = {stacked ? x0 : x0 + wm + entre, yDer, controlsW, rowHeight(k)}, yDer += sitio[k].h;
         yy = std::max(yIzq, yDer);
         i = j - 1;
       } else {
         col = 0;
-        sitio[i] = {panelCuerpo_.x + 4.0f, yy, panelCuerpo_.w - 14.0f, alto(it)};
-        yy += alto(it);
+        sitio[i] = {panelCuerpo_.x + 4.0f, yy, panelCuerpo_.w - 14.0f, rowHeight(i)};
+        yy += sitio[i].h;
       }
     }
     contenidoAlto_ = yy + listPad;
@@ -6614,18 +7392,34 @@ void Hud::dibujaPanel(int vw, int vh) {
   }
   const float tope = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   st_.corrida = std::max(0.0f, std::min(tope, st_.corrida));
+  if (st_.padReturnCover >= 0) {
+    const size_t row = (size_t)st_.padReturnCover;
+    st_.padReturnCover = -1;
+    if (st_.pad && st_.pestana == 1 && !st_.halves && !padpanel::modal(st_) && !padpanel::menu(st_) &&
+        row < st_.items.size() && st_.items[row].tipo == ItemPanel::Juego && !st_.items[row].gris &&
+        !st_.items[row].notInstalled && !st_.items[row].hidden && sitio[row].h > 0.0f) {
+      st_.corrida = std::clamp(sitio[row].y + (sitio[row].h - panelCuerpo_.h) * 0.5f, 0.0f, tope);
+      anims_[clv(5, (uint64_t)st_.pestana)].v = st_.corrida;
+      st_.padHit = (int)HitPanelItem, st_.padItem = (int)row, st_.padSub = 0;
+      padAnchored_ = false;
+    }
+  }
   letters_.clear();
-  if (st_.pestana == 1 || (st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage))   /* (3.0.56) and Ajustes' headings, its index: each with its icon, name and notices */
+  if (!pane && !st_.categoryIndex.empty()) letters_ = st_.categoryIndex;
+  else if (st_.pestana == 1 || (st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage)) {   /* (3.0.56) and Ajustes' headings, its index: each with its icon, name and notices */
+    // The favourites' row is the top of the desktop library: its star leads the alphabet.
+    if (shelfShown()) letters_.push_back({"*", 0.f, -1, idioma::tr("Favoritos"), 0});
     for (size_t k = 0; k < st_.items.size(); k++)
       if (const ItemPanel &it = st_.items[k]; !it.letter.empty())
-        letters_.push_back({it.letter, sitio[k].y, it.icon, it.rotulo, it.pastilla.empty() ? 0 : it.peligro ? 2 : 1});
+        letters_.push_back({it.letter, sitio[k].y - (st_.unifiedGames ? desktophome::toolbar(panelCuerpo_.w) : 0.f), it.icon, it.rotulo, it.pastilla.empty() ? 0 : it.peligro ? 2 : 1});
+  }
   /* (3.0.56) a section asked for (a tile of before, a notice, `SPATIALHUB_HUD_SETTINGS`): at the top at once, without scrolling there */
   if (st_.pestana == 3 && !st_.settingsJump.empty()) {
     for (const Letter &l : letters_)
       if (l.text == st_.settingsJump) {
         std::vector<float> starts(letters_.size());
         for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
-        st_.corrida = std::min(tope, settingsindex::scrollFor(starts, (float)(&l - letters_.data()), tope, panelCuerpo_.h, contenidoAlto_));
+        st_.corrida = !st_.categoryIndex.empty() ? 0.f : std::min(tope, settingsindex::scrollFor(starts, (float)(&l - letters_.data()), tope, panelCuerpo_.h, contenidoAlto_));
         anims_[clv(5, (uint64_t)st_.pestana)].v = st_.corrida;
         if (st_.pad) padIntoSection(l.text);
       }
@@ -6646,7 +7440,7 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* the list scrolls smoothly: the wheel says where to (`corrida`) and what is seen follows it */
   /* (v1.73) Juegos, by its edges: by the time since the last painting, and while it runs there is something animating, so whoever paints
      does it once per frame of the compositor */
-  float running_ = edgeSpeed();
+  float running_ = st_.library.modal() ? 0.f : edgeSpeed();
   {
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     if (running_ == 0.0f) edgeIn_ = -1.0;
@@ -6665,8 +7459,11 @@ void Hud::dibujaPanel(int vw, int vh) {
      seen: the others' rows almost vanish, crossing over as the list goes from one section to the next */
   rowFocus_.assign(st_.items.size(), 1.0f);
   rowSection_.assign(st_.items.size(), -1);
-  settingsAt_ = -1.0f;
-  if (settingsIndex()) {
+  if (!pane) settingsAt_ = -1.0f;
+  if (!pane && !st_.categoryIndex.empty()) {
+    for (size_t i=0; i<letters_.size(); ++i)
+      if (letters_[i].text == st_.settingsSection) settingsAt_ = float(i), st_.settingsHere = letters_[i].text;
+  } else if (settingsIndex()) {
     std::vector<float> starts(letters_.size());
     for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
     settingsAt_ = settingsindex::focus(starts, corr, tope, panelCuerpo_.h, contenidoAlto_);
@@ -6691,8 +7488,8 @@ void Hud::dibujaPanel(int vw, int vh) {
      frame) */
   /* (2.6.17) and on changing one of Fondos' own tabs */
   const uint64_t tabNow = (uint64_t)st_.pestana + (st_.pestana == 6 || st_.pestana == 5 ? 16u * (uint64_t)std::max(0, st_.subPage) : 0u) +   /* (2.7.0) and Efectos' two */
-                          (st_.pestana == 3 && !st_.settingsSection.empty() ? 4096u : 0u);   /* (3.0.30) Ajustes' tiles and its list */
-  const float entra = anima(clv(4, tabNow), 1.0f, 0.075f, 1.0f, st_.aparicion < 1.0f || st_.apareceSola ? 1.0f : 0.0f);
+                          (st_.pestana == 3 && !st_.settingsSection.empty() ? 4096u + (st_.categoryIndex.empty() ? 0u : uint64_t(settingsAt_+1)) : 0u);
+  const float entra = anima(clv(4, tabNow), 1.0f, desktopStyle ? .047f : .075f, 1.0f, st_.aparicion < 1.0f || st_.apareceSola ? 1.0f : 0.0f);
   const float alfaAntes = alfaGlobal_, desplazAntes = desplazY_, subeEntra = (1.0f - entra) * (1.0f - entra) * 10.0f;
   alfaGlobal_ *= entra;
   desplazY_ += subeEntra;
@@ -6706,6 +7503,11 @@ void Hud::dibujaPanel(int vw, int vh) {
     int bloque = -2;
     for (size_t i = 0; i < st_.items.size(); i++) {
       const ItemPanel &it = st_.items[i];
+      if (it.startsGroup) {
+        deSeccion = deFuera = deBloque = 1.0f;
+        dentro = false;
+        bloque = -2;
+      }
       if (dentro && !it.nested) deSeccion = deFuera, dentro = false;
       if (it.tipo == ItemPanel::Seccion && it.nested) {
         if (!dentro) deFuera = deSeccion;
@@ -6728,24 +7530,79 @@ void Hud::dibujaPanel(int vw, int vh) {
   const float alfaFilas = alfaGlobal_;
   recorte_ = {panelCuerpo_.x, panelCuerpo_.y - subeEntra, panelCuerpo_.w, panelCuerpo_.h};
   hayRecorte_ = true;
-  const bool dentro = (panelCuerpo_.inside(mx_, my_) || (st_.neuralPassEditor && passEditorBox_.inside(mx_, my_))) && !st_.pad;   /* (1.98) with the controller's ring, only the ring highlights */
+  // Keep a section's controls on one surface. Stop at column, fold and
+  // editor boundaries so two independently scrolling areas never join.
+  if (desktopControls && (st_.pestana == 2 || st_.pestana == 3) && !settingsHome && !st_.reportPage) {
+    const auto simpleRow = [&](size_t k) {
+      const auto &row = st_.items[k];
+      if (row.passEditorRow || row.nested || row.arrastrable || row.lado || sitio[k].h < 24) return false;
+      switch (row.tipo) {
+        case ItemPanel::Boton: case ItemPanel::Interruptor: case ItemPanel::Desplegable:
+        case ItemPanel::Opciones: case ItemPanel::Atajo: case ItemPanel::Texto:
+        case ItemPanel::Deslizador: case ItemPanel::Info: case ItemPanel::Nota: return true;
+        default: return false;
+      }
+    };
+    for (size_t i = 0; i < sitio.size();) {
+      const size_t first = i++;
+      const auto &start = sitio[first];
+      if (!simpleRow(first)) continue;
+      while (i < sitio.size() && simpleRow(i) && !st_.items[i].startsGroup &&
+             sitio[i].x == start.x && sitio[i].w == start.w && rowSection_[i] == rowSection_[first] &&
+             sitio[i].y == sitio[i - 1].y + sitio[i - 1].h && revela[first] == revela[i]) ++i;
+      const auto &last = sitio[i - 1];
+      const float top = panelCuerpo_.y - corr + start.y;
+      const float height = last.y + last.h - start.y;
+      if (top + height <= recorte_.y || top >= recorte_.y + recorte_.h ||
+          (first + 1 == i && st_.items[first].tipo == ItemPanel::Nota)) continue;
+      const float seen = rowSection_[first] >= 0 ? settingsindex::seen(settingsAt_, rowSection_[first]) : 1.0f;
+      const Rect group{start.x, top, start.w, height};
+      const float focus = realce(clv(476,filaClv[first]),group.inside(mx_,my_) && !st_.menuIdioma);
+      const float alpha = seen * revela[first];
+      mask9(group,1,15,hex(pal_.elevado,0),hex(pal_.elevado,1),hex(pal_.elevado,2),.83f*alpha);
+      if (focus > .004f) {
+        mask9(group,1,15,panelLight[0],panelLight[1],panelLight[2],.065f*focus*alpha);
+        const float bar = std::min(height-12,42.f)*focus;
+        mask9({group.x+1,group.y+(height-bar)*.5f,3,bar},0,1.5f,
+              panelLight[0],panelLight[1],panelLight[2],.85f*focus*alpha);
+      }
+      for (size_t k = first + 1; k < i; ++k) {
+        const float line = top + sitio[k].y - start.y;
+        if (st_.items[k - 1].tipo != ItemPanel::Nota && st_.items[k].tipo != ItemPanel::Nota)
+          solid(start.x + 14, line, start.w - 28, 1, ink[0], ink[1], ink[2], .065f * seen * revela[first]);
+      }
+    }
+  }
+  // The left shelf is independent of the letter strip and main scrollbar.
+  clearSearch_ = {};
+  const bool searchHover = st_.unifiedGames && st_.library.editing && searchBox_.inside(mx_,my_);
+  const bool dentro = !searchHover && !st_.library.modal() && (panelCuerpo_.inside(mx_, my_) || (st_.neuralPassEditor && passEditorBox_.inside(mx_, my_))) && !st_.pad;   /* (1.98) with the controller's ring, only the ring highlights */
   for (size_t i = 0; i < st_.items.size(); i++) {
     const ItemPanel &it = st_.items[i];
-    const Rect &body = it.passEditorRow ? passEditorBox_ : panelCuerpo_;
+    Rect body = it.passEditorRow ? passEditorBox_ : panelCuerpo_;
+    const float origin = body.y;
+    const bool fixedRow = st_.unifiedGames && desktophome::pinned(int(i));
+    const bool dock = st_.unifiedGames && desktophome::belowFeature(body.w,body.h);
+    if (st_.unifiedGames && !fixedRow && !(dock && i == 0)) {
+      const float header = desktophome::toolbar(body.w);
+      body.y += header;
+      body.h -= header;
+    }
     recorte_ = {body.x, body.y - subeEntra, body.w, body.h};
-    const float h = sitio[i].h, y = body.y - (it.passEditorRow ? passEditorScroll_ : corr) + sitio[i].y;
+    const float h = sitio[i].h, y = origin + sitio[i].y -
+        (dock && i == 1 ? std::min(sitio[i].y,corr) : fixedRow ? 0 : it.passEditorRow ? passEditorScroll_ : corr);
     /* (v1.16) this row's margins, those of its place: the half ones go in their half (the covers, the usual ones) */
     const float izq = it.tipo == ItemPanel::Juego ? izq0 : sitio[i].x + 12.0f + (it.nested && it.tipo != ItemPanel::Seccion ? 24.0f : 0.0f);
     const float der = it.tipo == ItemPanel::Juego ? der0 : sitio[i].x + sitio[i].w - 12.0f;
     ZonaItem &z = zonas_[i];
     z.caja = {sitio[i].x, y, sitio[i].w, h};
     z.yCentro = y + h * 0.5f;
-    if (h <= 0.0f || y + h < body.y || y > body.y + body.h) {   /* out of view, or left out */
+    if (h <= 0.0f || y + h < body.y || y > body.y + body.h || (categoryPage && i == 0)) {   /* out of view, or left out; a page's heading is in its title */
       z.caja = {-10.0f, -10.0f, 0.0f, 0.0f};
       continue;
     }
     const bool faded = rowFocus_[i] < 0.5f;   /* (3.0.56) a section out of focus: no hover, a click brings it into focus */
-    const bool hov = dentro && !faded && z.caja.inside(mx_, my_), hovFila = hov;
+    const bool hov = dentro && (!st_.unifiedGames || body.inside(mx_,my_)) && !faded && z.caja.inside(mx_, my_), hovFila = hov;
     const bool picable = (it.tipo == ItemPanel::Interruptor && !(it.apagado && !it.valor && !it.descargable)) || it.tipo == ItemPanel::Juego ||
                          it.tipo == ItemPanel::Atajo || (it.tipo == ItemPanel::Seccion && it.plegable);
     /* (v1.18) the highlight of the row under the mouse turns on and off little by little */
@@ -6760,7 +7617,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
     const float yr = it.nota.empty() ? y + (h - 20.0f) * 0.5f : y + 10.0f;
     /* (v1.15) what is a game's own in its integrations: a dot of the accent before the label */
-    if (it.propio) {
+    if (it.propio && !st_.unifiedGames) {
       const float py0 = it.tipo == ItemPanel::Opciones ? y + 24.0f : (it.tipo == ItemPanel::Texto ? y + h * 0.5f - 3.0f : yr + 7.0f);
       mask9({izq - 11.0f, py0, 6.0f, 6.0f}, 0, 3.0f, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 1.0f);
     }
@@ -6778,45 +7635,43 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Mosaico: {   /* (3.0.30) a section's tile: its icon in a soft halo of the accent, its name and its state */
         /* (3.2.4) horizontal tiles: the icon at the left, the name and its state to its right; in «Páginas propias»' slim column (under
            56 points tall) the icon and the name alone. (3.2.10) Rodolfo: «más llamativo, con animaciones básicas al pasar el cursor»:
-           with the mouse on it the tile rises a little over a deeper shadow, its edge and a bar at its left light in the accent, the
+           with the mouse on it the tile rises a little, its edge lights in the accent, the
            icon grows in a brighter halo and the arrow steps forward. All eased with realce, so it comes and goes softly */
         const float rh = realce(clv(10, kf), hov), dimmed = it.apagado ? 0.5f : 1.0f;
-        const float lift = 2.0f * rh;
+        const bool dashboardTile = desktopControls && settingsHome && z.caja.h >= 118 && z.caja.w >= 176 && !it.ownPage;
+        const float lift = (dashboardTile ? 4.f : 2.f) * rh;
         const Rect b{z.caja.x, z.caja.y - lift, z.caja.w, z.caja.h};
         const bool slim = b.h < 56.0f;
         alfaGlobal_ *= dimmed;
-        /* the shadow under it: soft at rest, deeper and lower when it rises */
-        mask9({b.x + 2.0f, b.y + 4.0f + 2.0f * rh, b.w - 4.0f, b.h}, 1, 14.0f, 0.0f, 0.0f, 0.0f, 0.14f + 0.16f * rh);
-        mask9(b, 1, 12.0f, hex(pal_.filo, 0) * (1.0f - rh) + accent[0] * rh * 0.85f,
-              hex(pal_.filo, 1) * (1.0f - rh) + accent[1] * rh * 0.85f,
-              hex(pal_.filo, 2) * (1.0f - rh) + accent[2] * rh * 0.85f, 1.0f);
-        const Rect in{b.x + 1.0f, b.y + 1.0f, b.w - 2.0f, b.h - 2.0f};
-        mask9(in, 1, 11.0f, canalMezcla(pal_.control, pal_.controlHov, 0, rh), canalMezcla(pal_.control, pal_.controlHov, 1, rh),
-              canalMezcla(pal_.control, pal_.controlHov, 2, rh), 1.0f);
-        /* a tint of the accent, always a little, more on hover */
-        mask9(in, 1, 11.0f, accent[0], accent[1], accent[2], (slim ? 0.02f : 0.035f) + 0.06f * rh);
-        /* the bar at the left: it grows from the middle with the hover */
-        if (rh > 0.004f) {
-          const float bh = (b.h - 24.0f) * rh;
-          mask9({b.x + 3.0f, b.y + (b.h - bh) * 0.5f, 3.0f, bh}, 0, 1.5f, accent[0], accent[1], accent[2], 0.95f * rh);
-        }
-        /* (3.2.10) the icon's own animation, kept quiet: it rises a little and grows, and a thin ring of the accent opens round its halo */
-        const float base = slim ? 22.0f : std::clamp(b.h * 0.34f, 32.0f, 52.0f);
+        // Match the dashboard's recessed tiles. The highlight follows the
+        // existing hover animation without changing the clickable geometry.
+        const float radius = slim ? 12.0f : 16.0f;
+        const float edge = 1.0f + rh;
+        if (rh > 0.004f)
+          mask9({b.x - 3, b.y - 3, b.w + 6, b.h + 6}, 1, radius + 3, accent[0], accent[1], accent[2], 0.16f * rh);
+        mask9(b, 1, radius, mezcla(hex(pal_.filo, 0), panelLight[0], rh), mezcla(hex(pal_.filo, 1), panelLight[1], rh),
+              mezcla(hex(pal_.filo, 2), panelLight[2], rh), 1.0f);
+        const Rect in{b.x + edge, b.y + edge, b.w - 2*edge, b.h - 2*edge};
+        mask9(in, 1, radius - edge, canalMezcla(pal_.elevado, pal_.controlHov, 0, rh), canalMezcla(pal_.elevado, pal_.controlHov, 1, rh),
+              canalMezcla(pal_.elevado, pal_.controlHov, 2, rh), 1.0f);
+        const float base = dashboardTile ? std::clamp(b.h*.25f,28.f,40.f) : slim ? 22.0f : std::clamp(b.h * 0.34f, 32.0f, 52.0f);
         const float isz = base * (1.0f + 0.12f * rh), rise = (slim ? 1.0f : 3.0f) * rh;
         const float pad = slim ? 13.0f : std::clamp(b.h * 0.18f, 18.0f, 28.0f);
-        const float cxI = b.x + pad + base * 0.5f + 2.0f, cyI = b.y + b.h * 0.5f - rise;
+        const float cxI = b.x + pad + base * 0.5f + 2.0f, cyI = b.y + (dashboardTile ? 15+base*.5f : b.h*.5f) - rise;
         const float ix = cxI - isz * 0.5f, iy = cyI - isz * 0.5f;
-        const float hp = slim ? 7.0f : 10.0f + 2.0f * rh;   /* the halo round the icon */
-        mask9({ix - hp, iy - hp, isz + 2.0f * hp, isz + 2.0f * hp}, 1, (isz + 2.0f * hp) * 0.32f, accent[0], accent[1], accent[2], 0.13f + 0.12f * rh);
-        if (rh > 0.004f) {   /* the ring: it opens from the halo's edge and fades as it goes */
-          const float ro = 2.0f + 6.0f * rh, rs = isz + 2.0f * hp + 2.0f * ro;
-          mask9({cxI - rs * 0.5f, cyI - rs * 0.5f, rs, rs}, 1, rs * 0.32f, accent[0], accent[1], accent[2], 0.10f * rh * (1.15f - 0.5f * rh));
+        const float glowWidth = std::min(b.w - 4, 2.0f * (cxI - b.x - 2));
+        if (desktopStyle && !slim && !dashboardTile) {
+          const float side = base * 1.48f;
+          mask9({cxI - side / 2, cyI - side / 2, side, side}, 1, side * .28f, accent[0], accent[1], accent[2], .10f + .10f * rh);
         }
-        if (it.icon >= 0 && it.icon < 16) icono({ix, iy, isz, isz}, settingsIcons_[it.icon], accent[0] + 0.10f + 0.08f * rh, accent[1] + 0.10f + 0.08f * rh, 1.0f, 1.0f);
-        if (it.icon >= 100) {   /* (3.1) a hub tab taken out of the row: its own icon */
-          const Rect *tabIcon[] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_};
-          if (it.icon - 100 < 7) icono({ix, iy, isz, isz}, *tabIcon[it.icon - 100], accent[0] + 0.10f + 0.08f * rh, accent[1] + 0.10f + 0.08f * rh, 1.0f, 1.0f);
-        }
+        if (dashboardTile) panelGlow({cxI - base * 1.25f, cyI - base * 1.25f, base * 2.5f, base * 2.5f}, 0.16f + 0.18f * rh);
+        else panelGlow({cxI - glowWidth / 2, b.y + 2, glowWidth, b.h - 4}, 0.12f + 0.14f * rh);
+        const Rect *tabIcon[] = {&icoCubo_, &icoMando_, &icoEnchufe_, &icoDeslizadores_, &icoFg_, &icoEfectos_, &icoFondos_, &icoGamepadTab_};
+        const Rect *glyph = it.icon >= 0 && it.icon < 16 ? &settingsIcons_[it.icon]
+                            : it.icon >= 100 && it.icon < 100 + int(std::size(tabIcon)) ? tabIcon[it.icon - 100] : nullptr;
+        if (glyph)
+          icono({ix, iy, isz, isz}, *glyph, mezcla(panelLight[0], ink[0], rh), mezcla(panelLight[1], ink[1], rh),
+                mezcla(panelLight[2], ink[2], rh), 1.0f);
         /* (3.1) one that can go in the tab row is taken by dragging it there: with the mouse on it, the dots it is taken by, as a tab's;
            in the hand, it stays faint in its place */
         z.subs.clear();
@@ -6827,11 +7682,11 @@ void Hud::dibujaPanel(int vw, int vh) {
               for (int fx = 0; fx < 2; fx++)
                 mask9({b.x + b.w - (it.ownPage ? 56.0f : 46.0f) + 5.0f * (float)fx, b.y + b.h * 0.5f - 8.0f + 5.5f * (float)fy, 2.4f, 2.4f}, 0, 1.2f, ink[0], ink[1], ink[2], 0.45f * rd);
         }
-        if ((int)i == st_.movingCard) mask9(b, 1, 12.0f, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.55f);
+        if ((int)i == st_.movingCard) mask9(b, 1, radius, hex(pal_.tarjeta, 0), hex(pal_.tarjeta, 1), hex(pal_.tarjeta, 2), 0.55f);
         const bool badge = !it.pastilla.empty();
         const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
         const float *sc = badge ? (it.peligro ? danger : warn) : dim;
-        const float tx = b.x + pad + base + 2.0f + (slim ? 7.0f : 10.0f) + (slim ? 8.0f : 12.0f), room = b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
+        const float tx = dashboardTile ? b.x+pad : b.x + pad + base + 2.0f + (slim ? 7.0f : 10.0f) + (slim ? 8.0f : 12.0f), room = dashboardTile ? b.w-2*pad : b.x + b.w - (it.ownPage ? 44.0f : 34.0f) - (it.pin == 1 || it.pin == 3 ? 14.0f : 0.0f) - tx;
         float nameSize = slim ? 16.0f : (b.h >= 140.0f ? 22.0f : b.h >= 120.0f ? 21.0f : 19.5f);
         const float stateSize = b.h >= 120.0f ? 15.0f : 14.0f;
         fuente_ = hayBarlow_ ? 2 : 0;
@@ -6839,7 +7694,7 @@ void Hud::dibujaPanel(int vw, int vh) {
            middle, rather than shrinking further; only then is it cut */
         std::string line1 = it.rotulo, line2;
         while (!slim && nameSize > 17.5f && textWidth(it.rotulo, nameSize) > room) nameSize -= 0.5f;
-        if (!slim && b.h >= 100.0f && textWidth(it.rotulo, nameSize) > room) {
+        if (!slim && (!dashboardTile || b.h >= 140) && b.h >= settingsgrid::kShortHeight && textWidth(it.rotulo, nameSize) > room) {
           size_t best = std::string::npos;
           for (size_t at = it.rotulo.find(' '); at != std::string::npos; at = it.rotulo.find(' ', at + 1))
             if (best == std::string::npos || std::fabs((float)at - 0.5f * (float)it.rotulo.size()) < std::fabs((float)best - 0.5f * (float)it.rotulo.size())) best = at;
@@ -6849,20 +7704,20 @@ void Hud::dibujaPanel(int vw, int vh) {
         while (!slim && nameSize > 15.0f && std::max(textWidth(line1, nameSize), textWidth(line2, nameSize)) > room) nameSize -= 0.5f;
         const float lineStep = nameSize + 4.0f;
         const float block = lineStep * (lines - 1.0f) + nameSize + 7.0f + stateSize;
-        const float ny = slim ? b.y + (b.h - nameSize) * 0.5f - 2.0f : b.y + (b.h - block) * 0.5f - 3.0f;
+        const float ny = dashboardTile ? std::max(cyI+base*.5f+5,b.y+b.h-block-14) : slim ? b.y + (b.h - nameSize) * 0.5f - 2.0f : b.y + (b.h - block) * 0.5f - 3.0f;
         textoCabe(line1, tx, ny, nameSize, room, ink[0], ink[1], ink[2], 1.0f);
         if (!line2.empty()) textoCabe(line2, tx, ny + lineStep, nameSize, room, ink[0], ink[1], ink[2], 1.0f);
         fuente_ = hayBarlow_ ? 1 : 0;
-        if (!slim) textoCabe(it.nota, tx, ny + lineStep * (lines - 1.0f) + nameSize + 7.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.80f + 0.15f * rh);
+        if (!slim) textoCabe(it.nota, tx, ny + lineStep * (lines - 1.0f) + nameSize + 7.0f, stateSize, room + 20.0f, sc[0], sc[1], sc[2], badge ? 1.0f : 0.91f + 0.09f * rh);
         if (badge) {
           const float bw = std::max(22.0f, textWidth(it.pastilla, 12.5f) + 12.0f);
-          const Rect p{b.x + b.w - 12.0f - bw, b.y + (b.h - 22.0f) * 0.5f, bw, 22.0f};
+          const Rect p{b.x + b.w - 12.0f - bw, dashboardTile ? cyI-11 : b.y + (b.h - 22.0f) * 0.5f, bw, 22.0f};
           mask9(p, 0, 11.0f, sc[0], sc[1], sc[2], 1.0f);
           fuente_ = hayBarlow_ ? 2 : 0;
           text(it.pastilla, p.x + p.w * 0.5f, p.y + 4.0f, 12.5f, 0.07f, 0.08f, 0.10f, 1.0f, true);
           fuente_ = hayBarlow_ ? 1 : 0;
         } else {
-          const float cy = b.y + b.h * 0.5f, step = 3.0f * rh;   /* the arrow steps forward on hover */
+          const float cy = dashboardTile ? cyI : b.y + b.h * 0.5f, step = 3.0f * rh;   /* the arrow steps forward on hover */
           if (it.ownPage) {   /* (3.1) it opens its own page: the arrow in a small framed square, in the accent */
             const Rect f{b.x + b.w - 34.0f, cy - 12.0f, 24.0f, 24.0f};
             mask9(f, 1, 6.0f, accent[0], accent[1], accent[2], 0.55f + 0.35f * rh);
@@ -6966,10 +7821,15 @@ void Hud::dibujaPanel(int vw, int vh) {
              them its state in a line, and its notices' count as on its tile of before (amber, red) */
           if (sitio[i].y > listPad + 1.0f) solid(izq, y + 8.0f, der - izq, 1.0f, 1.0f, 1.0f, 1.0f, 0.10f);
           const float cy = y + 38.0f;
+          if (desktopControls)
+            mask9({izq - 6, cy - 18, 36, 36}, 1, 10, accent[0], accent[1], accent[2], .14f);
           icono({izq, cy - 12.0f, 24.0f, 24.0f}, settingsIcons_[it.icon], accent[0], accent[1], accent[2], 1.0f);
           fuente_ = hayBarlow_ ? 2 : 0;
-          const float nx = izq + 36.0f, nw = textWidth(it.rotulo, 19.0f);
-          text(it.rotulo, nx, cy - 12.0f, 19.0f, 1.0f, 1.0f, 1.0f, 1.0f);
+          const float nx = izq + (desktopControls ? 44.0f : 36.0f);
+          const float room = der - nx - (it.pastilla.empty() ? 0.0f : 54.0f);
+          const float nw = desktopControls ? std::min(room, textWidth(it.rotulo, 19.0f)) : textWidth(it.rotulo, 19.0f);
+          if (desktopControls) textoCabe(it.rotulo, nx, cy - 12, 19, room, 1, 1, 1, 1);
+          else text(it.rotulo, nx, cy - 12.0f, 19.0f, 1.0f, 1.0f, 1.0f, 1.0f);
           fuente_ = hayBarlow_ ? 1 : 0;
           float after = nx + nw + 14.0f;
           const float warn[3] = {0.96f, 0.71f, 0.30f}, danger[3] = {0.93f, 0.40f, 0.36f};
@@ -6992,7 +7852,12 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         if (marco) {   /* (v1.16) like vkDaedalus's groups: in sentence case, semibold and light */
           fuente_ = hayBarlow_ ? 2 : 0;
-          text(it.talCual ? it.rotulo : enFrase(it.rotulo), izq + (it.nested ? 12.0f : 0.0f), y + 13.0f, it.nested ? 14.0f : 15.0f, 1.0f, 1.0f, 1.0f, it.nested ? 0.85f : 0.95f);
+          if (desktopStyle && !it.rotulo.empty() && !it.nested && !it.plegable && it.nota.empty() && der - izq > 200) {
+            mask9({izq, y + 12, 3.5f, 18}, 0, 1.75f, panelLight[0], panelLight[1], panelLight[2], 1);
+            textoCabe(it.talCual ? it.rotulo : enFrase(it.rotulo), izq + 13, y + 10.5f, 17, der - izq - 13, ink[0], ink[1], ink[2], 1);
+          } else {
+            text(it.talCual ? it.rotulo : enFrase(it.rotulo), izq + (it.nested ? 12.0f : 0.0f), y + 13.0f, it.nested ? 14.0f : 15.0f, 1.0f, 1.0f, 1.0f, it.nested ? 0.85f : 0.95f);
+          }
           fuente_ = hayBarlow_ ? 1 : 0;
         } else {
           text(it.rotulo, izq, y + 17.0f, 11.5f, accent[0] + 0.22f, accent[1] + 0.25f, 1.0f, 0.95f);
@@ -7060,7 +7925,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Nota:
-        textoCabe(it.rotulo, izq, y + 8.0f, 12.5f, der - izq, dim[0], dim[1], dim[2], 0.85f);
+        if (i == hintRow) {
+          float lineY = y + 0.5f * (h - 16.0f * (float)categoryLines_.size());
+          for (const auto &line : categoryLines_) {
+            text(line, izq, lineY, 12.5f, dim[0], dim[1], dim[2], 1.0f);
+            lineY += 16.0f;
+          }
+        } else textoCabe(it.rotulo, izq, y + 8.0f, 12.5f, der - izq, dim[0], dim[1], dim[2], 0.85f);
         break;
       case ItemPanel::Info: {
         const Rect an{izq, y + 9.0f, 16.0f, 16.0f};
@@ -7073,22 +7944,33 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Tarjeta: {
         /* (3.0.34) a compact card: the name and its state on one line, one line of text and the buttons along the bottom */
         const Rect card{z.caja.x, z.caja.y + 2.0f, z.caja.w, z.caja.h - 4.0f};
-        mask9(card, 1, 12.0f, 1.0f, 1.0f, 1.0f, 0.055f + 0.03f * realce(clv(10, kf), hov));
+        if (desktopControls) {   // the surface of the other groups of controls
+          const float over = realce(clv(10, kf), hov);
+          mask9(card, 1, 15.0f, hex(pal_.elevado, 0), hex(pal_.elevado, 1), hex(pal_.elevado, 2), 0.83f);
+          if (over > 0.004f) mask9(card, 1, 15.0f, panelLight[0], panelLight[1], panelLight[2], 0.065f * over);
+        } else mask9(card, 1, 12.0f, 1.0f, 1.0f, 1.0f, 0.055f + 0.03f * realce(clv(10, kf), hov));
         const float ix = card.x + 14.0f, dx = card.x + card.w - 14.0f;
         const float wState = it.valorTexto.empty() ? 0.0f : std::min(card.w * 0.5f, textWidth(it.valorTexto, 11.5f) + 20.0f);
         textoCabe(it.rotulo, ix, card.y + 9.0f, 14.5f, dx - ix - (wState > 0.0f ? wState + 8.0f : 0.0f), ink[0], ink[1], ink[2], 1.0f);
         if (wState > 0.0f) {
           const Rect pa{dx - wState, card.y + 8.0f, wState, 22.0f};
-          mask9(pa, 0, R(11.0f), accent[0], accent[1], accent[2], 0.22f);
+          mask9(pa, 0, desktopControls ? 11.0f : R(11.0f), accent[0], accent[1], accent[2], 0.22f);
           textoCabe(it.valorTexto, pa.x + 10.0f, pa.y + 4.5f, 11.5f, pa.w - 20.0f, std::min(1.0f, accent[0] + 0.22f), std::min(1.0f, accent[1] + 0.22f),
                     std::min(1.0f, accent[2] + 0.22f), 1.0f);
         }
         if (!it.nota.empty()) textoCabe(it.nota, ix, card.y + 33.0f, 11.5f, dx - ix, dim[0], dim[1], dim[2], 0.85f);
         float bx = ix;
+        // The common button size, or the earlier compact one where a narrow card could not hold them all.
+        float textSize = 12.5f, edges = 22.0f;
+        if (desktopControls) {
+          float total = -6.0f;
+          for (const auto &label : it.opciones) total += textWidth(label, kPushText) + 2.0f * kPushPad + 6.0f;
+          if (total <= dx - ix) textSize = kPushText, edges = 2.0f * kPushPad;
+        }
         for (size_t k = 0; k < it.opciones.size(); k++) {
           const int kind = k < it.estadosOpc.size() ? it.estadosOpc[k] : 0;
-          const float wb = textWidth(it.opciones[k], 12.5f) + 22.0f;
-          const Rect b{bx, card.y + card.h - 34.0f, wb, 26.0f};
+          const float wb = textWidth(it.opciones[k], textSize) + edges;
+          const Rect b = desktopControls ? Rect{bx, card.y + card.h - kPushHeight - 9.0f, wb, kPushHeight} : Rect{bx, card.y + card.h - 34.0f, wb, 26.0f};
           bx += wb + 6.0f;
           if (b.x + b.w > dx + 0.5f) {   /* out of room: no button beyond the edge (it would be one the card cannot show) */
             z.subs.push_back(Rect{-1e6f, -1e6f, 0.0f, 0.0f});
@@ -7096,6 +7978,11 @@ void Hud::dibujaPanel(int vw, int vh) {
           }
           z.subs.push_back(b);
           const bool hb = dentro && kind != 2 && b.inside(mx_, my_);
+          if (desktopControls) {
+            pushButton(b, it.opciones[k], kind == 1 ? Push::Primary : kind == 2 ? Push::Off : kind == 3 ? Push::Danger : Push::Plain,
+                       realce(clv(18, filaClv[i] + (uint64_t)k), hb), textSize);
+            continue;
+          }
           if (kind == 2) mask9(b, 0, R(13.0f), 0.28f, 0.29f, 0.33f, 0.70f);
           else if (kind == 3) mask9(b, 0, R(13.0f), 0.82f, 0.33f, 0.36f, hb ? 1.0f : 0.88f);
           else if (kind == 1) {
@@ -7108,17 +7995,28 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Boton: {
+        if (st_.unifiedGames) {
+          const Rect button{z.caja.x+1, y+6, z.caja.w-2, h-12};
+          z.subs.push_back(button);
+          const bool picker = i == 2;
+          desktopField(button, 10, realce(clv(453,kf), hov),picker);
+          if (picker) icono({button.x+button.w-25,y+(h-15)*.5f,15,15},icoBajar_,ink[0],ink[1],ink[2],1);
+          textoCabe(it.valorTexto, button.x+button.w*.5f-(picker ? 8 : 0), y+(h-17)*.5f, 15, button.w-(picker ? 38 : 13),
+                    ink[0], ink[1], ink[2], 1.f, true);
+          break;
+        }
         if (it.valorTexto.empty() && !it.borrable) {   /* (1.98) a row that only says something (another store's fields): no button */
           textoCabe(it.rotulo, izq, yr, 15.0f, der - izq, ink[0], ink[1], ink[2], 1.0f);
-          if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, 11.5f, der - izq, dim[0], dim[1], dim[2], 0.85f);
+          if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, desktopControls ? 12.5f : 11.5f, der - izq, dim[0], dim[1], dim[2], 0.85f);
           z.subs.push_back(Rect{-1e6f, -1e6f, 0.0f, 0.0f});
           break;
         }
         const float wb = textWidth(it.valorTexto, 13.5f) + 30.0f;
         const float huecoAspa = it.borrable ? 32.0f : 0.0f;   /* (v1.18) the little removal cross, to the left of the button */
         textoCabe(it.rotulo, izq, yr, 15.0f, der - wb - 16.0f - izq - huecoAspa, ink[0], ink[1], ink[2], 1.0f);
-        if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, 11.5f, der - wb - 16.0f - izq - huecoAspa, dim[0], dim[1], dim[2], 0.85f);
-        const Rect b{der - wb, y + (h - 30.0f) * 0.5f, wb, 30.0f};
+        if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, desktopControls ? 12.5f : 11.5f, der - wb - 16.0f - izq - huecoAspa, dim[0], dim[1], dim[2], 0.85f);
+        const float buttonH = desktopControls ? kPushHeight : 30.0f;
+        const Rect b{der - wb, y + (h - buttonH) * 0.5f, wb, buttonH};
         z.subs.push_back(it.rowAction ? z.caja : b);
         const bool hb = dentro && z.subs[0].inside(mx_, my_);
         /* (v1.18) `borrable`: a little cross to the left of the button (removing what belongs to an effects source);
@@ -7129,14 +8027,18 @@ void Hud::dibujaPanel(int vw, int vh) {
           if (hx) mask9(z.aspa, 0, R(12.0f), 0.86f, 0.33f, 0.33f, it.peligro ? 0.45f : 0.22f);
           icono({z.aspa.x + 6.0f, z.aspa.y + 6.0f, 12.0f, 12.0f}, icoCerrar_, hx ? 1.0f : ink[0], hx ? 0.55f : ink[1], hx ? 0.55f : ink[2], hx ? 1.0f : 0.55f);
         }
+        if (desktopControls) {
+          pushButton(b, it.valorTexto, !it.valor ? Push::Off : it.peligro ? Push::Danger : Push::Primary, realce(clv(18, kf), hb && it.valor));
+          break;
+        }
         /* `valor` off = a button that cannot be clicked now (a download in progress): it comes out grey */
-        if (!it.valor) mask9(b, 0, R(15.0f), 0.28f, 0.29f, 0.33f, 0.98f);
-        else if (it.peligro) mask9(b, 0, R(15.0f), 0.82f, 0.33f, 0.36f, hb ? 1.0f : 0.90f);
+        if (!it.valor) mask9(b, 0, (marco ? 9.0f : 15.0f), 0.28f, 0.29f, 0.33f, 0.98f);
+        else if (it.peligro) mask9(b, 0, (marco ? 9.0f : 15.0f), 0.82f, 0.33f, 0.36f, hb ? 1.0f : 0.90f);
         else if (marco) {
           const float rb = realce(clv(18, kf), hb);   /* (v1.18) */
-          mask9(b, 0, R(15.0f), canalMezcla(pal_.fuerte, pal_.fuerteHov, 0, rb), canalMezcla(pal_.fuerte, pal_.fuerteHov, 1, rb),
+          mask9(b, 0, (marco ? 9.0f : 15.0f), canalMezcla(pal_.fuerte, pal_.fuerteHov, 0, rb), canalMezcla(pal_.fuerte, pal_.fuerteHov, 1, rb),
                 canalMezcla(pal_.fuerte, pal_.fuerteHov, 2, rb), 1.0f);
-        } else mask9(b, 0, R(15.0f), accent[0], accent[1], accent[2], hb ? 1.0f : 0.92f);
+        } else mask9(b, 0, (marco ? 9.0f : 15.0f), accent[0], accent[1], accent[2], hb ? 1.0f : 0.92f);
         {
           const bool sobreAcento = it.valor && !it.peligro && !marco;   /* (v1.16) in the strong purple, white letters */
           text(it.valorTexto, b.x + b.w * 0.5f, b.y + 6.5f, 13.5f, sobreAcento ? tinta[0] : 1.0f, sobreAcento ? tinta[1] : 1.0f,
@@ -7147,7 +8049,10 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Interruptor: {
         /* (v1.15) in grey: the label and the switch off, and the pill to its left */
         const float ap = it.apagado ? 0.42f : 1.0f;
-        const bool casilla = marco && !it.pildora;   /* (v1.18) with `pildora`, the pill switch in the frame too */
+        // Keep checkboxes for compact or compound rows and long labels.
+        const bool desktopSwitch = desktopControls && !it.centrado && !it.arrastrable && !it.borrable &&
+            !it.sitioAspa && it.pastilla.empty() && der - izq >= textWidth(it.rotulo, 15) + 76;
+        const bool casilla = marco && !desktopSwitch && !it.pildora && !it.plegable;   /* (v1.18) with `pildora`, the pill switch in the frame too */
         /* (v1.16) vkDaedalus-style, a checkbox to the left of the label instead of the switch */
         /* (v1.16) `centrado`: the checkbox and its label, together in the middle of the row */
         float izqI = it.centrado ? std::floor(sitio[i].x + (sitio[i].w - 30.0f - textWidth(it.rotulo, 15.0f)) * 0.5f) : izq;
@@ -7195,7 +8100,7 @@ void Hud::dibujaPanel(int vw, int vh) {
                 hz ? 1.0f : 0.80f);
         }
         textoCabe(it.rotulo, izqT, yr, 15.0f, derTexto - izqT, ink[0], ink[1], ink[2], ap);
-        if (!it.nota.empty()) textoCabe(it.nota, izqT, y + 34.0f, 11.5f, derTexto - izqT, dim[0], dim[1], dim[2], 0.85f * (it.apagado ? 0.8f : 1.0f));
+        if (!it.nota.empty()) textoCabe(it.nota, izqT, y + 34.0f, desktopControls ? 12.5f : 11.5f, derTexto - izqT, dim[0], dim[1], dim[2], 0.85f * (it.apagado ? 0.8f : 1.0f));
         if (casilla) {
           const Rect cas{izqI, yr + 1.0f, 18.0f, 18.0f};
           /* (v1.18) the checkbox fills with the accent and the tick grows to its size */
@@ -7212,8 +8117,18 @@ void Hud::dibujaPanel(int vw, int vh) {
           break;
         }
         const Rect sw{derSw - 46.0f, y + (h - 26.0f) * 0.5f, 46.0f, 26.0f};
+        if (it.plegable) z.pista = sw;   // separate focus targets for expanding and switching
         /* (v1.18) the knob slides and the track goes from grey to the accent with it */
         const float ps = anima(clv(12, kf), it.valor ? 1.0f : 0.0f, 0.060f);
+        if (desktopControls) {
+          const float lit = realce(clv(18, kf), hov && !it.apagado);
+          const auto track = [&](int c) { return mezcla(canalMezcla(pal_.filo, pal_.controlHov, c, lit), accent[c], ps); };
+          mask9(sw, 0, 13, track(0), track(1), track(2), ap);
+          const float x = sw.x + 3 + ps * 20;
+          mask9({x, sw.y + 3, 20, 20}, 0, 10, .94f, .96f, 1, ap);
+          if (ps > .01f) icono({x + 4, sw.y + 7, 12, 12}, icoPalomita_, .07f, .12f, .19f, ps * ap);
+          break;
+        }
         mask9(sw, 0, R(13.0f), mezcla(0.28f, accent[0], ps), mezcla(0.29f, accent[1], ps), mezcla(0.33f, accent[2], ps),
               mezcla(it.apagado ? 0.55f : 0.98f, 0.98f * ap, ps));
         mask9({sw.x + 3.0f + ps * (sw.w - 26.0f), sw.y + 3.0f, 20.0f, 20.0f}, 0, R(10.0f), 0.97f, 0.97f, 0.99f, it.apagado ? 0.40f : 1.0f);
@@ -7222,14 +8137,19 @@ void Hud::dibujaPanel(int vw, int vh) {
       case ItemPanel::Desplegable: {
         /* (v1.16) the box with what was chosen, its label and the arrow; open, the list is painted at the end (on top) */
         const std::string &thumb = chosenVideo(it);
-        const float hBox = thumb.empty() ? 34.0f : 50.0f;
-        const Rect caja{izq - 4.0f, y + (h - hBox) * 0.5f, der - izq + 8.0f, hBox};
+        const float hBox = thumb.empty() ? (desktopControls ? kPushHeight : 34.0f) : 50.0f, outer = desktopControls ? 0.0f : 4.0f;
+        const Rect caja{izq - outer, y + (h - hBox) * 0.5f, der - izq + 2.0f * outer, hBox};
         z.subs.push_back(caja);
         const bool abierto = st_.desplegado == (int)i, hc = dentro && caja.inside(mx_, my_);
         const float rd = realce(clv(19, kf), hc || abierto);   /* (v1.18) */
-        mask9(caja, 0, R(6.0f), canalMezcla(pal_.control, pal_.controlHov, 0, rd), canalMezcla(pal_.control, pal_.controlHov, 1, rd),
+        if (desktopControls) desktopField(caja, 10, rd, it.prominentChoice);
+        else mask9(caja, 0, R(6.0f), canalMezcla(pal_.control, pal_.controlHov, 0, rd), canalMezcla(pal_.control, pal_.controlHov, 1, rd),
               canalMezcla(pal_.control, pal_.controlHov, 2, rd), 1.0f);
-        float derT = caja.x + caja.w - 32.0f;
+        if (it.prominentChoice) {
+          if (!desktopControls) mask9(caja, 0, R(6.0f), accent[0], accent[1], accent[2], 0.17f + 0.12f * rd);
+          mask9({caja.x + 3.0f, caja.y + 6.0f, 3.0f, hBox - 12.0f}, 0, R(1.5f), accent[0], accent[1], accent[2], 1.0f);
+        }
+        float derT = caja.x + caja.w - (desktopControls ? 46.0f : 32.0f);
         if (it.elegido >= 0 && (size_t)it.elegido < it.ayudas.size() && !it.ayudas[(size_t)it.elegido].empty()) {
           const std::string &et = it.ayudas[(size_t)it.elegido];
           const float wp = textWidth(et, 11.5f) + 20.0f;
@@ -7245,23 +8165,30 @@ void Hud::dibujaPanel(int vw, int vh) {
           textX = caja.x + 86.0f;
         }
         textoCabe(it.valorTexto, textX, caja.y + (hBox - 18.0f) * 0.5f, 14.5f, derT - textX, ink[0], ink[1], ink[2], 1.0f);
-        icono({caja.x + caja.w - 26.0f, caja.y + (hBox - 16.0f) * 0.5f, 16.0f, 16.0f}, icoBajar_, ink[0], ink[1], ink[2], 0.75f + 0.25f * rd);
+        if (desktopControls) {
+          const float x = caja.x + caja.w - 38;
+          solid(x, caja.y + 8, 1, hBox - 16, ink[0], ink[1], ink[2], .16f);
+          icono({x + 11, caja.y + (hBox - 16) * .5f, 16, 16}, abierto ? icoSubir_ : icoBajar_,
+                panelLight[0], panelLight[1], panelLight[2], .82f + .18f * rd);
+        } else icono({caja.x + caja.w - 26.0f, caja.y + (hBox - 16.0f) * 0.5f, 16.0f, 16.0f}, icoBajar_, ink[0], ink[1], ink[2], 0.75f + 0.25f * rd);
         if (abierto) despCaja = caja;
         break;
       }
       case ItemPanel::Atajo: {
         /* the combination on a key; waiting for the new one, the key lights up */
         const float wc = std::max(130.0f, textWidth(it.valorTexto, 13.5f) + 32.0f);
-        const Rect c{der - wc, y + (h - 30.0f) * 0.5f, wc, 30.0f};
+        const float keyH = desktopControls ? kPushHeight : 30.0f;
+        const Rect c{der - wc, y + (h - keyH) * 0.5f, wc, keyH};
         z.subs.push_back(c);
         const bool hc2 = dentro && c.inside(mx_, my_);
-        if (it.valor) {
+        if (desktopControls) desktopField(c, kPushRadius, realce(clv(18, kf), hc2), it.valor);
+        else if (it.valor) {
           mask9(c, 0, R(9.0f), accent[0], accent[1], accent[2], 1.0f);
         } else {
           mask9(c, 0, R(9.0f), 0.42f, 0.43f, 0.50f, hc2 ? 0.95f : 0.70f);
           mask9({c.x + 1.0f, c.y + 1.0f, c.w - 2.0f, c.h - 3.0f}, 0, R(8.0f), 0.15f, 0.155f, 0.19f, 1.0f);
         }
-        text(it.valorTexto, c.x + c.w * 0.5f, c.y + 6.5f, 13.5f, ink[0], ink[1], ink[2], it.apagado ? (hc2 ? 0.80f : 0.45f) : it.valor || hc2 ? 1.0f : 0.90f, true);
+        text(it.valorTexto, c.x + c.w * 0.5f, c.y + (desktopControls ? 7.5f : 6.5f), 13.5f, ink[0], ink[1], ink[2], it.apagado ? (hc2 ? 0.80f : 0.45f) : it.valor || hc2 ? 1.0f : 0.90f, true);
         float izqControl = c.x;
         /* (v1.80) the little cross that leaves it without a key (Rodolfo: «que se puedan eliminar atajos existentes y quedar sin tecla algunas
            cosas con un tachecito»), and to its left the arrow, always in their places */
@@ -7281,7 +8208,7 @@ void Hud::dibujaPanel(int vw, int vh) {
           izqControl = r.x;
         }
         textoCabe(it.rotulo, izq, yr, 15.0f, izqControl - 14.0f - izq, ink[0], ink[1], ink[2], 1.0f);
-        if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, 11.5f, izqControl - 14.0f - izq, dim[0], dim[1], dim[2], 0.85f);
+        if (!it.nota.empty()) textoCabe(it.nota, izq, y + 34.0f, desktopControls ? 12.5f : 11.5f, izqControl - 14.0f - izq, dim[0], dim[1], dim[2], 0.85f);
         break;
       }
       case ItemPanel::Opciones: {
@@ -7290,26 +8217,28 @@ void Hud::dibujaPanel(int vw, int vh) {
              screens: from edge to edge, all the same width, and the set one's background slides to the new one. With the controller
              the tabs carry LB and RB at their ends, which is what changes them */
           const bool chips = !it.badges.empty(), shoulders = !chips && st_.pad;
-          const float hBox = chips ? 32.0f : 38.0f, ends = shoulders ? 36.0f : 3.0f;
-          const Rect caja{izq - 4.0f, y + (h - hBox) * 0.5f, der - izq + 8.0f, hBox};
+          const float hBox = chips ? 32.0f : 38.0f, ends = shoulders ? 36.0f : 3.0f, outer = desktopControls ? 0.0f : 4.0f;
+          const Rect caja{izq - outer, y + (h - hBox) * 0.5f, der - izq + 2.0f * outer, hBox};
           const float w = (caja.w - 2.0f * ends) / (float)it.opciones.size();
-          mask9(caja, 0, R(6.0f), 0.17f, 0.175f, 0.21f, 0.98f);
+          if (desktopControls) mask9(caja, 1, kPushRadius, hex(pal_.ventana, 0), hex(pal_.ventana, 1), hex(pal_.ventana, 2), .95f);
+          else mask9(caja, 0, R(6.0f), 0.17f, 0.175f, 0.21f, 0.98f);
           if (shoulders) {
             const float g = 16.0f;
-            padGlyph("LB", caja.x + (ends - padGlyph("LB", 0.0f, 0.0f, g, false)) * 0.5f, caja.y + hBox * 0.5f, g);
-            padGlyph("RB", caja.x + caja.w - ends + (ends - padGlyph("RB", 0.0f, 0.0f, g, false)) * 0.5f, caja.y + hBox * 0.5f, g);
+            padGlyph(padGuideButton(pad::LB), caja.x + (ends - padGlyph(padGuideButton(pad::LB), 0.0f, 0.0f, g, false)) * 0.5f, caja.y + hBox * 0.5f, g);
+            padGlyph(padGuideButton(pad::RB), caja.x + caja.w - ends + (ends - padGlyph(padGuideButton(pad::RB), 0.0f, 0.0f, g, false)) * 0.5f, caja.y + hBox * 0.5f, g);
           }
           if (it.elegido >= 0 && (size_t)it.elegido < it.opciones.size()) {
             const Rect o{caja.x + ends + anima(clv(13, kf), (float)it.elegido * w, 0.060f, 240.0f), caja.y + 3.0f, w, hBox - 6.0f};
-            mask9(o, 0, R(5.0f), Hud::canal(pal_.suave, 0), Hud::canal(pal_.suave, 1), Hud::canal(pal_.suave, 2), 1.0f);
-            if (!chips) mask9({o.x + 12.0f, o.y + o.h - 3.0f, o.w - 24.0f, 2.0f}, 0, 1.0f, accent[0], accent[1], accent[2], 0.95f);
+            if (desktopControls) desktopField(o, 8, 0, true);
+            else mask9(o, 0, R(5.0f), Hud::canal(pal_.suave, 0), Hud::canal(pal_.suave, 1), Hud::canal(pal_.suave, 2), 1.0f);
+            if (!chips && !desktopControls) mask9({o.x + 12.0f, o.y + o.h - 3.0f, o.w - 24.0f, 2.0f}, 0, 1.0f, accent[0], accent[1], accent[2], 0.95f);
           }
           for (size_t k = 0; k < it.opciones.size(); k++) {
             const Rect o{caja.x + ends + (float)k * w, caja.y + 3.0f, w, hBox - 6.0f};
             z.subs.push_back(o);
             const bool puesta = (int)k == it.elegido, grey = k < it.estadosOpc.size() && it.estadosOpc[k] == 2, ho = dentro && !grey && o.inside(mx_, my_);
             const float ro = realce(clv(15, kf, k), ho && !puesta), rp = anima(clv(16, kf, k), puesta ? 1.0f : 0.0f, 0.060f);
-            if (ro > 0.004f) mask9(o, 0, R(5.0f), 1.0f, 1.0f, 1.0f, 0.08f * ro);
+            if (ro > 0.004f) mask9(o, 0, desktopControls ? 8.0f : R(5.0f), 1.0f, 1.0f, 1.0f, 0.08f * ro);
             const float lit = grey ? 0.30f : 0.66f + 0.34f * std::max(ro, rp), size = chips ? 13.0f : 14.5f;
             if (chips && k < it.badges.size() && !it.badges[k].empty()) {
               /* the tag and the name, together in the middle of their chip */
@@ -7337,12 +8266,14 @@ void Hud::dibujaPanel(int vw, int vh) {
         const float offRed[3] = {0.86f, 0.24f, 0.26f}, offRedLit[3] = {1.0f, 0.46f, 0.46f};
         float total = 6.0f;
         for (size_t k = 0; k < it.opciones.size(); k++) total += optionWidth(k);
-        const Rect caja{der - total, y + 10.0f, total, 34.0f};
+        const float inner = desktopControls ? kPushHeight - 6.0f : 28.0f;
+        const Rect caja{der - total, y + (desktopControls ? 11.0f : 10.0f), total, inner + 6.0f};
         textoCabe(it.rotulo, izq, y + 17.0f, 15.0f, caja.x - 14.0f - izq, ink[0], ink[1], ink[2], 1.0f);
         /* (3.0.44) one line under the choice saying what the chosen option does (the rest on hovering) */
         if (const std::string line = choiceLine(it); !line.empty())
           textoCabe(line, izq, y + 44.0f, 12.0f, der - izq, dim[0], dim[1], dim[2], 0.92f);
-        mask9(caja, 0, R(17.0f), 0.17f, 0.175f, 0.21f, 0.98f);
+        if (desktopControls) mask9(caja, 1, 10, hex(pal_.ventana, 0), hex(pal_.ventana, 1), hex(pal_.ventana, 2), .95f);
+        else mask9(caja, 0, R(17.0f), 0.17f, 0.175f, 0.21f, 0.98f);
         float ox = caja.x + 3.0f;
         /* (v1.18) the set one's background slides from the previous to the new one (and changes width on the way) */
         {
@@ -7353,24 +8284,25 @@ void Hud::dibujaPanel(int vw, int vh) {
             xx += w;
           }
           if (xe >= 0.0f) {
-            const Rect o{caja.x + anima(clv(13, kf), xe, 0.060f, 120.0f), caja.y + 3.0f, anima(clv(14, kf), we, 0.060f, 120.0f), 28.0f};
+            const Rect o{caja.x + anima(clv(13, kf), xe, 0.060f, 120.0f), caja.y + 3.0f, anima(clv(14, kf), we, 0.060f, 120.0f), inner};
             /* (v1.16) the set one, like vkDaedalus's: a lighter background and white letters, not the accent */
-            if (marco) mask9(o, 0, R(14.0f), Hud::canal(pal_.suave, 0), Hud::canal(pal_.suave, 1), Hud::canal(pal_.suave, 2), 1.0f);
+            if (desktopControls) desktopField(o, 8, 0, true);
+            else if (marco) mask9(o, 0, R(14.0f), Hud::canal(pal_.suave, 0), Hud::canal(pal_.suave, 1), Hud::canal(pal_.suave, 2), 1.0f);
             else mask9(o, 0, R(14.0f), accent[0], accent[1], accent[2], 0.98f);
             /* off: the power button's background turns red */
-            if (powerOn < 0.997f) mask9(o, 0, R(14.0f), offRed[0] * 0.55f, offRed[1] * 0.55f, offRed[2] * 0.55f, 1.0f - powerOn);
+            if (powerOn < 0.997f) mask9(o, 0, desktopControls ? 8.0f : R(14.0f), offRed[0] * 0.55f, offRed[1] * 0.55f, offRed[2] * 0.55f, 1.0f - powerOn);
           }
         }
         for (size_t k = 0; k < it.opciones.size(); k++) {
           const float w = optionWidth(k);
-          const Rect o{ox, caja.y + 3.0f, w, 28.0f};
+          const Rect o{ox, caja.y + 3.0f, w, inner};
           z.subs.push_back(o);
           const bool puesta = (int)k == litIndex && !(it.power && k == 0), grey = k < it.estadosOpc.size() && it.estadosOpc[k] == 2, ho = dentro && !grey && o.inside(mx_, my_);
           const float ro = realce(clv(15, kf, k), ho && !puesta), rp = anima(clv(16, kf, k), puesta ? 1.0f : 0.0f, 0.060f);
-          if (ro > 0.004f) mask9(o, 0, R(14.0f), 1.0f, 1.0f, 1.0f, 0.10f * ro);
+          if (ro > 0.004f) mask9(o, 0, desktopControls ? 8.0f : R(14.0f), 1.0f, 1.0f, 1.0f, 0.10f * ro);
           const bool sobreAc = puesta && !marco;
           if (it.cursores) {   /* its picture: the desktop's white arrow, the hub's in the mode's colour, the controller's round one */
-            const Rect p{o.x + 12.0f, o.y + 4.0f, 20.0f, 20.0f};
+            const Rect p{o.x + 12.0f, o.y + (inner - 20.0f) * 0.5f, 20.0f, 20.0f};
             const float lit = 0.75f + 0.25f * std::max(ro, rp);
             if (k == 2) {
               mask9({p.x + 1.0f, p.y + 1.0f, 18.0f, 18.0f}, 0, 9.0f, 0.0f, 0.0f, 0.0f, 0.45f * lit);
@@ -7391,15 +8323,16 @@ void Hud::dibujaPanel(int vw, int vh) {
           if (it.power && k == 0) {   /* the power icon: red while off, the hub's accent while on */
             float c[3];
             for (int i = 0; i < 3; i++) c[i] = mezcla(offRedLit[i], accent[i], powerOn);
-            icono({o.x + (o.w - 18.0f) * 0.5f, o.y + 5.0f, 18.0f, 18.0f}, icoEncender_, c[0], c[1], c[2], grey ? 0.35f : 0.88f + 0.12f * ro);
+            icono({o.x + (o.w - 18.0f) * 0.5f, o.y + (inner - 18.0f) * 0.5f, 18.0f, 18.0f}, icoEncender_, c[0], c[1], c[2], grey ? 0.35f : 0.88f + 0.12f * ro);
             ox += w;
             continue;
           }
           /* off, the multiplier kept says so, a little brighter than the others */
           const float kept = it.power && !it.valor && (int)k == it.elegido && !grey ? 0.12f : 0.0f;
-          if (kept > 0.0f) mask9(o, 0, R(14.0f), 1.0f, 1.0f, 1.0f, 0.06f);
-          text(it.opciones[k], o.x + pic + (o.w - pic) * 0.5f, o.y + 5.5f, 13.5f, sobreAc ? tinta[0] : ink[0], sobreAc ? tinta[1] : ink[1],
-               sobreAc ? tinta[2] : ink[2], grey ? 0.30f : 0.70f + kept + 0.30f * std::max(ro, rp), true);
+          const bool readout = it.power && it.elegido < 0 && it.opciones.size() == 4 && k == 2;
+          if (kept > 0.0f) mask9(o, 0, desktopControls ? 8.0f : R(14.0f), 1.0f, 1.0f, 1.0f, 0.06f);
+          text(it.opciones[k], o.x + pic + (o.w - pic) * 0.5f, o.y + (inner - 17.0f) * 0.5f, 13.5f, sobreAc ? tinta[0] : ink[0], sobreAc ? tinta[1] : ink[1],
+               sobreAc ? tinta[2] : ink[2], readout ? 1.0f : grey ? 0.30f : 0.70f + kept + 0.30f * std::max(ro, rp), true);
           ox += w;
         }
         break;
@@ -7408,35 +8341,41 @@ void Hud::dibujaPanel(int vw, int vh) {
         /* (v1.15) the field: the label on the left and the box on the right. While typing, the accent's border and the
            cursor's line; what does not fit is scrolled so that the cursor is seen */
         /* the fields, in a column: the label has its third (and shrinks if it does not fit) */
-        const float wRot = (der - izq) * 0.30f;
-        textoCabe(it.rotulo, izq, y + (h - 20.0f) * 0.5f, 15.0f, wRot, ink[0], ink[1], ink[2], 1.0f);
-        const float cx0 = izq + wRot + 14.0f;
-        const Rect caja{cx0, y + (h - 32.0f) * 0.5f, der - cx0, 32.0f};
+        const float wRot = st_.unifiedGames ? -14.f : (der - izq) * 0.30f;
+        if (wRot > 0) textoCabe(it.rotulo, izq, y + (h - 20.0f) * 0.5f, 15.0f, wRot, ink[0], ink[1], ink[2], 1.0f);
+        const float cx0 = st_.unifiedGames ? z.caja.x+1 : izq + wRot + 14.0f;
+        const Rect caja = st_.unifiedGames ? Rect{cx0,y+4,z.caja.w-2,h-8} :
+                          Rect{cx0, y + (h - 32.0f) * 0.5f, der - cx0, 32.0f};
         z.subs.push_back(caja);
         const bool editando = it.cursor >= 0, hcaja = dentro && caja.inside(mx_, my_);
-        if (editando) mask9(caja, 0, R(9.0f), accent[0], accent[1], accent[2], 1.0f);
-        else mask9(caja, 0, R(9.0f), 0.42f, 0.43f, 0.50f, hcaja ? 0.95f : 0.55f);
-        mask9({caja.x + 1.5f, caja.y + 1.5f, caja.w - 3.0f, caja.h - 3.0f}, 0, R(8.0f), 0.10f, 0.105f, 0.13f, 1.0f);
-        const float tam = 13.5f, tx0 = caja.x + 10.0f, util = caja.w - 20.0f, ty = caja.y + 7.5f;
+        if (desktopControls) desktopField(caja, kPushRadius, editando ? 1.0f : hcaja ? .55f : 0.0f);
+        else {
+          if (editando) mask9(caja, 0, R(9.0f), accent[0], accent[1], accent[2], 1.0f);
+          else mask9(caja, 0, R(9.0f), 0.42f, 0.43f, 0.50f, hcaja ? 0.95f : 0.55f);
+          mask9({caja.x + 1.5f, caja.y + 1.5f, caja.w - 3.0f, caja.h - 3.0f}, 0, R(8.0f), 0.10f, 0.105f, 0.13f, 1.0f);
+        }
+        Rect input = caja;
+        if (st_.unifiedGames) {
+          const float cx = caja.x+17, cy = caja.y+caja.h*.5f-1;
+          mask9({cx-7,cy-7,13,13},0,6.5f,panelLight[0],panelLight[1],panelLight[2],1);
+          mask9({cx-5,cy-5,9,9},0,4.5f,hex(pal_.ventana,0),hex(pal_.ventana,1),hex(pal_.ventana,2),1);
+          for (int k=4;k<10;++k) solid(cx+k,cy+k,2,2,panelLight[0],panelLight[1],panelLight[2],1);
+          input.x += 24;
+          input.w -= 24;
+          if (!it.valorTexto.empty()) {
+            input.w -= 31;
+            clearSearch_ = {caja.x+caja.w-33,caja.y,33,caja.h};
+            icono({clearSearch_.x+10,cy-6,14,14},icoCerrar_,1,1,1,clearSearch_.inside(mx_,my_) ? 1 : .68f);
+          }
+        }
+        const float tam = st_.unifiedGames ? 15.f : 13.5f, tx0 = input.x + 10.0f, util = input.w - 20.0f, ty = input.y + 7.5f;
         const std::string &t = it.valorTexto;
         if (t.empty() && !editando) {
           textoCabe(it.nota, tx0, ty, tam, util, dim[0], dim[1], dim[2], 0.50f);
         } else if (!editando) {
           textoCabe(t, tx0, ty, tam, util, ink[0], ink[1], ink[2], 0.95f);
         } else {
-          const size_t cur = std::min((size_t)it.cursor, t.size());
-          const float hasta = textWidth(t.substr(0, cur), tam);
-          const float corre = hasta > util - 4.0f ? hasta - (util - 4.0f) : 0.0f;
-          if (it.seleccion && !t.empty())
-            mask9({tx0 - 3.0f, caja.y + 6.0f, std::min(textWidth(t, tam), util) + 6.0f, 20.0f}, 0, R(4.0f), accent[0], accent[1],
-                  accent[2], 0.50f);
-          const Rect antes = recorte_;
-          const float x0 = std::max(antes.x, caja.x + 5.0f), x1 = std::min(antes.x + antes.w, caja.x + caja.w - 5.0f);
-          const float y0 = std::max(antes.y, caja.y), y1 = std::min(antes.y + antes.h, caja.y + caja.h);
-          recorte_ = {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
-          text(t, tx0 - corre, ty, tam, ink[0], ink[1], ink[2], 0.97f);
-          solid(tx0 - corre + hasta, caja.y + 7.0f, 1.5f, 18.0f, ink[0], ink[1], ink[2], 0.95f);
-          recorte_ = antes;
+          drawEditingText(it, input, tam, accent, ink);
         }
         break;
       }
@@ -7464,9 +8403,10 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
       case ItemPanel::Deslizador: {
         /* (3.0.22) the value's room is as wide as its text: «100 % · ahorra 22 %» ran over the track's end with a fixed 70 */
-        const float cy = y + h * 0.5f, valueRoom = std::max(70.0f, std::ceil(textWidth(it.valorTexto, 13.5f)) + 16.0f), labelGap = 18.0f;
+        const float cy = y + h * 0.5f, labelGap = 18.0f;
+        const float valueRoom = std::max(70.0f, std::ceil(textWidth(it.valorTexto, 13.5f)) + (desktopControls ? 28.0f : 16.0f));
         float anchoPista = 220.0f;
-        if (st_.neuralPassEditor || (st_.vistaFondos && st_.pestana == 6)) {
+        if (desktopControls || st_.neuralPassEditor || (st_.vistaFondos && st_.pestana == 6)) {
           const float labelRoom = std::ceil(textWidth(it.rotulo, 15.0f));
           const float resetRoom = it.fracDefecto >= 0.0f ? 45.0f : 0.0f;
           anchoPista = std::clamp(der - izq - valueRoom - labelGap - resetRoom - labelRoom, 56.0f, anchoPista);
@@ -7484,20 +8424,26 @@ void Hud::dibujaPanel(int vw, int vh) {
         }
         textoCabe(it.rotulo, izq, yr, 15.0f, izqControl - labelGap - izq, ink[0], ink[1], ink[2], 1.0f);
         if (!it.nota.empty())
-          textoCabe(it.nota, izq, y + 34.0f, 11.5f, izqControl - labelGap - izq, dim[0], dim[1], dim[2], 0.85f);
+          textoCabe(it.nota, izq, y + 34.0f, desktopControls ? 12.5f : 11.5f, izqControl - labelGap - izq, dim[0], dim[1], dim[2], 0.85f);
         const float f = std::max(0.0f, std::min(1.0f, it.frac));
         /* (v1.18) while dragging it, the knob goes with the mouse; if the value changes in another way (the go-back arrow,
            a key), it slides to it. With the mouse on the row or grabbed, it grows a little */
         const bool agarrada = (int)i == st_.arrastrando;
         const float fv = anima(clv(17, kf), f, agarrada ? 0.001f : 0.060f), kx = z.pista.x + fv * anchoPista;
         const float rk = (marco ? 7.0f : 9.0f) + 1.5f * realce(clv(18, kf), agarrada || (hov && st_.arrastrando < 0));
+        if (desktopControls) {
+          mask9({kx - rk - 4, cy - rk - 4, 2 * rk + 8, 2 * rk + 8}, 0, rk + 4, accent[0], accent[1], accent[2], agarrada || hov ? .32f : .14f);
+          mask9({der - valueRoom + 14, cy - 13, valueRoom - 14, 26}, 1, 8, accent[0], accent[1], accent[2], .14f);
+        }
         mask9(z.pista, 0, R(2.0f), 0.30f, 0.31f, 0.36f, 0.98f);
         mask9({z.pista.x, z.pista.y, kx - z.pista.x, 4.0f}, 0, R(2.0f), accent[0], accent[1], accent[2], 1.0f);
         /* the knob, round in vkDaedalus too (of 14) */
         mask9({kx - rk, cy - rk, 2.0f * rk, 2.0f * rk}, 0, rk, 0.97f, 0.97f, 0.99f, 1.0f);
         /* (v1.16, PR #1) while it is being dragged, the value of where the knob is; if not, the stored one as it is */
         const std::string valor = it.textoFraccion && (int)i == st_.arrastrando ? it.textoFraccion(f) : it.valorTexto;
-        text(valor, der - textWidth(valor, 13.5f), cy - 9.0f, 13.5f, ink[0], ink[1], ink[2], 0.95f);
+        if (desktopControls)
+          textoCabe(valor, der - (valueRoom - 14) / 2, cy - 9, 13.5f, valueRoom - 16, panelLight[0], panelLight[1], panelLight[2], 1, true);
+        else text(valor, der - textWidth(valor, 13.5f), cy - 9.0f, 13.5f, ink[0], ink[1], ink[2], 0.95f);
         break;
       }
       case ItemPanel::Fila: {
@@ -7514,6 +8460,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         break;
       }
       case ItemPanel::Juego: {
+        if (st_.unifiedGames) {
+#include "desktop_home_hud.inc"
+          if (i == 0 && shelfShown()) {
+#include "desktop_shelf_hud.inc"
+          }
+          break;
+        }
         /* a card: the cover (or, if Steam does not have it, a coloured tile with the initial), the name below and to its
            right the little 3D / 2D pill. The card is clicked and it starts; the little pill changes whether that game goes
            into 3D by itself. */
@@ -7569,6 +8522,15 @@ void Hud::dibujaPanel(int vw, int vh) {
         for (int k = 0; k < 3; k++) carta.filoColor[k] = conChip ? mezcla(rojo2d[k], own ? it.glow[k] : accent[k], pb) : own ? it.glow[k] : accent[k];
         carta.brilloX = 0.5f + 0.5f * tx, carta.brilloY = 0.5f + 0.5f * ty, carta.brillo = 0.17f * rc * incl;
         if (it.img && it.imgW > 0 && it.imgH > 0) {
+          if (desktopStyle) {
+            carta.radio = 10;
+            // One diagonal reflection per hover. Reversing the pointer
+            // continues from the current phase without an idle repaint loop.
+            if (animar_ && incl > 0 && !it.notInstalled && !it.gris) {
+              const float pass = anima(clv(421, kf), hov ? 1.f : 0.f, .24f, 1.f, 0.f);
+              if (pass > 0 && pass < 1) carta.sheen = {-.24f + 1.63f * pass, .21f * rc * incl};
+            }
+          }
           /* (v1.16) with the interface rising, the cover rises with it */
           carta.px = it.img->data(), carta.w = it.imgW, carta.h = it.imgH;
           imagenes_.push_back(carta);
@@ -7637,18 +8599,22 @@ void Hud::dibujaPanel(int vw, int vh) {
         z.subs.push_back(conChip ? chip : Rect{-1e6f, -1e6f, 0.0f, 0.0f});   /* it is still sub 1, even if it is not seen */
         std::string nombre = it.rotulo;
         const float cabeN = cara.w - (conChip ? 66.0f : 6.0f);
-        if (textWidth(nombre, 13.0f) > cabeN) {
+        const auto previousFace = fuente_;
+        if (desktopStyle && hayBarlow_) fuente_ = 2;
+        const float titleSize = desktopStyle && cabeN >= 96 ? 15.0f : 13.0f;
+        if (textWidth(nombre, titleSize) > cabeN) {
           std::string corto;
           size_t k = 0;
           while (k < nombre.size()) {
             const size_t antes = k;
             nextCp(nombre, k);
-            if (textWidth(corto + nombre.substr(antes, k - antes) + "..", 13.0f) > cabeN) break;
+            if (textWidth(corto + nombre.substr(antes, k - antes) + "..", titleSize) > cabeN) break;
             corto += nombre.substr(antes, k - antes);
           }
           nombre = corto + "..";
         }
-        text(nombre, cara.x + 2.0f, cara.y + cara.h + 13.0f, 13.0f, ink[0], ink[1], ink[2], (0.90f + 0.10f * rc) * tenue);
+        text(nombre, cara.x + 2.0f, cara.y + cara.h + 13.0f, titleSize, ink[0], ink[1], ink[2], (0.90f + 0.10f * rc) * tenue);
+        fuente_ = previousFace;
         if (conChip) {
         const bool hc2 = dentro && chip.inside(mx_, my_) && !it.gris;
         /* (v1.18) the knob slides from one side to the other and the background goes from one colour to the other with it:
@@ -7729,6 +8695,21 @@ void Hud::dibujaPanel(int vw, int vh) {
     }
   }
   alfaGlobal_ = alfaFilas;
+  // The D-pad moves between complete effects. Highlight the source and put the
+  // insertion line on the near edge of the destination, even with a long expanded group.
+  if (st_.padOrder.effect >= 0 && (size_t)st_.padOrder.effect < st_.items.size()) {
+    const int source = st_.padOrder.effect;
+    int slot = 0;
+    for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); ++i) {
+      if (!st_.items[i].arrastrable) continue;
+      const Rect &r = zonas_[i].caja;
+      if (r.w > 0.0f && (int)i == source) mask9(r, 1, 6.0f, accent[0], accent[1], accent[2], 0.20f);
+      if (slot++ == st_.padOrder.slot && r.w > 0.0f && (int)i != source) {
+        const float y = r.y + ((int)i > source ? r.h : 0.0f);
+        mask9({r.x + 5.0f, y - 1.5f, r.w - 10.0f, 3.0f}, 0, 1.5f, accent[0], accent[1], accent[2], 1.0f);
+      }
+    }
+  }
   /* (v1.18) while an effect is dragged by its handle: its block (the header and its settings) in the accent and a line
      where it would fall */
   if (st_.moviendoFila >= 0 && (size_t)st_.moviendoFila < st_.items.size()) {
@@ -7802,7 +8783,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 4 && it.ayudas.size() > 3 && z.subs[4].inside(mx_, my_))
         ayudaRaton = it.ayudas[3];   /* (v1.75) the star's */
       if (it.tipo == ItemPanel::Juego && z.subs.size() > 5 && it.viewerEffects && z.subs[5].inside(mx_, my_))
-        ayudaRaton = std::string(idioma::tr(it.viewerEffects() ? "Efectos solo en el visor · activado" : "Efectos solo en el visor · apagado")) +
+        ayudaRaton = std::string(idioma::tr(it.viewerEffects() ? "Escudo anticheat · Solo visor" : "Escudo anticheat · Desactivado")) +
                      " · " + idioma::tr("Se aplica al volver a abrir el juego");
       /* (v1.16, PR #1) a slider's arrow: which value it goes back to */
       if (it.tipo == ItemPanel::Deslizador && it.textoFraccion && it.fracDefecto >= 0.0f && !z.subs.empty() && z.subs[0].inside(mx_, my_))
@@ -7813,15 +8794,17 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* the bar on the right, only if there is more list than box. (v1.61, Noa3's PR #5) The thumb goes where the list really is
      (`st_.corrida`), not where the animation is: held with the mouse it has to follow the cursor and not lag behind. The area it is
      taken by is wider than the thumb, so that it is easy to take, and a click on the track takes the list there */
-  if (tope > 0.0f && !marco) {   /* (v1.76) only the earlier floating panel: the rest scroll with the mouse near their edges (edgeSpeed) and the wheel */
+  if (tope > 0.0f && (!marco || st_.unifiedGames)) {
     const float largo = std::max(30.0f, panelCuerpo_.h * panelCuerpo_.h / contenidoAlto_);
     const float der = panelCuerpo_.x + panelCuerpo_.w;
     const float corrV = std::max(0.0f, std::min(tope, st_.corrida));
     const float sy = panelCuerpo_.y + (panelCuerpo_.h - largo) * (corrV / tope);
-    panelScrollPulgar_ = {der - 9.0f, sy, 6.0f, largo};
-    panelScrollCaja_ = {der - 16.0f, panelCuerpo_.y, 16.0f, panelCuerpo_.h};
+    // In the desktop library the bar keeps to the index's side, in the grid's own margin.
+    const bool barLeft = marco && st_.unifiedGames && gutterLeft_;
+    panelScrollPulgar_ = {barLeft ? panelCuerpo_.x + 3.0f : der - 9.0f, sy, 6.0f, largo};
+    panelScrollCaja_ = {barLeft ? panelCuerpo_.x : der - 16.0f, panelCuerpo_.y, 16.0f, panelCuerpo_.h};
     panelScrollTope_ = tope;
-    mask9(panelScrollPulgar_, 0, 3.0f, 1.0f, 1.0f, 1.0f, 0.30f);
+    mask9(panelScrollPulgar_, 0, 3.0f, 1.0f, 1.0f, 1.0f, 0.30f * (marco && st_.unifiedGames ? gutterFade_ : 1.0f));
   }
   /* (v1.74) the strip of letters, outside the section's edge: the one the list is at in the accent, and around the mouse a wave that
      takes them out and enlarges them, as in the Niagara launcher. On pressing or dragging, the list goes to that letter. (v1.77) On the side
@@ -7836,16 +8819,17 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool inGutter = gutter_.w > 0.0f && !gamesHalf_.on;   /* (3.1) in the card's own gutter */
     const bool onLeft = gamesHalf_.on ? fixedLeft : inGutter ? gutter_.x + 0.5f * gutter_.w < panelCuerpo_.x + 0.5f * panelCuerpo_.w : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
     const float toRight = gamesHalf_.on || inGutter ? (onLeft ? 0.0f : 1.0f) : anima(clv(74), onLeft ? 0.0f : 1.0f, 0.070f);
-    const int n = (int)letters_.size();
+    const int n = categoryPage ? 0 : (int)letters_.size();   // a page has its strip in the title
     const bool index = settingsIndex();   /* (3.0.56) Ajustes' sections: icons, further apart than letters */
     const float most = index ? settingsindex::kStep : games::kStep;
     const float step = games::stripStep(n, panelCuerpo_.h, most), y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h, most) - 0.5f * step;
     int here = 0;
     for (int k = 0; k < n; k++)
-      if (letters_[(size_t)k].y <= corr + 40.0f) here = k;
+      if (letters_[(size_t)k].y <= corr + 40.0f && (!st_.unifiedGames || k == 0 ||
+          letters_[(size_t)k].y != letters_[(size_t)k-1].y)) here = k;
     /* (3.0.56) Ajustes' index: the section in focus (settingsAt_, worked out before the rows), its icon in the accent going to the next one
        as its rows come into focus */
-    if (index) {
+    if (index && n > 0) {
       here = std::max(0, std::min(n - 1, settingsindex::here(settingsAt_)));
       st_.settingsHere = letters_[(size_t)here].text;
     }
@@ -7862,7 +8846,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       /* (3.1) in the gutter: its middle, and the wave that enlarges them under the mouse goes towards the list, never out of the card */
       const float x = inGutter ? gutter_.x + 0.5f * gutter_.w : left ? panelCuerpo_.x - 34.0f : panelCuerpo_.x + panelCuerpo_.w + 34.0f;
       const float out = inGutter ? (left ? 14.0f : -14.0f) : left ? -34.0f : 34.0f;
-      if (inGutter && live && (n > 0 || withEdge)) {   /* the gutter's ground: a little darker than the card, rounded, a soft shadow inside */
+      if (inGutter && live && !st_.unifiedGames && (n > 0 || (withEdge && !settingsHome && !categoryPage && !(desktopControls && st_.pestana == 2)))) {   /* the gutter's ground: a little darker than the card, rounded, a soft shadow inside */
         mask9(gutter_, 1, 10.0f, 0.0f, 0.0f, 0.0f, 0.20f * seen);
         mask9({gutter_.x + 1.0f, gutter_.y + 1.0f, gutter_.w - 2.0f, 6.0f}, 0, 3.0f, 0.0f, 0.0f, 0.0f, 0.16f * seen);
         mask9({left ? gutter_.x + 1.0f : gutter_.x + gutter_.w - 4.0f, gutter_.y + 6.0f, 3.0f, gutter_.h - 12.0f}, 0, 1.5f, 0.0f, 0.0f, 0.0f, 0.10f * seen);
@@ -7870,7 +8854,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       if (n > 0) {
         const Rect box = inGutter ? Rect{left ? gutter_.x : gutter_.x - 40.0f, y0 - 8.0f, gutter_.w + 40.0f, step * (float)n + 16.0f}
                                   : Rect{left ? x - 66.0f : x - 20.0f, y0 - 8.0f, 86.0f, step * (float)n + 16.0f};
-        if (live) lettersBox_ = box;
+        if (live) lettersBox_ = st_.unifiedGames ? Rect{gutter_.x,box.y,gutter_.w,box.h} : box;
         const float w = anima(clv(75, left ? 2 : 1), live && box.inside(mx_, my_) ? 1.0f : 0.0f, 0.070f), fit = std::min(1.0f, step / 17.0f);
         if (carousel && live) {
           const float yl = anima(clv(78), panelCuerpo_.y + games::stripY(here, n, panelCuerpo_.h), 0.060f, 400.0f), d = 34.0f * std::max(0.8f, fit);
@@ -7880,8 +8864,13 @@ void Hud::dibujaPanel(int vw, int vh) {
         for (int k = 0; k < n; k++) {
           const float y = panelCuerpo_.y + games::stripY(k, n, panelCuerpo_.h, most), near = w * games::wave(y - my_);
           const float lit = index ? settingsindex::weight(settingsAt_, k) : k == here ? 1.0f : 0.0f;
-          const float size = (index ? 16.0f + 6.0f * lit + 6.0f * near : carousel ? (lit > 0.0f ? 22.0f : 14.0f) : 13.0f + 13.0f * near) * fit;
-          const float alpha = seen * std::min(1.0f, index ? 0.60f + 0.40f * lit + 0.40f * near : carousel ? 0.62f + 0.38f * lit : 0.42f + 0.50f * lit + 0.58f * near);
+          const bool library = desktopStyle && !index && !carousel;
+          const float size = (index ? 16.0f + 6.0f * lit + 6.0f * near : carousel ? (lit > 0.0f ? 22.0f : 14.0f)
+                              : library ? 15.0f + 3.0f * lit + 8.0f * near : 13.0f + 13.0f * near) * fit;
+          const float alpha = seen * std::min(1.0f, index ? 0.60f + 0.40f * lit + 0.40f * near : carousel ? 0.62f + 0.38f * lit
+                                             : (library ? .72f : .42f) + .50f * lit + .58f * near);
+          if (library && lit > 0)
+            panelGlow({x + out * near - 18, y - step / 2, 36, step}, .32f * seen);
           /* (3.0.56) the section under the pointer says its whole name */
           if (index && live && box.inside(mx_, my_) && games::stripAt(my_ - panelCuerpo_.y, n, panelCuerpo_.h, most) == k) ayudaRaton = letters_[(size_t)k].name;
           /* (1.98) on the carousel's light, white. (3.0.56) Ajustes' index: the section in focus in the accent, as Juegos' letter is, crossing
@@ -7924,9 +8913,8 @@ void Hud::dibujaPanel(int vw, int vh) {
     const float right = pieCaja.x + pieCaja.w;
     pieCaja.x = edgeBox_.x + edgeBox_.w + 8.0f - 28.0f, pieCaja.w = right - pieCaja.x;
   }
-  const bool shaderHub = st_.sin3D || st_.pastilla2D;
   constexpr std::string_view versionPrefix = "SpatialHub ";
-  const std::string shaderVersion = shaderHub && st_.version.compare(0, versionPrefix.size(), versionPrefix) == 0
+  const std::string shaderVersion = st_.version.compare(0, versionPrefix.size(), versionPrefix) == 0
       ? std::string(st_.productName()) + " " + st_.version.substr(versionPrefix.size()) : std::string{};
   const std::string &version = shaderVersion.empty() ? st_.version : shaderVersion;
   const float versionWidth = textWidth(version, 12.0f);
@@ -8191,8 +9179,9 @@ void Hud::dibujaPanel(int vw, int vh) {
     /* (v1.18) the list drops down: it goes down six points and becomes opaque */
     const float aL = anima(clv(50, (uint64_t)st_.desplegado), 1.0f, 0.055f, 1.0f, 0.0f), alfaL = alfaGlobal_, despL = desplazY_;
     alfaGlobal_ *= aL, desplazY_ -= (1.0f - aL) * 6.0f;
-    mask9(lista, 1, 8.0f, Hud::canal(pal_.filo, 0), Hud::canal(pal_.filo, 1), Hud::canal(pal_.filo, 2), 1.0f);
-    mask9({lista.x + 1.0f, lista.y + 1.0f, lista.w - 2.0f, lista.h - 2.0f}, 1, 7.0f, Hud::canal(pal_.tarjeta, 0),
+    if (desktopControls) mask9({lista.x - 3, lista.y - 2, lista.w + 6, lista.h + 7}, 1, 15, 0, 0, 0, .26f);
+    mask9(lista, 1, desktopControls ? 12.0f : 8.0f, Hud::canal(pal_.filo, 0), Hud::canal(pal_.filo, 1), Hud::canal(pal_.filo, 2), 1.0f);
+    mask9({lista.x + 1.0f, lista.y + 1.0f, lista.w - 2.0f, lista.h - 2.0f}, 1, desktopControls ? 11.0f : 7.0f, Hud::canal(pal_.tarjeta, 0),
           Hud::canal(pal_.tarjeta, 1), Hud::canal(pal_.tarjeta, 2), 0.99f);
     const Rect savedClip = recorte_;
     const bool wasClipped = hayRecorte_;
@@ -8212,7 +9201,9 @@ void Hud::dibujaPanel(int vw, int vh) {
       panelDespOpc_.push_back(hitBox);
       const int est = k < it.estadosOpc.size() ? it.estadosOpc[k] : 0;
       const bool ho = hitBox.h > 0.0f && hitBox.inside(mx_, my_) && est != 2 && (!videoOptions || !st_.pad);
-      if (ho) mask9(o, 0, R(6.0f), Hud::canal(pal_.controlHov, 0), Hud::canal(pal_.controlHov, 1), Hud::canal(pal_.controlHov, 2), 1.0f);
+      if (desktopControls && (int)k == it.elegido && est != 2)
+        mask9(o, 1, 8, accent[0], accent[1], accent[2], ho ? .23f : .14f);
+      else if (ho) mask9(o, 0, desktopControls ? 8.0f : R(6.0f), Hud::canal(pal_.controlHov, 0), Hud::canal(pal_.controlHov, 1), Hud::canal(pal_.controlHov, 2), 1.0f);
       if (ho) listHover = (int)k;
       /* (2.6.17) the first of a group: a line over it (not over the list's first one) and the group's name */
       const bool captioned = videoOptions && k < it.captions.size() && !it.captions[k].empty();
@@ -8365,7 +9356,9 @@ void Hud::dibujaPanel(int vw, int vh) {
     const std::string r = idioma::tr(pinPestanaHov_ == st_.pestanaInicio ? "Esta pestaña se abre de entrada" : "Abrir esta pestaña de entrada");
     const Rect &pin = panelPinPestana_[(size_t)pinPestanaHov_];
     const float w = textWidth(r, 12.5f) + 24.0f;
-    const Rect rr{pin.x + pin.w - w, pin.y + pin.h + 6.0f, w, 30.0f};
+    const float tx = std::clamp(pin.x + pin.w - w, 4.0f, std::max(4.0f, float(vw) - w - 4.0f));
+    const float ty = pin.y + pin.h + 40.0f < vh ? pin.y + pin.h + 6.0f : pin.y - 36.0f;
+    const Rect rr{tx, ty, w, 30.0f};
     mask9(rr, 0, 10.0f, 0.0f, 0.0f, 0.0f, 0.90f);
     text(r, rr.x + 12.0f, rr.y + 8.0f, 12.5f, ink[0], ink[1], ink[2], 0.95f);
   }
@@ -8476,6 +9469,8 @@ void Hud::dibujaPanel(int vw, int vh) {
         mask9({cx - 1.3f, cy - 1.3f, 2.6f, 2.6f}, 0, 1.3f, gripOn ? accent[0] : ink[0], gripOn ? accent[1] : ink[1], gripOn ? accent[2] : ink[2], gripOn ? 0.95f : 0.38f);
       }
   }
+#include "desktop_search.inc"
+#include "desktop_library_menu.inc"
   fuente_ = 0;   /* (v1.16) the rest (the pill, the card) with the usual letter, still and opaque */
   alfaGlobal_ = 1.0f;
   desplazY_ = 0.0f;
@@ -8520,14 +9515,15 @@ float Hud::agarreScroll(float mya) const {
 
 void Hud::arrastraScroll(float mya, float agarre) {
   if (panelScrollTope_ <= 0.0f || panelScrollPulgar_.h <= 0.0f) return;
-  const float viaje = panelCuerpo_.h - panelScrollPulgar_.h;
+  const float viaje = panelScrollCaja_.h - panelScrollPulgar_.h;
+  auto &offset = st_.corrida;
   if (viaje <= 0.0f) {
-    st_.corrida = 0.0f;
+    offset = 0.0f;
     return;
   }
-  const float y = mya / sc_ - agarre - panelCuerpo_.y;
+  const float y = mya / sc_ - agarre - panelScrollCaja_.y;
   const float t = std::max(0.0f, std::min(1.0f, y / viaje));
-  st_.corrida = t * panelScrollTope_;
+  offset = t * panelScrollTope_;
 }
 
 /* (v1.89) what the list in sight has of its own goes for what Juegos' half has, and back */
@@ -8568,6 +9564,7 @@ int Hud::tabAt(float mx, float my) const {
 }
 void Hud::grabTab(int i, float mx, float my) {
   if (i < 0 || (size_t)i >= panelPestanas_.size() || tabsSeen_.empty()) return;
+  if (i == panellayout::kDesktopHome) return;
   st_.movingTab = i;
   movingGrab_ = mx / sc_ - panelPestanas_[(size_t)i].x;
   movingGrabY_ = my / sc_ - panelPestanas_[(size_t)i].y;
@@ -8606,7 +9603,7 @@ void Hud::drawDragGhost() {
   }
 }
 bool Hud::carriable(const PadTarget &t) const {
-  if (!st_.panel || !st_.marco) return false;
+  if (st_.controllerLayout || !st_.panel || !st_.marco) return false;
   if (t.hit == HitPanelPestana) return tabBox(t.sub, nullptr, nullptr);
   if (t.hit != HitPanelItem || t.item < 0 || (size_t)t.item >= st_.items.size()) return false;
   const ItemPanel &it = st_.items[(size_t)t.item];
@@ -8715,6 +9712,10 @@ void Hud::toLetter(float my, float mx) {
   if (settingsIndex()) {   /* (3.0.56) Ajustes' index: the list follows the pointer from one section to the next, not only to each one */
     const int n = (int)letters_.size();
     const float place = games::stripPlace(my / sc_ - panelCuerpo_.y, n, panelCuerpo_.h, settingsindex::kStep);
+    if (!st_.categoryIndex.empty()) {
+      if (place >= 0) settingsFocus(std::clamp(int(std::round(place)),0,n-1));
+      return;
+    }
     std::vector<float> starts(letters_.size());
     for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
     if (place >= 0.0f) st_.corrida = std::min(most, settingsindex::scrollFor(starts, place, most, panelCuerpo_.h, contenidoAlto_));
@@ -8732,6 +9733,11 @@ bool Hud::settingsStep(int dir) {
   if (!settingsIndex()) return false;
   const int n = (int)letters_.size(), from = std::max(0, settingsindex::here(settingsAt_));
   const int to = (from + (dir > 0 ? 1 : -1) + n) % n;
+  if (!st_.categoryIndex.empty()) {
+    if (n < 2) return false;   // A category on its own tab: the bumpers walk the tabs.
+    settingsFocus(to);
+    return true;
+  }
   const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   std::vector<float> starts(letters_.size());
   for (size_t k = 0; k < letters_.size(); k++) starts[k] = letters_[k].y;
@@ -8744,6 +9750,10 @@ bool Hud::settingsStep(int dir) {
 /* (3.0.56) */
 void Hud::settingsFocus(int k) {
   if (!settingsIndex() || k < 0 || (size_t)k >= letters_.size()) return;
+  if (!st_.categoryIndex.empty()) {
+    st_.requestedCategory = letters_[k].text;
+    return;
+  }
   const float most = std::max(0.0f, contenidoAlto_ - panelCuerpo_.h);
   std::vector<float> starts(letters_.size());
   for (size_t j = 0; j < letters_.size(); j++) starts[j] = letters_[j].y;
@@ -8771,12 +9781,15 @@ int Hud::pageDock() const {
 }
 
 std::string Hud::backLabel() const {
+  if (st_.launcherBack) return idioma::tr("Atrás");
   if (st_.effectsFromViewer && st_.pestana == 5 && st_.pageFrom < 0)
     return idioma::tr(st_.videoEffects ? "Vídeo" : "Juego");
   if (!st_.backTo.empty()) return st_.backTo;
   if (st_.pestana == 3 && st_.reportPage) return idioma::tr("Ajustes");   /* (3.0.56) the report's page: back to where Ajustes was */
   /* (3.0.30) Ajustes' list: back to its tiles, by the title, wherever the list is */
-  if (st_.pestana == 3 && !st_.settingsSection.empty()) return idioma::tr("Categorías");
+  if (st_.pestana == 3 && !st_.settingsSection.empty()) return st_.categoryTab ? std::string() : std::string(idioma::tr("Categorías"));
+  // Gamepad off the tab row is one of Ajustes' categories: back to its tiles.
+  if (st_.pestana == panellayout::kGamepadTab) return st_.dashboardChild || tabInRow(st_.pestana) ? std::string() : std::string(idioma::tr("Categorías"));
   if (!isPage(st_.pestana)) return std::string();
   const int from = st_.pageFrom;
   /* (3.1) a page pinned as a tab, opened from its tab: no way back, it is a tab */
@@ -8809,6 +9822,52 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (sub) *sub = 0;
   if (frac) *frac = 0.0f;
   if (!st_.passiveNotice.empty()) return HitNone;
+  if (st_.panelKeyboard && (st_.panel || st_.padLauncher.visible)) {
+    const float mx = mxa / sc_, my = mya / sc_;
+    const float *close = st_.padKbHide;
+    if (Rect{close[0], close[1], close[2], close[3]}.inside(mx, my)) return HitPanelKey;
+    for (size_t i = 0; i < st_.padKeys.size(); ++i) {
+      const auto &k = st_.padKeys[i];
+      if (Rect{k.x, k.y, k.w, k.h}.inside(mx, my)) {
+        if (item) *item = (int)i;
+        return HitPanelKey;
+      }
+    }
+    if (item) *item = -2;   // Consume clicks on the backdrop without committing or discarding the draft.
+    return HitPanelKey;
+  }
+  if (st_.padLauncher.visible && st_.dashboard.acceptsPointer() && !st_.padLauncher.pulse) {
+    const auto &model = st_.dashboard;
+    const auto inside = [&](Rect r) { return r.inside(mxa / sc_, mya / sc_); };
+    for (const auto &key : consoleKeys_) {
+      if (inside(key.first) && (!model.confirming || key.second == pad::A || key.second == pad::B)) {
+        if (item) *item = key.second;
+        return HitConsoleKey;
+      }
+    }
+    if (!model.confirming && !model.picking()) {
+      for (int i = 0; i < model.pages(); ++i)
+        if (inside(consolePages_[i])) {
+          if (item) *item = i;
+          return HitConsolePage;
+        }
+      for (size_t i = 0; i < consoleLetters_.size(); ++i)
+        if (inside(consoleLetters_[i])) {
+          if (item) *item = int(i);
+          return HitConsoleLetter;
+        }
+      if (model.browsing() && model.focus < int(consoleTiles_.size()) && inside(consoleTiles_[model.focus])) {
+        if (item) *item = model.focus;
+        return HitConsoleTile;
+      }
+      for (size_t i = 0; i < consoleTiles_.size(); ++i)
+        if (inside(consoleTiles_[i])) {
+          if (item) *item = (int)i;
+          return HitConsoleTile;
+        }
+    }
+    return HitNone;
+  }
   if (!st_.panel) return hit(mxa, mya);
   const float mx = mxa / sc_, my = mya / sc_;
   /* (3.2.7) while the head calibration covers the screen only its way back is clickable: nothing of the panel behind */
@@ -8826,6 +9885,32 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
           return HitPickerRow;
         }
     return HitPickerBox;
+  }
+  if (st_.unifiedGames && !st_.library.modal()) {
+    if (clearSearch_.w > 0 && clearSearch_.inside(mx,my)) {
+      if (item) *item = 1;
+      if (sub) *sub = desktophome::ClearSearch;
+      return HitPanelItem;
+    }
+    if (st_.library.editing && searchBox_.w>0 && searchBox_.inside(mx,my)) {
+      for (const auto &result : searchResults_) if (result.second.inside(mx,my)) {
+        if (item) *item = result.first;
+        if (sub) *sub = desktophome::SearchPick;
+        return HitPanelItem;
+      }
+      return HitPanel;
+    }
+  }
+  if (st_.unifiedGames && st_.library.modal()) {
+    if (item) *item = st_.library.row;
+    for (const auto &target : libraryButtons_) {
+      if (!target.second.inside(mx,my)) continue;
+      if (sub) *sub = target.first;
+      return HitPanelItem;
+    }
+    if (libraryBox_.inside(mx,my)) return HitPanel;
+    if (sub) *sub = desktophome::Dismiss;
+    return HitPanelItem;
   }
   if (st_.full3dHint && full3dHintBox_.inside(mx, my)) return HitFull3dHint;   /* (2.2) the Full 3D hint's card, over the panel */
   /* (3.1) the window's edges and corners resize it: a band inside its border (the canvas ends a few points past it) */
@@ -8886,6 +9971,8 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       }
   /* (1.98) a store's icon next to Juegos' title (in the games' half too, which may be outside the card) */
   if (!st_.menuIdioma && st_.teselaMenu < 0 && st_.desplegado < 0)
+    if (panelStoreSync_.w>0 && panelStoreSync_.inside(mx,my)) return HitPanelStoreSync;
+  if (!st_.menuIdioma && st_.teselaMenu < 0 && st_.desplegado < 0)
     for (size_t k = 0; k < panelStores_.size(); k++)
       if (panelStores_[k].inside(mx, my)) {
         if (sub) *sub = (int)k;
@@ -8893,6 +9980,7 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       }
   if (st_.neuralPassEditor && passEditorBox_.inside(mx, my)) return rowsHit(mx, my, item, sub, frac);
   if (!panelCaja_.inside(mx, my)) return HitNone;
+  if (panelConsole_.w > 0 && panelConsole_.inside(mx, my)) return HitPanelConsole;
   if (panelCerrar_.inside(mx, my)) return HitPanelCerrar;
   if (st_.marco && panelVolver_.inside(mx, my)) return HitPanelVolver;   /* (v1.16) */
   if (st_.marco && panelBack_.w > 0.0f && panelBack_.inside(mx, my)) return HitPanelBack;   /* (v1.77) */
@@ -8926,9 +10014,9 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
       if (sub) *sub = (int)i;
       return HitPanelPinPestana;
     }
-  for (int j = 0; j < 2; j++)   /* (3.1) Fondos and Efectos out of the row: chips at its end */
+  for (size_t j = 0; j < std::size(titlePages_); j++)
     if (st_.marco && titlePages_[j].w > 0.0f && titlePages_[j].inside(mx, my)) {
-      const int i = j == 0 ? 5 : 6;
+      const int i = pinnedtabs::kQuickPages[j];
       if ((size_t)i < st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) return HitPanel;
       if (sub) *sub = i;
       return HitPanelPestana;
@@ -8982,10 +10070,28 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
   /* (v1.61) the bar on the right, before the rows: the area it is taken by is wider than the thumb and steps a little on the row's edge,
      but there is no button there */
   if (panelScrollCaja_.w > 0.0f && panelScrollCaja_.inside(mx, my)) return HitPanelScroll;
-  if (listRuns_) return HitPanel;   /* (v1.75, v1.76 in all the tabs) with the list moving under the mouse, nothing is clicked */
+  if (listRuns_ && !st_.unifiedGames) return HitPanel;
+  if (st_.unifiedGames && !listRuns_ && my >= panelCuerpo_.y + desktophome::toolbar(panelCuerpo_.w))
+    for (const auto &arrow : shelfArrows_)
+      if (arrow.second.inside(mx, my)) {
+        if (sub) *sub = arrow.first;
+        return HitShelfTurn;
+      }
+  // A jacket of the favourites' row stands for its cover in the grid.
+  if (st_.unifiedGames && !listRuns_ && my >= panelCuerpo_.y + desktophome::toolbar(panelCuerpo_.w))
+    for (const auto &jacket : shelfBoxes_)
+      if (jacket.second.inside(mx, my)) {
+        if (item) *item = jacket.first;
+        if (sub) *sub = 0;
+        return HitPanelItem;
+      }
   for (size_t i = 0; i < zonas_.size() && i < st_.items.size(); i++) {
     const ZonaItem &z = zonas_[i];
     if (z.caja.w <= 0.0f || !z.caja.inside(mx, my)) continue;
+    if (st_.unifiedGames && !desktophome::pinned(int(i)) &&
+        (listRuns_ || (my < panelCuerpo_.y + desktophome::toolbar(panelCuerpo_.w) &&
+                       !(i == 0 && desktophome::belowFeature(panelCuerpo_.w,panelCuerpo_.h))))) continue;
+
     if (i < rowFocus_.size() && rowFocus_[i] < 0.5f) {   /* (3.0.56) a faded section's row: first its section comes into focus */
       if (sub) *sub = rowSection_[i];
       return HitSettingsFaded;
@@ -9013,6 +10119,10 @@ Hud::Hit Hud::rowsHit(float mx, float my, int *item, int *sub, float *frac) cons
         return it.plegable ? HitPanelItem : HitPanel;
       case ItemPanel::Juego:
         if (it.gris) return HitPanel;   /* (v1.16) in grey, still */
+        if (st_.unifiedGames && i == 0 &&
+            !z.pista.inside(mx, my) && !z.agarre.inside(mx, my) &&
+            std::none_of(z.subs.begin(), z.subs.end(), [&](const Rect &r) { return r.inside(mx, my); }))
+          return HitPanel;
         /* 1 the little pill, 2 the gear, 3 the effects, 4 the eye, 5 the star, 6 the shield. (v1.75) All of them, and not the first three:
            the eye's click fell through to the cover and started the game (Rodolfo: «dar click a ocultar esta abriendo el juego») */
         for (size_t k = 0; k < z.subs.size(); k++)
@@ -9130,7 +10240,23 @@ bool Hud::movePreviewSplit(float delta) {
   return true;
 }
 
+// A re-mapped surface gets a pointer enter at the old screen position.
+// Neither that event nor a cached coordinate should move the new layout.
+void Hud::resetPanelMotion() {
+  // After first opening, both compositor and CPU transitions only fade.
+  stationaryPanel_ = waitForMotion_ = true;
+  mx_ = my_ = -1.f;
+  edgeIn_ = -1;
+  edgeHold_ = false;
+  shelfDrift_ = shelfWheel_ = 0;
+  shelfStill_ = -1e9f;
+  shelfHeld_ = 0;
+  shelfAsked_ = -1;
+  forgetAnimations();
+}
+
 void Hud::setMouse(float x, float y) {
+  if (x >= 0 && y >= 0) waitForMotion_ = false;
   const float nx = x / sc_, ny = y / sc_;
   if (nx != mx_ || ny != my_) {   /* (v1.77) only when it is the mouse that moves, and not the list under it; nor when it is being scrolled with the mouse */
     const double t = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -9175,6 +10301,7 @@ bool Hud::onCoverButton(float x, float y) const {
 }
 
 float Hud::edgeSpeed() const {
+  if (st_.library.modal() || (st_.unifiedGames && st_.library.editing)) return 0;
   if (edgeHold_ && st_.pestana == 1) return 0.0f;   /* (v1.77) */
   /* (1.98) nor with the controller's ring in sight: the mouse left still near an edge scrolled the list under the focus, and the focus
      went from cover to cover (Rodolfo: «las portadas de juego tiemblan») */
@@ -9204,7 +10331,56 @@ bool Hud::autodesplazar(float dt) {
   return c != antes;
 }
 
+int Hud::shelfAt(float x, float y, desktophome::ShelfPoint &point) const {
+  // Use the last painted hit boxes even when there was no preceding mouse move.
+  if (!st_.panel || !st_.unifiedGames || st_.library.modal() || !shelfShown()) return -1;
+  int row = -1, sub = -1;
+  if (hitDetalle(x,y,&row,&sub,nullptr) != HitPanelItem || sub != 0 ||
+      row < desktophome::firstCover || size_t(row) >= st_.items.size()) return -1;
+  const auto &card = st_.items[row];
+  if (!card.favourite || card.gris || card.hidden || card.notInstalled) return -1;
+  // The jacket and the grid share a row. Only the visible jacket opens this menu.
+  for (const auto &jacket : shelfBoxes_) {
+    if (jacket.first == row && jacket.second.inside(x/sc_,y/sc_)) {
+      point = {x/sc_,y/sc_,shelfRevision_};
+      return row;
+    }
+  }
+  return -1;
+}
+
+bool Hud::shelfTurn(int by) {
+  if (st_.library.modal() || shelfCount_ < 2 || by == 0) return false;
+  const int to = shelfRing_ ? shelfFocus_ + by : std::clamp(shelfFocus_ + by, 0, shelfCount_ - 1);
+  if (to == shelfFocus_) return false;
+  shelfFocus_ = to;
+  return true;
+}
+
+bool Hud::shelfWheel(float by) {
+  constexpr float notch = 30;   // A wheel's click arrives as 37.5; a touchpad adds up to it.
+  if (by == 0 || !st_.unifiedGames || shelfArea_.w <= 0 || !shelfArea_.inside(mx_, my_)) return shelfWheel_ = 0, false;
+  if (!shelfRing_ && (by > 0 ? shelfFocus_ >= shelfCount_ - 1 : shelfFocus_ <= 0)) return shelfWheel_ = 0, false;
+  if ((by > 0) != (shelfWheel_ > 0)) shelfWheel_ = 0;
+  shelfWheel_ += by;
+  const int steps = int(shelfWheel_ / notch);
+  if (steps) shelfWheel_ -= float(steps) * notch, shelfTurn(steps);
+  return true;
+}
+
 void Hud::correr(float cuanto) {
+  if (st_.unifiedGames && st_.library.modal()) return;
+  if (st_.unifiedGames && st_.library.editing && !st_.picker.on && !st_.makoOffer.on &&
+      searchBox_.w > 0 && searchBox_.inside(mx_,my_)) {
+    if (!searchResults_.empty() && cuanto != 0) {
+      const int last = searchResults_.back().first - desktophome::firstCover;
+      const int end = int(st_.items.size()) - desktophome::firstCover - 1;
+      st_.library.match = std::clamp(last + (cuanto > 0 ? 1 : -1),0,std::max(0,end));
+    }
+    return;
+  }
+  if (st_.panelKeyboard && !padpanel::modal(st_)) return;
+  if (!st_.picker.on && st_.desplegado < 0 && shelfWheel(cuanto)) return;
   if (st_.picker.on) {   /* (2.8.2) the plugin picker's rows, and nothing behind it */
     pickerScroll_ = std::max(0.0f, std::min(pickerScroll_, pickerMaxScroll_) + cuanto);   /* the drawing keeps it under its end */
     return;
@@ -9265,21 +10441,12 @@ bool Hud::pillBounds(float *x, float *y, float *w, float *h) const {
 }
 
 bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
-  /* The right tip of where the pill is, or where it was if it is hidden. With the pill hidden by Ctrl+Shift+F1 (or by `ctl
-     capa ocultar`) the viewer's input region ended up empty: without a region not one movement of the pointer arrives and
-     there was no way to bring the pill back without a keyboard. We leave this little corner clickable and the viewer
-     watches it: as soon as the pointer comes in, the pill reappears by itself. */
-  /* (v1.26) and if the pill never got painted, the top right corner of the canvas, which is where it comes out. Rodolfo,
-     with 1.25: «la cercania al borde ya no me mostro el pill, se queda en el fps counter». Their log: with the FPS counter
-     on, the pill was removed in the session's first turn (what was new in 1.25), before being drawn even once; this gap
-     came from where it was drawn (`pillPanel_`), there was none, and the input region was left with only the box («region
-     de entrada: 2412,0 159x51», without the usual «2333,0 227x8» strip): the mouse had nowhere to bring it from */
-  const bool pintada = pillPanel_.w > 0.0f;
-  if (!pintada && W_ <= 0) return false;
+  // A display or scale change can leave the last painted pill on the previous canvas.
+  // Always anchor the reveal strip and the light above it to the current output.
+  if (W_ <= 0) return false;
   const float ancho = 170.0f * sc_;
-  const float der = pintada ? (pillPanel_.x + pillPanel_.w) * sc_ : (float)W_;   /* (v1.16) the right tip again: it went back up */
-  if (x) *x = der - ancho;
-  if (y) *y = pintada ? pillPanel_.y * sc_ : 0.0f;
+  if (x) *x = (float)W_ - ancho;
+  if (y) *y = 0.0f;
   if (w) *w = ancho;
   /* (v1.16) a thin strip against the top edge, not the pill's whole height (Rodolfo: «make the space for showing the hud
     with the mouse much lower»): the pointer stops at the edge, so it is still easy to reach, and it no longer jumps when
@@ -9317,11 +10484,15 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
     return HitFgFondo;
   }
   if (!st_.overlayOn) return HitNone;
+  if (previewingPill()) return pillPanel_.inside(mx, my) ? HitExpandPill : HitNone;
   if (sw3D_.inside(mx, my)) return Hit3D;   /* the power button */
   if (pillModo_.w > 0.0f && pillModo_.inside(mx, my)) return HitModoRed;   /* Neural | Rendimiento, live */
-  if (btnOem_.w > 0.0f && btnOem_.inside(mx, my)) return HitOemPill;   /* (v1.48) */
+  if (!st_.fg.outsideOnly && btnOem_.w > 0.0f && btnOem_.inside(mx, my)) return HitOemPill;   /* (v1.48) */
   if (btnPeli_.w > 0.0f && btnPeli_.inside(mx, my)) return HitPeli;   /* (v1.18) «Movie Mode» */
   float pad = 10.0f;
+  if (st_.parallaxAxes >= 0 && (st_.rendimiento ? st_.menuRendimiento : st_.menuNormal) && menuRend_.inside(mx, my))
+    for (int k = 0; k < (st_.parallaxAxes == 0 ? 3 : 4); ++k)
+      if (parallaxOptions_[k].inside(mx, my)) return (Hit)(HitParallaxOff + k);
   /* the performance mode: the bolt's button and, open, its menu (the presets and four sliders) */
   if (st_.rendimiento) {
     if (btnRayo_.inside(mx, my)) return HitRendimientoMenu;
@@ -9330,7 +10501,7 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
         if (btnPre_[k].inside(mx, my)) return (Hit)(HitPreajuste1 + k);
       for (int k = 0; k < 4; k++) {
         const Rect &t = rendTrack_[k];
-        if (Rect{t.x - pad, t.y - 14.0f, t.w + 2.0f * pad, t.h + 26.0f}.inside(mx, my)) return (Hit)(HitRendMezcla + k);
+        if (t.w > 0.0f && Rect{t.x - pad, t.y - 14.0f, t.w + 2.0f * pad, t.h + 26.0f}.inside(mx, my)) return (Hit)(HitRendMezcla + k);
       }
       return HitRendFondo;
     }
@@ -9405,6 +10576,7 @@ void Hud::dragTo(Hit which, float mxa) {
     /* the bolt menu's sliders: the viewer sees the new value and puts it to work */
     const int k = (int)which - (int)HitRendMezcla;
     const Rect &t = rendTrack_[k];
+    if (t.w <= 0.0f) return;
     const float f = std::max(0.0f, std::min(1.0f, (mx - t.x) / std::max(1.0f, t.w)));
     const rendimiento::Rango &r = rendimiento::kRangos[k];
     st_.rendValor[k] = rendimiento::ajusta(k, r.lo + f * (r.hi - r.lo));
@@ -9417,6 +10589,7 @@ void Hud::dragTo(Hit which, float mxa) {
 
 std::vector<Hud::PadTarget> Hud::padTargets() const {
   std::vector<PadTarget> v;
+  if (st_.panelKeyboard && !padpanel::modal(st_)) return v;
   auto add = [&](const Rect &r, Hit h, int group, int item = -1, int sub = 0, bool slider = false) {
     if (r.w <= 0.0f || r.h <= 0.0f || r.x < -5.0f || r.y < -5.0f) return;
     /* what the menu's hit list holds but sits on the pill (the video's two buttons) is the pill's */
@@ -9432,7 +10605,12 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
   auto track = [&](const Rect &t) { return Rect{t.x - pad, t.y - 26.0f, t.w + 2.0f * pad, 38.0f}; };
   if (st_.panel) {
     /* (2.8.2) the first start's plugin picker, on top of everything: only its rows and buttons until it is answered */
-    if (st_.picker.on && pickerBox_.w > 0.0f) {
+    if (st_.makoOffer.on) {
+      add(makoSkip_, HitMakoSkip, 3);
+      add(makoMain_, HitMakoInstall, 3);
+      return v;
+    }
+    if (st_.picker.on) {
       for (size_t k = 0; k < pickerRows_.size(); k++) add(pickerRows_[k], HitPickerRow, 3, -1, (int)k);
       add(pickerMain_, HitPickerMain, 3), add(pickerSkip_, HitPickerSkip, 3);
       return v;
@@ -9465,12 +10643,13 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     }
     /* the header: the tabs, the way back, the cross (and the screens of the top bar, the tiles of the sides) */
     for (size_t i = 0; i < panelPestanas_.size(); i++)
-      if (!((i < st_.pestanaGris.size() && st_.pestanaGris[i]) || (st_.sin3D && i == 0))) add(panelPestanas_[i], HitPanelPestana, 10, -1, (int)i);
+      if (!isPage((int)i) && !((i < st_.pestanaGris.size() && st_.pestanaGris[i]) || (st_.sin3D && i == 0))) add(panelPestanas_[i], HitPanelPestana, 10, -1, (int)i);
     if (st_.marco) add(panelVolver_, HitPanelVolver, 10);
     if (st_.marco && panelBack_.w > 0.0f) add(panelBack_, HitPanelBack, 10);
     for (size_t k = 0; k < panelPages_.size(); k++)   /* (2.2) */
       if (panelPages_[k].w > 0.0f) add(panelPages_[k], HitPanelPage, 10, -1, (int)k);
     add(panelDebugView_, HitPanelDebugView, 10);   /* (3.1) */
+    if (panelStoreSync_.w>0) add(panelStoreSync_,HitPanelStoreSync,10);
     for (size_t k = 0; k < panelStores_.size(); k++) add(panelStores_[k], HitPanelStore, 10, -1, (int)k);   /* the stores' icons next to Juegos' title */
     add(panelActualizar_, HitPanelActualizar, 10);
     add(panelFijar_, HitPanelFijar, 10);
@@ -9483,7 +10662,11 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
     if (st_.marco)
       for (int k = 0; k < 2; k++) add(panelWinMode_[k], HitPanelWindowMode, 10, -1, k);   /* (3.1) the window's pill */
     if (st_.marco)
-      for (int j = 0; j < 2; j++) add(titlePages_[j], HitPanelPestana, 10, -1, j == 0 ? 5 : 6);   /* (3.1) Fondos and Efectos, chips at the row's end */
+      for (size_t j = 0; j < std::size(titlePages_); ++j) {
+        const int page = pinnedtabs::kQuickPages[j];
+        if ((size_t)page < st_.pestanas.size() && ((size_t)page >= st_.pestanaGris.size() || !st_.pestanaGris[(size_t)page]))
+          add(titlePages_[j], HitPanelPestana, 10, -1, page);
+      }
     if (st_.marco && st_.full3dHint) add(full3dHintBox_, HitFull3dHint, 10);   /* (2.2) and the hint under it, which closes */
     if (st_.marco)
       for (size_t k = 0; k < panelTeselas_.size() && k < st_.teselas.size(); k++)
@@ -9504,7 +10687,9 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       const int n = (int)i;
       switch (it.tipo) {
         case ItemPanel::Interruptor:
-          if (!(it.apagado && !it.valor && !it.descargable)) add(z.caja, HitPanelItem, 11, n, 0);
+          if (it.plegable && !z.subs.empty()) add(z.subs[0], HitPanelItem, 11, n, 1);
+          if (!(it.apagado && !it.valor && !it.descargable))
+            add(it.plegable && z.pista.w > 0 ? z.pista : z.caja, HitPanelItem, 11, n, 0);
           break;
         case ItemPanel::Seccion:
           if (it.plegable) add(z.caja, HitPanelItem, 11, n, 0);
@@ -9544,6 +10729,7 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
           break;
       }
     }
+    add(edgeBox_, HitPanelEdge, 14);
     add(panelCopiar_, HitPanelCopiar, 14);
     add(panelEspera_, HitPanelEspera, 14, -1, 2, true);   /* (3.1) left and right change it */
     if (st_.marco) add(panelError_, HitPanelError, 14), add(panelPuerto_, HitPanelPuerto3D, 14);
@@ -9562,16 +10748,20 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
   if (st_.menuFg)
     for (int f = 0; f < kFgRows; f++)   /* the ones in grey too: the ring reaches them to read why (fgOptionEnabled says they do nothing) */
       for (int k = 0; k < 8; k++) add(fgOpc_[f][k], (Hit)(HitFgOpcion0 + f * 8 + k), 2);
-  if (!st_.overlayOn) return v;
+  if (!st_.overlayOn || previewingPill()) return v;
   add(sw3D_, Hit3D, 0);
   if (pillModo_.w > 0.0f) add(pillModo_, HitModoRed, 0);
-  if (btnOem_.w > 0.0f) add(btnOem_, HitOemPill, 0);
+  if (!st_.fg.outsideOnly && btnOem_.w > 0.0f) add(btnOem_, HitOemPill, 0);
   if (btnPeli_.w > 0.0f) add(btnPeli_, HitPeli, 0);
+  if (st_.parallaxAxes >= 0 && (st_.rendimiento ? st_.menuRendimiento : st_.menuNormal))
+    for (int k = 0; k < (st_.parallaxAxes == 0 ? 3 : 4); ++k)
+      add(parallaxOptions_[k], (Hit)(HitParallaxOff + k), 1);
   if (st_.rendimiento) {
     add(btnRayo_, HitRendimientoMenu, 0);
     if (st_.menuRendimiento) {
       for (int k = 0; k < 3; k++) add(btnPre_[k], (Hit)(HitPreajuste1 + k), 1);
-      for (int k = 0; k < 4; k++) add(track(rendTrack_[k]), (Hit)(HitRendMezcla + k), 1, -1, 0, true);
+      for (int k = 0; k < 4; k++)
+        if (rendTrack_[k].w > 0.0f) add(track(rendTrack_[k]), (Hit)(HitRendMezcla + k), 1, -1, 0, true);
     }
   } else {
     add(btnFoco_, HitFocoAuto, 0);
@@ -9656,6 +10846,10 @@ void Hud::padHome() {
   padAnchored_ = false;
   const std::vector<PadTarget> t = padTargets();
   if (t.empty()) return;
+  if (st_.panel && st_.makoOffer.on) {
+    padSetFocus(t.front());
+    return;
+  }
   /* what is on top first (an open list, a notice, the card), then the panel's list or the pill */
   for (int g : {12, 3, 11, 0, 1, 2, 10, 13, 14}) {
     std::vector<PadTarget> of;
@@ -9685,7 +10879,7 @@ static int padNextRow(const std::vector<Hud::ItemPanel> &items, int from, int di
     const Hud::ItemPanel &it = items[(size_t)i];
     switch (it.tipo) {
       case Hud::ItemPanel::Interruptor:
-        if (!(it.apagado && !it.valor && !it.descargable)) return i;
+        if (it.plegable || !(it.apagado && !it.valor && !it.descargable)) return i;
         break;
       case Hud::ItemPanel::Seccion:
         if (it.plegable) return i;
@@ -9696,10 +10890,18 @@ static int padNextRow(const std::vector<Hud::ItemPanel> &items, int from, int di
       case Hud::ItemPanel::Deslizador:
         if (!it.apagado) return i;   /* (3.0.6) in grey: skipped */
         break;
+      case Hud::ItemPanel::Fila:
+        if (it.quitar) return i;
+        break;
+      case Hud::ItemPanel::Boton:
+        if (it.valor) return i;
+        break;
+      case Hud::ItemPanel::Linea:
+        if (!it.nota.empty()) return i;
+        break;
       case Hud::ItemPanel::Texto:
       case Hud::ItemPanel::Desplegable:
       case Hud::ItemPanel::Opciones:
-      case Hud::ItemPanel::Fila:
       case Hud::ItemPanel::Mosaico:   /* (3.0.30) */
       case Hud::ItemPanel::Avisos:
         return i;
@@ -9720,6 +10922,7 @@ bool Hud::padMove(int dx, int dy) {
   if (t.empty()) return false;
   const int cur = padIndex(t, st_);
   if (cur < 0) {
+    if (st_.panel && listRuns_ && st_.padHit == (int)HitPanelItem && !padpanel::modal(st_)) return false;
     padHome();
     return true;
   }
@@ -9780,14 +10983,24 @@ bool Hud::padMove(int dx, int dy) {
   if (st_.panel && t[(size_t)cur].group == 11 && t[(size_t)cur].hit == HitPanelItem)
     for (const GridRun &run : gridRuns_) {
       const int at = t[(size_t)cur].item - run.first;
-      if (at < 0 || at >= run.count) continue;
-      const int to = panellayout::gridMove(run.count, run.columns, at, dx, dy);
-      if (to < 0) break;
+      if (at < 0 || at >= run.count + (run.heading >= 0)) continue;
+      int to = settingsgrid::move(run.count, run.columns, at, dx, dy, run.heading);
+      // A disabled cover is never a destination, even when it is beyond the viewport.
+      while (to >= 0 && (size_t)(run.first + to) < st_.items.size() &&
+             st_.items[(size_t)(run.first + to)].tipo == ItemPanel::Juego && st_.items[(size_t)(run.first + to)].gris)
+        to = settingsgrid::move(run.count, run.columns, to, dx, dy, run.heading);
+      if (to < 0 || (size_t)(run.first + to) >= st_.items.size()) break;
+      const int row = run.first + to;
       for (const PadTarget &x : t)
-        if (x.hit == HitPanelItem && x.item == run.first + to) {
+        if (x.hit == HitPanelItem && x.item == row) {
           padSetFocus(x);
           return true;
         }
+      const auto type = st_.items[(size_t)row].tipo;
+      if (dy && (type == ItemPanel::Juego || type == ItemPanel::Mosaico)) {
+        padFocusRow(row);
+        return true;
+      }
       break;
     }
   const int n = padfocus::next(padBoxes(t), cur, dx, dy);
@@ -9797,7 +11010,8 @@ bool Hud::padMove(int dx, int dy) {
     if (row >= 0 && (size_t)row < zonas_.size() && zonas_[(size_t)row].caja.w <= 0.0f) {   /* in sight, the direction decides */
       const ItemPanel &it = st_.items[(size_t)row];
       st_.padHit = (int)HitPanelItem, st_.padItem = row;
-      st_.padSub = it.tipo == ItemPanel::Fila ? 1 : it.tipo == ItemPanel::Opciones ? std::max(0, it.elegido) : 0;
+      st_.padSub = it.tipo == ItemPanel::Fila || (it.tipo == ItemPanel::Interruptor && it.plegable) ? 1 :
+                   it.tipo == ItemPanel::Opciones ? std::max(0, it.elegido) : 0;
       const bool editor = inPassEditor(row);
       const Rect &body = editor ? passEditorBox_ : panelCuerpo_;
       const float y = zonas_[(size_t)row].yCentro, top = body.y + 40.0f, bottom = body.y + body.h - 40.0f;
@@ -9844,10 +11058,15 @@ bool Hud::padFocusFrameGeneration() {
 }
 
 int Hud::padTab(int dir) const {
+  if (st_.dashboardChild) return -1;
   /* (3.1) the row as seen (pinned_tabs.h): past the last one, the first */
   std::vector<bool> opens;
   for (int i : tabsSeen_) opens.push_back(!((i < (int)st_.pestanaGris.size() && st_.pestanaGris[(size_t)i]) || (st_.sin3D && i == 0)));
-  return pinnedtabs::cycle(tabsSeen_, opens, st_.pestana, dir);
+  int current = st_.pestana;
+  if (current == 3 && !st_.settingsSection.empty() && !st_.reportPage)
+    for (int tab : tabsSeen_)
+      if (tab >= pinnedtabs::kSectionTab && pinnedtabs::keyOf(tab) == "ajustes:" + st_.settingsSection) current = tab;
+  return pinnedtabs::cycle(tabsSeen_, opens, current, dir);
 }
 
 float Hud::padSliderFrac(Hit h) const {
@@ -9910,6 +11129,18 @@ bool Hud::padCarouselBox(float *x, float *y, float *w, float *h) const {
   return true;
 }
 
+void Hud::padOrderFocus(int item, int sub) {
+  if (item < 0 || (size_t)item >= st_.items.size()) return;
+  padAnchored_ = false;
+  for (const auto &t : padTargets())
+    if (t.hit == HitPanelItem && t.item == item && t.sub == sub) {
+      padSetFocus(t);
+      return;
+    }
+  padFocusRow(item);
+  st_.padSub = sub;
+}
+
 void Hud::padFocusRow(int item) {
   if (item < 0 || (size_t)item >= st_.items.size()) return;
   padAnchored_ = false;
@@ -9920,40 +11151,49 @@ void Hud::padFocusRow(int item) {
   }
 }
 
-void Hud::padKeep() {
-  const std::vector<PadTarget> t = padTargets();
-  if (t.empty()) return;
-  if (padIndex(t, st_) >= 0) return;
+int Hud::padKeep(const std::vector<PadTarget> &t) {
+  if (t.empty()) return -1;
+  const int current = padIndex(t, st_);
+  if (current >= 0) return current;
+  if (st_.panel && st_.makoOffer.on) {
+    padSetFocus(t.front());
+    return 0;
+  }
+  // Until a requested row comes into view, keep its identity. A press cannot activate a neighbour.
+  if (st_.panel && listRuns_ && !padAnchored_ && st_.padHit == (int)HitPanelItem &&
+      !padpanel::modal(st_) && !padpanel::menu(st_)) return -1;
   /* what it was on went away (a menu closed, the list scrolled): the nearest one to where the ring was; at first, the starting one */
   if (padRing_.w <= 0.0f) {
     padHome();
-    return;
+    return padIndex(t, st_);
   }
   const float ax = padAnchored_ ? padAnchorX_ : padRing_.x + padRing_.w * 0.5f, ay = padAnchored_ ? padAnchorY_ : padRing_.y + padRing_.h * 0.5f;
   const int k = padfocus::nearest(padBoxes(t), ax, ay);
   if (k >= 0) padSetFocus(t[(size_t)k], !padAnchored_);
+  return k;
 }
 
 void Hud::drawPadFocus(const float accent[3]) {
-  if (!st_.pad || st_.padPointer || st_.padCarousel) {
+  if (!st_.pad || st_.padPointer || (st_.padCarousel && !padpanel::modal(st_))) {
     padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
     return;
   }
-  if (padJumpRow_ >= 0) {   /* (3.0.56) after LB/RB in Ajustes: no ring while the list runs to the section, then its first control */
+  const auto targets = padTargets();
+  if (padJumpRow_ >= 0 && !padpanel::modal(st_)) {   /* (3.0.56) after LB/RB in Ajustes: no ring while the list runs to the section, then its first control */
     if (listRuns_) {
       padRing_ = {-10.0f, -10.0f, 0.0f, 0.0f};
       return;
     }
-    for (const PadTarget &x : padTargets())
+    for (const PadTarget &x : targets)
       if (x.group == 11 && x.item >= padJumpRow_ && x.item < padJumpEnd_) {
         padSetFocus(x, false);
         break;
       }
     padJumpRow_ = padJumpEnd_ = -1;
   }
-  padKeep();
-  PadTarget t;
-  if (!padCurrent(&t)) return;
+  const int index = padKeep(targets);
+  if (index < 0) return;
+  const PadTarget &t = targets[(size_t)index];
   /* the ring a little outside the control, moving to the next one instead of jumping (Steam's and the PS5's) */
   const float out = 3.0f;
   const Rect goal{t.x - out, t.y - out, t.w + 2.0f * out, t.h + 2.0f * out};
@@ -10224,7 +11464,7 @@ void Hud::drawHeadCalibration(int vw, int vh) {
     fuente_ = hayBarlow_ ? 2 : 0;
     text(c.line, (float)vw * 0.5f, lineY, 48.0f, 1.0f, 1.0f, 1.0f, 1.0f, true);
     fuente_ = hayBarlow_ ? 1 : 0;
-    text(c.sub, (float)vw * 0.5f, lineY + 70.0f, 34.0f, 0.80f, 0.84f, 0.90f, 1.0f, true);
+    text(pad::prompt(c.sub, st_.padFamily, st_.padGuideBindings, st_.padConfirmEast), (float)vw * 0.5f, lineY + 70.0f, 34.0f, 0.80f, 0.84f, 0.90f, 1.0f, true);
     return;
   }
   const float tx = c.target[0] * (float)vw, ty = ring ? (float)vh * 0.5f : c.target[1] * (float)vh;
@@ -10285,10 +11525,11 @@ bool Hud::poseCaptureBounds(float *x, float *y, float *w, float *h) const {
 
 std::string Hud::padGuideButton(pad::Button button) const {
   const pad::Button bound = st_.padGuideBindings.input[button];
+  if (st_.padFamily != pad::Family::Xbox) return pad::symbol(st_.padFamily, bound);
   if (bound == pad::View) return idioma::tr("Vista");
   if (bound == pad::Menu) return "menu";
   if (bound == pad::Guide) return "guide";
-  return pad::name(bound);
+  return pad::symbol(st_.padFamily, bound);
 }
 
 std::string Hud::padGuideDirections() const {
@@ -10313,26 +11554,60 @@ void Hud::drawDeskHints(int vw, int vh) {
   hints.push_back({padGuideButton(pad::LB) + " " + padGuideButton(pad::RB), idioma::tr("Volumen")});
   if (st_.padDeskKeyboard) hints.push_back({padGuideButton(pad::Y), idioma::tr("Teclado")});
   hints.push_back({padGuideButton(pad::Menu), st_.padDeskVideo ? idioma::tr("Intro") : idioma::tr("Maximizar / restaurar")});
-  hints.push_back({"guide", idioma::tr("Lanzador")});
+  hints.push_back({padGuideButton(pad::Guide), idioma::tr("Lanzador")});
   askPanel_ = drawPadGuide(vw, vh, accent, hints);
 }
 
 void Hud::drawGameHints(int vw, int vh) {
   float accent[3];
   pillAccent(accent);
-  askPanel_ = drawPadGuide(vw, vh, accent, {{"guide", idioma::tr("Lanzador")}}, true);
+  askPanel_ = drawPadGuide(vw, vh, accent, {{padGuideButton(pad::Guide), idioma::tr("Lanzador")}}, true);
 }
 
 Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::vector<PadHint> &hints, bool game) {
   const int font = fuente_;
   const float restoreAlpha = alfaGlobal_;
   fuente_ = hayBarlow_ ? 1 : 0;
-  const std::string back = game ? idioma::tr("Vista") : padGuideButton(pad::View);
+  const std::string back = !game ? padGuideButton(pad::View) : st_.padFamily == pad::Family::Xbox ?
+      idioma::tr("Vista") : pad::symbol(st_.padFamily, pad::View);
+  // Full-screen panels have a dedicated bottom strip. Keep the guide away from the focused
+  // control and the tab column, including when the player moves between them with the D-pad.
+  const float footer = game ? 0.0f : padpanel::footerHeight(st_, vw, vh, fondoVelado());
+  if (footer > 0) {
+    const PadHint hide{back, idioma::tr("Ocultar guía")};
+    const float glyph = 22.0f, label = 16.0f, gap = 18.0f, inset = 18.0f;
+    const size_t count = hints.size() + 1;
+    float fixed = 2 * inset + gap * (float)(count - 1), words = 0.0f;
+    for (size_t i = 0; i < count; ++i) {
+      const auto &hint = i < hints.size() ? hints[i] : hide;
+      fixed += padGlyph(hint.glyph, 0, 0, glyph, false) + 7.0f;
+      words += textWidth(hint.text, label);
+    }
+    const float ratio = std::clamp(((float)vw - 36.0f - fixed) / std::max(1.0f, words), 0.0f, 1.0f);
+    const float width = fixed + words * ratio;
+    const Rect bar{std::floor(((float)vw - width) * 0.5f), (float)vh - footer, width, footer - 10.0f};
+    const float cy = bar.y + bar.h * 0.5f;
+    float x = bar.x + inset;
+    alfaGlobal_ *= clearOfLauncher(0, bar);
+    mask9(bar, 1, 10.0f, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.97f);
+    mask9(bar, 2, 10.0f, accent[0], accent[1], accent[2], 0.34f);
+    for (size_t i = 0; i < count; ++i) {
+      const auto &hint = i < hints.size() ? hints[i] : hide;
+      x += padGlyph(hint.glyph, x, cy, glyph) + 7.0f;
+      const float available = ratio * textWidth(hint.text, label);
+      textoCabe(hint.text, x, cy - 10.0f, label, available + 0.1f, 0.94f, 0.95f, 0.98f, 1.0f);
+      x += available + gap;
+    }
+    fuente_ = font;
+    alfaGlobal_ = restoreAlpha;
+    padGuideBox_ = {};   // only the side guide can obstruct a wallpaper preview
+    return bar;
+  }
   const bool folded = game ? st_.padGameGuide == pad::GameGuideView::Folded : st_.padGuideCollapsed;
   const bool floating = st_.panel && (!st_.marco || st_.windowLayout()) && panelCaja_.w > 0.0f;
   float right = floating ? panelCaja_.x + panelCaja_.w : (float)vw;
   if (!st_.panel && !game && !st_.padDeskHints) {
-    if (menuFg_.w > 0.0f && menuFg_.x > 120.0f) right = menuFg_.x;
+    if (!st_.gpu.left && menuFg_.w > 0.0f && menuFg_.x > 120.0f) right = menuFg_.x;
     if (fgHelp_.w > 0.0f && fgHelp_.x > 120.0f) right = std::min(right, fgHelp_.x);   /* (2.6.17) nor on the card of the option the ring is on */
     if (menuRend_.w > 0.0f && menuRend_.x > 120.0f) right = std::min(right, menuRend_.x);
   }
@@ -10343,7 +11618,14 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
   const float scale = std::max(0.3f, std::min({1.0f, usableWidth / 328.0f, usableHeight / (height + 40.0f)}));
   const float margin = 20.0f * scale;
   // The expanded and folded views retain identical bounds inside the right-anchored surface.
-  const Rect box{right - margin - 288.0f * scale, center - height * scale * 0.5f, 288.0f * scale, height * scale};
+  Rect box{right - margin - 288.0f * scale, center - height * scale * 0.5f, 288.0f * scale, height * scale};
+  if (st_.panel && !game && !st_.padPointer && padRing_.w > 0.0f) {
+    const float left = (floating ? panelCaja_.x : 0.0f) + margin;
+    const float reach = folded ? 110.0f * scale : box.w;
+    if (padRing_.x + padRing_.w > right - margin - reach && padRing_.x > left + reach &&
+        padRing_.y < box.y + box.h && padRing_.y + padRing_.h > box.y)
+      box.x = left + reach - box.w;
+  }
   const auto card = [&](Rect rect) {
     mask9(rect, 1, 12.0f * scale, canal(pal_.tarjeta, 0), canal(pal_.tarjeta, 1), canal(pal_.tarjeta, 2), 0.97f);
     mask9(rect, 2, 12.0f * scale, accent[0], accent[1], accent[2], 0.42f);
@@ -10397,7 +11679,8 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
     const float keyboardUp = anima(clv(176, which), st_.padDeskKeyboardUp ? 1.0f : 0.0f, 0.060f);
     for (size_t i = 0; i < hints.size(); ++i) {
       const std::string &key = hints[i].glyph;
-      const bool keyboardUses = key == "A" || key == "B" || key == "Y" || key == "menu";
+      const bool keyboardUses = st_.padDeskKeyboardUp && (key == padGuideButton(pad::A) || key == padGuideButton(pad::B) ||
+                                                        key == padGuideButton(pad::Y) || key == padGuideButton(pad::Menu));
       alfaGlobal_ = alpha * (keyboardUses ? 1.0f - 0.65f * keyboardUp : 1.0f);
       drawRow(hints[i], i);
     }
@@ -10411,9 +11694,43 @@ Hud::Rect Hud::drawPadGuide(int vw, int vh, const float accent[3], const std::ve
 
 /* (2.0) a controller button as the hints draw it, its middle at height `cy`: A, B, X and Y in their colours, the central button and Menu in
    a grey circle, the shoulders and triggers in a small capsule with their names. Its width; `draw` false only measures it */
+void Hud::drawPadShape(int shape, float cx, float cy, float size) {
+  constexpr float color[4][3] = {{.44f,.75f,1.f},{1.f,.48f,.48f},{1.f,.61f,.88f},{.36f,.93f,.76f}};
+  const auto &c = color[shape];
+  icono({cx-size*.5f, cy-size*.5f, size, size}, padShapes_[shape], c[0], c[1], c[2], 1.f);
+}
+
+void Hud::drawBackContent(bool forward, float scale, const std::string &label, const float *ink) {
+  const Rect &r = panelBack_;
+  if (st_.launcherBack || st_.controllerLayout) {
+    const auto button = padGuideButton(st_.padConfirmEast ? pad::A : pad::B);
+    const float d = 23 * scale, x = r.x + 10 * scale, cy = r.y + r.h * .5f;
+    mask9({x, cy-d*.5f, d, d}, 0, d*.5f, .07f,.09f,.13f,.98f);
+    const int shape = pad::shape(button);
+    if (shape >= 0) drawPadShape(shape, x+d*.5f, cy, d*.75f);
+    else {
+      const std::string key = button == "menu" ? "≡" : button;
+      textoCabe(key, x+d*.5f, cy-8*scale, 14*scale, d-3*scale, 1.f,1.f,1.f,1.f,true);
+    }
+    forward = false;
+  } else {
+    icono({forward ? r.x+r.w-32*scale : r.x+14*scale, r.y+8*scale, 18*scale, 18*scale},
+          forward ? icoAdelante_ : icoBack_, ink[0], ink[1], ink[2], 1.f);
+  }
+  text(label, r.x + (forward ? 16.f : 40.f)*scale, r.y+8*scale, 15*scale, ink[0], ink[1], ink[2], 1.f);
+}
+
 float Hud::padGlyph(const std::string &glyph, float x, float cy, float g, bool draw) {
   const float ink[3] = {0.93f, 0.94f, 0.96f};
-  if (glyph.size() == 1) {
+  const int shape = pad::shape(glyph);
+  if (shape >= 0) {
+    if (draw) {
+      mask9({x,cy-g*.5f,g,g}, 0, g*.5f, .07f,.09f,.13f,.95f);
+      drawPadShape(shape, x+g*.5f, cy, g*.82f);
+    }
+    return g;
+  }
+  if (glyph == "A" || glyph == "B" || glyph == "X" || glyph == "Y") {
     if (draw) {
       const char g0 = glyph[0];
       const float cr = g0 == 'A' ? 0.42f : g0 == 'B' ? 0.90f : g0 == 'X' ? 0.33f : 0.95f;
@@ -10443,6 +11760,25 @@ float Hud::padGlyph(const std::string &glyph, float x, float cy, float g, bool d
   return w;
 }
 
+// Keep the caret in view both in the original row and in the larger copy above the keyboard.
+void Hud::drawEditingText(const ItemPanel &field, const Rect &box, float size, const float accent[3], const float ink[4]) {
+  const float left = box.x + 10.0f, room = box.w - 20.0f, top = box.y + 7.5f;
+  const std::string &value = field.valorTexto;
+  const size_t cursor = std::min((size_t)field.cursor, value.size());
+  const float beforeCursor = textWidth(value.substr(0, cursor), size);
+  const float scroll = beforeCursor > room - 4.0f ? beforeCursor - (room - 4.0f) : 0.0f;
+  if (field.seleccion && !value.empty())
+    mask9({left - 3.0f, box.y + 6.0f, std::min(textWidth(value, size), room) + 6.0f, 20.0f}, 0, 4.0f, accent[0], accent[1],
+          accent[2], 0.50f);
+  const Rect clip = recorte_;
+  const float x0 = std::max(clip.x, box.x + 5.0f), x1 = std::min(clip.x + clip.w, box.x + box.w - 5.0f);
+  const float y0 = std::max(clip.y, box.y), y1 = std::min(clip.y + clip.h, box.y + box.h);
+  recorte_ = {x0, y0, std::max(0.0f, x1 - x0), std::max(0.0f, y1 - y0)};
+  text(value, left - scroll, top, size, ink[0], ink[1], ink[2], 0.97f);
+  solid(left - scroll + beforeCursor, box.y + 7.0f, 1.5f, 18.0f, ink[0], ink[1], ink[2], 0.95f);
+  recorte_ = clip;
+}
+
 /* (2.0) the controller's on-screen keyboard, like a phone's (Rodolfo: «tipo linux movil»): the panel in the hub's colours, the controller's
    buttons in a line at the top (with the button that hides it, for the mouse), and the keys as pad_keyboard.h placed them, with the hub's
    ring on the one the d-pad is on */
@@ -10452,14 +11788,14 @@ void Hud::drawPadKeyboard() {
   const float ink[4] = {0.93f, 0.94f, 0.96f, 1.0f};
   const Rect box{st_.padKbBox[0], st_.padKbBox[1], st_.padKbBox[2], st_.padKbBox[3]};
   if (box.w <= 0.0f || box.h <= 0.0f) return;
-  askPanel_ = box;
+  if (!st_.panelKeyboard) askPanel_ = box;
   fuente_ = hayBarlow_ ? 1 : 0;
   // It rises from the foot as it comes in, and sinks back as it goes.
   const float shown = anima(clv(101), st_.padKbClosing ? 0.0f : 1.0f, st_.padKbClosing ? 0.040f : 0.065f, 1.0f, 0.0f) * launcherAway_;
   const float sunk = desplazY_;
   alfaGlobal_ *= shown;
   desplazY_ += (1.0f - shown) * 22.0f;
-  mask9(box, 1, 18.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), 0.95f);
+  mask9(box, 1, 18.0f, Hud::canal(pal_.barra, 0), Hud::canal(pal_.barra, 1), Hud::canal(pal_.barra, 2), st_.panelKeyboard ? 1.0f : 0.95f);
   mask9(box, 2, 18.0f, accent[0], accent[1], accent[2], 0.35f);
 
   /* the line of the buttons, in the middle of the top; the hide button at its right end */
@@ -10469,24 +11805,77 @@ void Hud::drawPadKeyboard() {
     std::string glyph, text;
   };
   const bool east = st_.padConfirmEast;
-  const std::vector<Hint> hints = {{east ? "B" : "A", idioma::tr("Escribir")}, {east ? "A" : "B", idioma::tr("Borrar")},
-                                   {"X", idioma::tr("Espacio")},               {"LB", idioma::tr("Mayúsculas")},
-                                   {"RB", st_.padKbSigns ? "ABC" : "?123"},     {"menu", idioma::tr("Intro")},
-                                   {"Y", idioma::tr("Ocultar")}};
-  const float tam = 12.5f, g = 20.0f, inGap = 6.0f, outGap = 18.0f;
-  float total = 0.0f;
-  for (const Hint &h : hints) total += padGlyph(h.glyph, 0.0f, 0.0f, g, false) + inGap + textWidth(h.text, tam) + outGap;
-  total -= outGap;
-  float hx = std::round(box.x + (box.w - total) * 0.5f);
-  for (const Hint &h : hints) {
-    hx += padGlyph(h.glyph, hx, cy, g) + inGap;
-    text(h.text, hx, cy - tam * 0.5f - 1.0f, tam, ink[0], ink[1], ink[2], 0.80f);
-    hx += textWidth(h.text, tam) + outGap;
+  const bool embedded = st_.panelKeyboard;
+  if (embedded) {
+    // Use the live field (including its selection), even when the keyboard covers its row.
+    auto field = [&](const ItemPanel &it) {
+      const float label = std::min(box.w * 0.25f, textWidth(it.rotulo, 15.0f) + 14.0f);
+      textoCabe(it.rotulo, box.x + 15, box.y + 18, 15, label - 10, ink[0], ink[1], ink[2], 0.90f);
+      const Rect input{box.x + 15 + label, box.y + 12, hide.x - (box.x + 15 + label) - 8, 32};
+      mask9(input, 1, 6, 0.04f, 0.05f, 0.08f, 1.0f);
+      mask9(input, 2, 6, accent[0], accent[1], accent[2], 0.80f);
+      drawEditingText(it, input, 16, accent, ink);
+    };
+    if (st_.padLauncher.visible) {
+      const auto &board = st_.dashboard;
+      ItemPanel it;
+      it.rotulo = idioma::tr("Buscar");
+      it.valorTexto = board.query;
+      it.cursor = int(board.query.size());
+      field(it);
+      const auto result = board.found ? board.games[board.current().game].name : idioma::trf("Ninguno lleva «{}»",{board.query});
+      const float resultW = std::min(box.w-12,textWidth(result,21)+48);
+      const Rect badge{box.x+(box.w-resultW)*.5f,box.y-54,resultW,45};
+      mask9(badge,1,14,.035f,.060f,.092f,.99f);
+      mask9(badge,2,14,accent[0],accent[1],accent[2],.58f);
+      textoCabe(result,box.x+box.w/2,box.y-44,21,resultW-24,1,1,1,1,true);
+    } else for (const auto &it : st_.items) {
+      if (it.tipo != ItemPanel::Texto || it.cursor < 0) continue;
+      field(it);
+      break;
+    }
   }
+  auto glyph = [&](pad::Button key) {
+    if (embedded) return padGuideButton(key);
+    return std::string(key == pad::Menu && st_.padFamily == pad::Family::Xbox ? "menu" : pad::symbol(st_.padFamily, key));
+  };
+  std::vector<Hint> hints = {{glyph(east ? pad::B : pad::A), idioma::tr("Escribir")},
+                             {glyph(east ? pad::A : pad::B), idioma::tr("Borrar")},
+                             {glyph(pad::X), idioma::tr("Espacio")},
+                             {glyph(pad::LB), idioma::tr("Mayúsculas")},
+                             {glyph(pad::RB), st_.padKbSigns ? "ABC" : "?123"}};
+  if (embedded && !st_.padLauncher.visible) {
+    hints.push_back({glyph(pad::LT), idioma::tr("Seleccionar todo")});
+    hints.push_back({glyph(pad::RT), idioma::tr("Pegar")});
+  }
+  hints.push_back({glyph(pad::Menu), idioma::tr("Intro")});
+  hints.push_back({glyph(pad::Y), embedded ? idioma::tr("Cancelar") : idioma::tr("Ocultar")});
+  const float tam = 12.5f, g = 20.0f, inGap = 6.0f, outGap = embedded ? 12.0f : 18.0f;
+  auto row = [&](size_t first, size_t end, float center) {
+    float fixed = outGap * (float)(end - first - 1), words = 0;
+    for (size_t i = first; i < end; ++i) {
+      fixed += padGlyph(hints[i].glyph, 0, 0, g, false) + inGap;
+      words += textWidth(hints[i].text, tam);
+    }
+    const float available = box.w - (embedded ? 24.0f : hide.w * 2 + 30.0f);
+    const float ratio = std::clamp((available - fixed) / std::max(1.0f, words), 0.0f, 1.0f);
+    float hx = std::round(box.x + (box.w - fixed - words * ratio) * 0.5f);
+    for (size_t i = first; i < end; ++i) {
+      const Hint &h = hints[i];
+      hx += padGlyph(h.glyph, hx, center, g) + inGap;
+      const float width = textWidth(h.text, tam) * ratio;
+      textoCabe(h.text, hx, center - tam * 0.5f - 1.0f, tam, width + 0.1f, ink[0], ink[1], ink[2], 0.80f);
+      hx += width + outGap;
+    }
+  };
+  if (embedded && box.w < 900) {
+    row(0, 5, box.y + 62);
+    row(5, hints.size(), box.y + 88);
+  } else row(0, hints.size(), embedded ? box.y + 65 : cy);
   if (hide.w > 0.0f) {
     mask9(hide, 0, hide.h * 0.5f, 1.0f, 1.0f, 1.0f, st_.padKbHideUnder ? 0.22f : 0.10f);
     const float s = hide.h * 0.55f;
-    icono({hide.x + (hide.w - s) * 0.5f, hide.y + (hide.h - s) * 0.5f, s, s}, icoBajar_, ink[0], ink[1], ink[2], 0.95f);
+    icono({hide.x + (hide.w - s) * 0.5f, hide.y + (hide.h - s) * 0.5f, s, s}, embedded ? icoCerrar_ : icoBajar_, ink[0], ink[1], ink[2], 0.95f);
   }
 
   /* the keys */
@@ -10546,34 +11935,57 @@ void Hud::drawPadKeyboard() {
 
 void Hud::drawPadHints(int vw, int vh, const float accent[3]) {
   if (st_.gamepadTesting) return;
-  const bool menuOpen = st_.panel ? (st_.desplegado >= 0 || st_.menuIdioma || st_.teselaMenu >= 0 || st_.chipMenu >= 0) : (st_.menuNormal || st_.menuRendimiento);
+  const bool menuOpen = st_.panel ? padpanel::menu(st_) : (st_.menuNormal || st_.menuRendimiento);
+  const bool modal = st_.panel && padpanel::modal(st_);
   const std::string ok = padGuideButton(st_.padConfirmEast ? pad::B : pad::A), back = padGuideButton(st_.padConfirmEast ? pad::A : pad::B);
   const std::string shoulders = padGuideButton(pad::LB) + " " + padGuideButton(pad::RB);
   const std::string triggers = padGuideButton(pad::LT) + " " + padGuideButton(pad::RT);
   std::vector<PadHint> hints;
-  hints.push_back({ok, idioma::tr(st_.panel && st_.padCarousel ? "Jugar" : "Elegir")});
-  hints.push_back({back, idioma::tr(menuOpen || (st_.panel && st_.desdePastilla) ? "Atrás" : "Cerrar")});
+  if (!modal && !menuOpen && st_.panel && (st_.padOrder.active() || st_.movingCard >= 0 || st_.movingTab >= 0) && !st_.padPointer) {
+    std::string movement = idioma::tr("Mover");
+    if (st_.padOrder.active()) {
+      movement += st_.padOrder.effect >= 0 ? " ↑↓ " : " ←→ ";
+      movement += std::to_string(st_.padOrder.slot + 1) + " / " + std::to_string(st_.padOrder.count);
+    }
+    drawPadGuide(vw, vh, accent, {{padGuideDirections(), movement}, {ok, idioma::tr("Soltar")}, {back, idioma::tr("Cancelar")}});
+    return;
+  }
+  const bool canGoBack = st_.panel && !modal && (st_.desdePastilla || panelBack_.w > 0.0f || st_.pageFrom >= 0);
+  hints.push_back({ok, idioma::tr(st_.panel && st_.padCarousel && !modal ? "Jugar" : "Elegir")});
+  hints.push_back({back, idioma::tr(menuOpen || canGoBack ? "Atrás" : "Cerrar")});
   hints.push_back({padGuideDirections(), idioma::tr("Navegar")});
   if (st_.panel && st_.desplegado >= 0 && (size_t)st_.desplegado < st_.items.size() && !st_.items[(size_t)st_.desplegado].captions.empty())
     hints.push_back({std::string(idioma::tr("‹")) + " " + idioma::tr("›"), idioma::tr("Cambiar de grupo")});   /* (2.6.17) left and right */
+  if (modal) {
+    drawPadGuide(vw, vh, accent, hints);
+    return;
+  }
+  if (!menuOpen && !st_.padPointer && padorder::candidate(st_, (Hit)st_.padHit, st_.padItem, st_.padSub))
+    hints.push_back({ok, idioma::tr("Mantén para mover")});
+  if (st_.padCarousel ? padcover::canOpen(st_) : st_.padHit == (int)HitPanelItem && padcover::available(st_, st_.padItem))
+    hints.push_back({padGuideButton(pad::X), idioma::tr("Integraciones")});
   if (st_.panel && st_.padCarousel) {
     hints.push_back({padGuideButton(pad::Y), idioma::tr("Cuadrícula")});
-    hints.push_back({triggers, idioma::tr("Girar")});
-    hints.push_back({shoulders, idioma::tr("Pestaña")});
+    hints.push_back({"RS", idioma::tr("Girar")});
+    hints.push_back({triggers, idioma::tr("Pestaña")});
   } else {
-    hints.push_back({"LS", idioma::tr("Cursor")});
+    if (st_.panel && st_.controllerMenu) {
+      if (!menuOpen) hints.push_back({padGuideButton(pad::L3), idioma::tr(st_.padPointer ? "Navegar" : "Cursor")});
+    } else hints.push_back({"LS", idioma::tr("Cursor")});
     if (st_.panel) {
       hints.push_back({"RS", idioma::tr("Desplazar")});
       if ((st_.effectsFromViewer || st_.videoEffects || st_.desktopPreview) && st_.pestana == 5 && vistaClase() >= 0)
         hints.push_back({triggers, idioma::tr("Vista previa")});
-      hints.push_back({shoulders, idioma::tr("Pestaña")});
+      const bool section = st_.pestana == 3 && !st_.settingsSection.empty() && !st_.reportPage;
+      const bool localTabs = st_.pestana == 6 || (st_.pestana == 5 && !st_.neuralPassEditor);
+      if (!menuOpen && (!st_.dashboardChild || localTabs)) hints.push_back({st_.pestana == 1 ? triggers : shoulders, idioma::tr(section ? "Sección" : "Pestaña")});
       if (st_.pestana == 1 && !gamesHalf_.on && st_.padCarouselOk) hints.push_back({padGuideButton(pad::Y), idioma::tr("Carrusel")});
     } else {
       hints.push_back({triggers, idioma::tr("Volumen")});
-      hints.push_back({shoulders, idioma::tr(st_.fg.video || (st_.fg.mako && !st_.fg.exe.empty()) ? "Generación de cuadros" : "Sección")});
+      hints.push_back({shoulders, idioma::tr(st_.fg.controllerMenu() ? "Generación de cuadros" : "Sección")});
       if (st_.engranaje) hints.push_back({padGuideButton(pad::Menu), idioma::tr("Ajustes")});
     }
   }
-  hints.push_back({"guide", idioma::tr(st_.panel ? "Ocultar el hub" : "Lanzador")});
+  hints.push_back({padGuideButton(pad::Guide), idioma::tr(st_.panel ? "Ocultar el hub" : "Lanzador")});
   drawPadGuide(vw, vh, accent, hints);
 }

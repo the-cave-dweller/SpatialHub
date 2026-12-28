@@ -203,7 +203,7 @@ int main() {
       const std::string screen = "FOVEA-TEST", owner = "123456", scope = "app:" + owner;
       for (const double aspect : {4.0 / 3.0, 16.0 / 9.0, 21.0 / 9.0, 32.0 / 9.0}) {
         const auto fresh = neuralfovea::initialFor(aspect);
-        const int expected = aspect > 2.1 ? neuralfovea::Head : neuralfovea::Depth;
+        const int expected = neuralfovea::Depth;
         require(fresh.on && fresh.passArea[0] && fresh.faces && fresh.follow == expected,
                 "the first pass starts by area with screen-appropriate steering and face detail");
       }

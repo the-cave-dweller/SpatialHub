@@ -122,7 +122,6 @@ struct BeamDisplay {
   bool digital = false;
   bool primary = false;
   BeamRefreshPolicy refresh = BeamRefreshPolicy::Unknown;
-  bool defaultOn() const { return digital && refresh == BeamRefreshPolicy::Fixed; }
   bool variable() const { return refresh == BeamRefreshPolicy::Variable; }
 };
 
