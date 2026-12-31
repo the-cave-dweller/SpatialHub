@@ -317,6 +317,7 @@ public:
     bool catalogPending = false;
     bool steamLibraryPending = false;  // No live Steam check has completed yet.
     bool steamChecksRequested = false;
+    std::string steamCheckLabel;
     bool useNoticeCache = false;
     bool unifiedGames = false;
     desktophome::Library library;

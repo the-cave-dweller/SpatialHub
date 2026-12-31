@@ -81,6 +81,27 @@ int main() {
   assert(checked == std::vector<std::string>{"123"});
   assert(!jobs.takeChecks());
 
+  {
+    PanelLibrary batch;
+    std::vector<prefs::Juego> many(50);
+    for (size_t i=0; i<many.size(); ++i) many[i].id = std::to_string(i);
+    many[48].installed = false;
+    many[49].store = stores::kHeroic;
+    std::atomic<int> active{0}, visits[50]{};
+    std::promise<void> releaseBatch;
+    const auto gate = releaseBatch.get_future().share();
+    assert(batch.prepare(many, [&](const auto &id) {
+      assert(++active <= 3);
+      ++visits[std::stoi(id)];
+      gate.wait();
+      --active;
+    }, 100));
+    eventually([&] { return active == 3; });
+    assert(!batch.takeChecks());
+    releaseBatch.set_value();
+    eventually([&] { return batch.takeChecks(); });
+    for (int i=0; i<50; ++i) assert(visits[i] == (i<48 ? 1 : 0));
+  }
   int visits = 0;
   {
     std::promise<void> inFirst, stop;

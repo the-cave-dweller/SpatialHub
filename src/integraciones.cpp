@@ -750,8 +750,8 @@ launchdecision::EffectsDecision effectsOf(const Ajustes &a) {
   const auto on = [&](const char *k) { const auto it = a.find(k); return it != a.end() && it->second == "1"; };
   launchdecision::EffectsInput in;
   in.inGame = on("efectos_juego");
-  in.daedalusInstalled = instalado("vkdaedalus");
-  in.basaltInstalled = instalado("vkbasalt");
+  // A disabled effect or an already resolved recipe needs no filesystem probes.
+  if (!in.inGame) return launchdecision::effectsLayer(in);
   in.daedalusOn = on("vkdaedalus");
   in.daedalusRun = on("vkdaedalus_run");
   in.basaltOn = on("vkbasalt");
@@ -760,6 +760,9 @@ launchdecision::EffectsDecision effectsOf(const Ajustes &a) {
     in.daedalusInstalled = chosen == launchdecision::EffectsLayer::VkDaedalus;
     in.basaltInstalled = chosen == launchdecision::EffectsLayer::VkBasalt;
     if (chosen == launchdecision::EffectsLayer::VkDaedalus) in.basaltOn = false;
+  } else {
+    in.daedalusInstalled = instalado("vkdaedalus");
+    in.basaltInstalled = instalado("vkbasalt");
   }
   return launchdecision::effectsLayer(in);
 }

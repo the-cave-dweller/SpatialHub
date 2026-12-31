@@ -6951,6 +6951,14 @@ void Hud::dibujaPanel(int vw, int vh) {
        and a section's name stay, they say more than the tab) */
     const bool titleRepeatsTab = tabsColumn && !settingsPage && !sectionTitle && cardTitle == nombrePest(st_.pestana);
     if (!homeContent && !titleRepeatsTab) text(cardTitle, titleX, headY + 15.0f * s, 20.0f * s, 1.0f, 1.0f, 1.0f, 1.0f);
+    if (st_.pestana == 2 && !st_.steamCheckLabel.empty()) {
+      const float x = titleX + (titleRepeatsTab ? 0.0f : textWidth(cardTitle, 20.0f * s) + 14.0f * s);
+      const float right = (backAtRightHere ? panelBack_.x : tarjeta.x + tarjeta.w) - 14.0f * s;
+      fuente_ = hayBarlow_ ? 1 : 0;
+      if (right - x > 60.0f * s)
+        textoCabe(st_.steamCheckLabel, x, headY + 18.0f * s, 14.0f * s,
+                  right - x, dim[0], dim[1], dim[2], 1.0f);
+    }
     if (sectionTitle) {
       const ItemPanel &head = st_.items.front();
       const float cy = tarjeta.y + 25.0f * s;
@@ -7020,8 +7028,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       // The alphabet can follow the mouse without sliding the game grid and its hit boxes under it.
       const bool games = st_.pestana == 1;
       // The categories have no index. Keep the footer button's anchor without reserving a blank strip.
-      // The library keeps a gutter on both sides, so the index and the scroll
-      // bar change side with the pointer and never cover a cover action.
+      // Symmetric gutters keep the grid fixed as the index changes sides.
       if (st_.unifiedGames || (!settingsHome && !homeContent && !fullPage)) {
         panelCuerpo_.w -= (games ? 2.0f : 1.0f) * (gw + 6.0f);
         panelCuerpo_.x += (games ? 1.0f : 1.0f - toRight) * (gw + 6.0f);
@@ -7573,7 +7580,7 @@ void Hud::dibujaPanel(int vw, int vh) {
       }
     }
   }
-  // The left shelf is independent of the letter strip and main scrollbar.
+  // The left shelf scrolls independently of the main list.
   clearSearch_ = {};
   const bool searchHover = st_.unifiedGames && st_.library.editing && searchBox_.inside(mx_,my_);
   const bool dentro = !searchHover && !st_.library.modal() && (panelCuerpo_.inside(mx_, my_) || (st_.neuralPassEditor && passEditorBox_.inside(mx_, my_))) && !st_.pad;   /* (1.98) with the controller's ring, only the ring highlights */
@@ -8794,12 +8801,14 @@ void Hud::dibujaPanel(int vw, int vh) {
   /* the bar on the right, only if there is more list than box. (v1.61, Noa3's PR #5) The thumb goes where the list really is
      (`st_.corrida`), not where the animation is: held with the mouse it has to follow the cursor and not lag behind. The area it is
      taken by is wider than the thumb, so that it is easy to take, and a click on the track takes the list there */
-  if (tope > 0.0f && (!marco || st_.unifiedGames)) {
+  // The visible index owns the edge, including its hit area during a side change.
+  const int indexCount = categoryPage ? 0 : (int)letters_.size();
+  if (tope > 0.0f && !indexCount && (!marco || st_.unifiedGames)) {
     const float largo = std::max(30.0f, panelCuerpo_.h * panelCuerpo_.h / contenidoAlto_);
     const float der = panelCuerpo_.x + panelCuerpo_.w;
     const float corrV = std::max(0.0f, std::min(tope, st_.corrida));
     const float sy = panelCuerpo_.y + (panelCuerpo_.h - largo) * (corrV / tope);
-    // In the desktop library the bar keeps to the index's side, in the grid's own margin.
+    // Keep the conventional drag handle for unindexed lists such as Recent.
     const bool barLeft = marco && st_.unifiedGames && gutterLeft_;
     panelScrollPulgar_ = {barLeft ? panelCuerpo_.x + 3.0f : der - 9.0f, sy, 6.0f, largo};
     panelScrollCaja_ = {barLeft ? panelCuerpo_.x : der - 16.0f, panelCuerpo_.y, 16.0f, panelCuerpo_.h};
@@ -8819,7 +8828,7 @@ void Hud::dibujaPanel(int vw, int vh) {
     const bool inGutter = gutter_.w > 0.0f && !gamesHalf_.on;   /* (3.1) in the card's own gutter */
     const bool onLeft = gamesHalf_.on ? fixedLeft : inGutter ? gutter_.x + 0.5f * gutter_.w < panelCuerpo_.x + 0.5f * panelCuerpo_.w : stripLeft_ && panelCuerpo_.x - 74.0f > panelCaja_.x;
     const float toRight = gamesHalf_.on || inGutter ? (onLeft ? 0.0f : 1.0f) : anima(clv(74), onLeft ? 0.0f : 1.0f, 0.070f);
-    const int n = categoryPage ? 0 : (int)letters_.size();   // a page has its strip in the title
+    const int n = indexCount;
     const bool index = settingsIndex();   /* (3.0.56) Ajustes' sections: icons, further apart than letters */
     const float most = index ? settingsindex::kStep : games::kStep;
     const float step = games::stripStep(n, panelCuerpo_.h, most), y0 = panelCuerpo_.y + games::stripY(0, n, panelCuerpo_.h, most) - 0.5f * step;

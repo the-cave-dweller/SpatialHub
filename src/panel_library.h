@@ -4,14 +4,16 @@
 #include "panel_cache.h"
 #include "stores.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
-// One reader for local artwork and one for the folder checks used by Steam notices.
+// Independent jobs for local artwork and bounded Steam folder checks.
 // Work owns its input. UI state, row indexes and the library itself stay on the panel thread.
 class PanelLibrary {
   using Games = std::vector<prefs::Juego>;
@@ -39,16 +41,30 @@ class PanelLibrary {
     return true;
   }
 
-  template<class Check> bool prepare(const Games &games, Check check) {
+  template<class Check> bool prepare(const Games &games, Check check, size_t readers = 1) {
     std::vector<std::string> ids;
     for (const auto &g : games)
       if (g.store == stores::kSteam && g.installed) ids.push_back(g.id);
     if (ids.empty()) return false;
-    checks_ = std::async(std::launch::async, [this, ids = std::move(ids), check] {
-      for (const auto &id : ids) {
-        if (stopping_) break;
-        check(id);
+    // Parallelize only independent, thread-safe file checks. Never wait for a
+    // slow drive on the panel thread, or spawn a reader per game.
+    readers = std::clamp<size_t>(readers, 1, std::min<size_t>(3, (ids.size() + 7) / 8));
+    checks_ = std::async(std::launch::async, [this, ids = std::move(ids), check, readers] {
+      std::atomic<size_t> next{0};
+      auto read = [&] {
+        while (!stopping_) {
+          const size_t i = next.fetch_add(1);
+          if (i >= ids.size()) break;
+          check(ids[i]);
+        }
+      };
+      std::vector<std::future<void>> helpers;
+      for (size_t i = 1; i < readers; ++i) {
+        try { helpers.push_back(std::async(std::launch::async, read)); }
+        catch (const std::system_error &) { break; }  // Remaining readers drain the queue.
       }
+      read();
+      for (auto &job : helpers) job.get();
     });
     return true;
   }

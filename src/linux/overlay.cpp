@@ -3603,6 +3603,8 @@ void Overlay::repaint() {
   if (d && d->tarjetaPuesta) d->pintar();
 }
 
+bool Overlay::hasPendingHits() const { return d && !d->golpes.empty(); }
+
 bool Overlay::takeGolpe(Golpe &g) {
   if (!d || d->golpes.empty()) return false;
   g = d->golpes.front();
