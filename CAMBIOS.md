@@ -1,5 +1,13 @@
 # SpatialHub · Release notes
 
+## 4.0.2 · Faster Integrations and a single game index
+
+[Release notes and screenshots](docs/releases/v4.0.2.md) · [Guía de actualización](README.es.md#actualizar)
+
+- Integrations shows the local defaults while up to three background readers check installed Steam games. You can scroll and expand sections. Edits, per-game settings and writes wait for the current library to finish checking.
+- The panel skips the first redundant refresh and avoids probing effect installations for disabled effects or an already selected layer.
+- The alphabetical index replaces the scrollbar and its drag area on both edges of Games. Lists without an index, including Recent, keep the scrollbar.
+
 ## 4.0 · Desktop and Console on Plasma
 
 [Release notes and screenshots](docs/releases/v4.0.md) · [Guía de actualización](README.es.md#actualizar)

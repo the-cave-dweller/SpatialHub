@@ -1,6 +1,6 @@
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="Apoya SpatialHub en PayPal"></a></p>
 
-# SpatialHub 4.0
+# SpatialHub 4.0.2
 
 **[Instalar](#instalar) · [Actualizar](#actualizar) · [Guía del mando](docs/CONSOLA.md) · [Todas las funciones](docs/FUNCIONES.md) · [English](README.md)**
 
@@ -22,6 +22,8 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 ### Novedades de la biblioteca
 
+- **Integraciones más rápidas.** Puedes consultar tus ajustes generales y desplegar secciones mientras el panel revisa las carpetas de Steam. Al terminar la revisión se habilita la edición.
+- **Una sola barra de desplazamiento.** En Juegos, elige una letra para saltar a ese grupo o usa la rueda. El alfabeto sigue al puntero a cualquiera de los dos lados. Recientes conserva su barra normal.
 - **Tus tiendas en una sola vista.** Explora los títulos de Steam y los juegos instalados con Heroic, Lutris o Faugus. Con **Sincronizar bibliotecas** puedes actualizar todas las cuentas vinculadas o una sola tienda. Las cuentas disponibles se revisan en segundo plano cada seis horas. Steam gestiona el inicio de sesión y las compras.
 - **Menos espera al volver.** El panel carga el catálogo y las imágenes en segundo plano y reutiliza las entradas y miniaturas que siguen iguales. Si el juego solo tiene un icono pequeño o le falta la imagen, genera una portada local con su título. Cuando encuentra la portada original, le da prioridad.
 - **Accesos a tu gusto.** Arrastra una categoría de Ajustes a la barra de pestañas. Usa la chincheta de la esquina para elegir dónde abre el panel. En Juegos puedes cambiar entre mando y ratón sin perder la selección.
@@ -38,7 +40,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 </details>
 
-[Notas de la versión 4.0 en inglés](docs/releases/v4.0.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
+[Notas de la versión 4.0.2 en inglés](docs/releases/v4.0.2.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
 
 ## Actualizar
 
