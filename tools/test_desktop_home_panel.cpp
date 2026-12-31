@@ -356,7 +356,10 @@ int main() {
   render();
   assert(state.corrida>0 && findRow(last).first>0 && findRow(firstCover).first<0);
   assert(findRow(0).first<0 && findRow(1).first==search.first && findRow(1).second<search.second);
+  // The removed thumb must not retain an invisible drag target.
   hud.arrastraScroll(0,0);
+  assert(state.corrida>0);
+  hud.correr(-10000);
   render();
   assert(state.corrida==0 && findRow(firstCover)==top && findRow(0)==hero);
   hud.setMouse(-1,-1);
@@ -697,21 +700,72 @@ int main() {
     prefs::Juego j;
     j.nombre = std::string(1,char('A'+k/2)) + std::to_string(k);
     j.id = std::to_string(k+100);
+    j.ultimaVez = 1000 + k;
     games.push_back(j);
   }
   render();
-  bool letter = false;
-  for (int y=0;y<720;y+=4) for (int x=0;x<1280;x+=4)
-    if (hud.hitDetalle(x,y,nullptr,nullptr,nullptr)==Hud::HitPanelLetters) {
+  // Move the strip to both edges, including a round trip through an unindexed list.
+  auto checkStrip = [&](bool left, bool indexed) {
+    hud.setMouse(left ? 120.f : 1160.f, 350.f);
+    hud.begin(1280,720);
+    hud.begin(1280,720);
+    bool letter = false, bar = false;
+    for (int y=0;y<720;y+=4) for (int x=0;x<1280;x+=4) {
+      const auto hit = hud.hitDetalle(x,y,nullptr,nullptr,nullptr);
+      if (hit == Hud::HitPanelScroll) bar = true;
+      if (hit != Hud::HitPanelLetters) continue;
+      assert((x < 640) == left);
       hud.toLetter(y,x);
       letter = true;
     }
-  assert(letter && state.corrida>100);
+    assert(letter == indexed && bar != indexed);
+    if (!indexed) {
+      hud.arrastraScroll(720,0);
+      assert(state.corrida > 100);
+      hud.arrastraScroll(0,0);
+      assert(state.corrida == 0);
+    } else {
+      assert(state.corrida > 100);
+      hud.correr(-10000);
+      assert(state.corrida == 0);
+    }
+  };
+  checkStrip(false, true);
+  checkStrip(true, true);
+  lib.list = List::Recent;
+  render();
+  checkStrip(true, false);
+  lib.list = List::Installed;
+  render();
+  checkStrip(false, true);
+  hud.setMouse(-1,-1);
   lib.game = games.back().id;
   render();
   modalTargets();
   lib.close();
   state.corrida=0;
+  state.pestana=2;
+  state.useNoticeCache = state.steamLibraryPending = true;
+  state.steamChecksRequested = false;
+  prefs::integracionesDe("");
+  render();
+  assert(state.steamChecksRequested && !state.steamCheckLabel.empty());
+  assert(std::find(ids.begin(),ids.end(),"plegar:integ-reescalado") != ids.end());
+  assert(std::none_of(ids.begin(),ids.end(),[](auto &id) {
+    return !id.empty() && id.rfind("guesthouse:",0)!=0 && id.rfind("plegar:",0)!=0;
+  }));
+  assert(prefs::aplicar("plegar:integ-reescalado",0,0,true,games,&err,&close));
+  render();
+  assert(std::find(ids.begin(),ids.end(),"integ:reescalar") == ids.end());
+  prefs::integracionesDe(games.front().id);
+  render();
+  assert(std::find(ids.begin(),ids.end(),"plegar:integ-reescalado") == ids.end());
+  prefs::integracionesDe("");
+  state.steamLibraryPending = state.useNoticeCache = false;
+  render();
+  assert(std::find(ids.begin(),ids.end(),"integ:reescalar") != ids.end());
+  assert(state.steamCheckLabel.empty());
+  assert(std::find(ids.begin(),ids.end(),"integ:escribir") != ids.end());
   state.pestana=3;
   // A category on the tab row is that tab alone: it has no stops to walk
   // and Ajustes neither lists it nor steps into it.

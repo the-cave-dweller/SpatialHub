@@ -1,6 +1,6 @@
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/thanks.svg" height="34" alt="Support SpatialHub on PayPal"></a></p>
 
-# SpatialHub 4.0
+# SpatialHub 4.0.2
 
 **[Install](#install) · [Update](#update) · [Controller guide](docs/CONSOLE.md) · [All features](docs/FEATURES.md) · [Español](README.es.md)**
 
@@ -22,6 +22,8 @@ It uses the game's depth when available or estimates it with a compatible model.
 
 ### What's new in the library
 
+- **Faster Integrations.** Read your global settings and expand sections while the panel checks Steam game folders. Editing becomes available when the checks finish.
+- **One scroll control.** In Games, choose a letter to jump to a group or use the wheel. The alphabet follows the pointer to either edge. Recent keeps its scrollbar.
 - **One view across stores.** Browse Steam titles and games installed through Heroic, Lutris or Faugus. Select **Sync libraries** for all linked accounts or a single store. Eligible accounts refresh in the background every six hours. Steam handles sign-in and purchases.
 - **A quicker second visit.** The panel loads the catalogue and artwork in the background, then reuses unchanged entries and thumbnails. A small icon or missing artwork gets a local title poster. A real cover takes priority when it becomes available.
 - **Shortcuts that stay put.** Pin a settings category by dragging it to the tab bar. Use the corner pin to pick your startup page. Change input devices in Games and keep the selected title.
@@ -38,7 +40,7 @@ It uses the game's depth when available or estimates it with a compatible model.
 
 </details>
 
-[4.0 release notes](docs/releases/v4.0.md) · [Full change history](CAMBIOS.md) · [Display compatibility and SBS tests](docs/research/sbs/README.md)
+[4.0.2 release notes](docs/releases/v4.0.2.md) · [Full change history](CAMBIOS.md) · [Display compatibility and SBS tests](docs/research/sbs/README.md)
 
 ## Update
 

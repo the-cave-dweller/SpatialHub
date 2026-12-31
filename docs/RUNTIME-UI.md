@@ -163,7 +163,7 @@ alias for Games (1). Keep saved tab order, explicit destinations and the existin
 When the library is empty, leave the store and account tools reachable.
 
 Show the selected game with its full poster, landscape when available and stable controls.
-Use a single scroll offset and scrollbar. The feature occupies two or three cells in the first
+Use a single scroll offset and one navigation strip. The feature occupies two or three cells in the first
 row on wide panels. Each subsequent row starts at the left edge. Favourites and Recent are
 filters. With Installed in sight and no search, the starred games also take the rest of the
 first row as a carousel with Console's projection, in the order they were starred. The front
@@ -190,7 +190,8 @@ Project the poster, its rim and the centres of the corner controls together.
 Keep hit areas aligned to the projected controls and inside the original tile. Keep captions still.
 Horizontal desktop tabs use the dashboard underline and preserve the full clickable area. Respect disabled animations. On narrow surfaces stack the
 feature above the catalogue. The alphabet jumps to the first row with each initial and its star
-returns to the favourites. The alphabet and the scroll bar sit on the pointer's side of the list.
+returns to the favourites. The alphabet follows the pointer to either side. Omit the ordinary thumb and its drag target
+while the index is visible. Keep the thumb for long lists without an index.
 Keep search and list selection reachable for empty results. Recent uses play order.
 
 Pin Games, 3D on compatible displays, Smoothness, Integrations and Settings along the top by
@@ -256,6 +257,13 @@ omit the button and retain another way to open Console.
   and highlight. Keep disabled choices dim and distinguish an inactive power action from a selection.
 - Reserve space for slider values and shrink the track before clipping a long label. Leave the
   controller, live preview and playback layouts independent. Respect the user's saved tab positions.
+
+### Loading Integrations
+
+Show the local defaults and allow scrolling and expanding sections while Steam folders are
+being checked. Keep changes, per-game settings and write status unavailable until the checks
+for the current catalogue finish. A library refresh supersedes checks for an earlier catalogue.
+The panel uses up to three concurrent folder readers. Closing the panel stops new work.
 
 ### Store bar and accounts
 

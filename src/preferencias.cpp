@@ -3083,23 +3083,31 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       }
     }
   }
-  // Never expose controls based on partially checked Steam options.
-  if (st.steamLibraryPending) {
-    st.steamChecksRequested = true;  // The editor always needs live checks.
-    Hud::ItemPanel status;
-    status.tipo = Hud::ItemPanel::Nota;
-    status.rotulo = idioma::tr("Actualizando…");
-    pon(std::move(status), "");
-    return;
+  // Global defaults live in the local profile. Show them while the folder checks
+  // run, but never construct an editable Steam row from a partial result.
+  const bool preview = st.steamLibraryPending;
+  if (preview) {
+    st.steamChecksRequested = true;
+    // Use the desktop heading for progress so removing it never shifts the rows.
+    const auto label = "Steam · " + std::string(idioma::tr("Actualizando…"));
+    if (st.marco && st.onDesktop && jid.empty() && !st.catalogPending) {
+      st.steamCheckLabel = label;
+    } else {
+      Hud::ItemPanel status;
+      status.tipo = Hud::ItemPanel::Nota;
+      status.rotulo = label;
+      pon(std::move(status), "");
+    }
+    if (!jid.empty() || st.catalogPending) return;
   }
+  const auto globalStart = ids.size();
   /* what there is now: integraciones.conf with what was changed in Steam from outside (without saving: it is only looked
      at) */
   integ::Estado e = integ::cargar();
   std::map<std::string, std::string> steam;
   std::string errSteam;
-  const bool haySteam = integ::leerSteam(steam, &errSteam);
+  const bool haySteam = !preview && integ::leerSteam(steam, &errSteam);
   if (haySteam) integ::sincronizar(e, appids, steam);
-  const std::map<std::string, std::string> pend = haySteam ? integ::porEscribir(e, appids, steam) : std::map<std::string, std::string>{};
   const integ::Ajustes ef = integ::efectivo(e, jid);
   const auto jj = jid.empty() ? e.juegos.end() : e.juegos.find(jid);
   const bool hayJuego = jj != e.juegos.end();
@@ -3163,7 +3171,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       row(piece, std::any_of(set.begin(), set.end(), [&](const ownlist::Piece &p) { return p.text == piece; }), idioma::tr("Lo añadiste tú: su aspa lo quita de la lista y de todos los juegos"));
     for (const ownlist::Piece &p : set)
       if (!p.listed) row(p.text, true, idioma::tr("Venía en la línea de Steam: su aspa lo quita de ella"));
-    if (g_integDetectado) {
+    if (g_integDetectado && !preview) {
       std::vector<integ::Detectado> found;
       for (const integ::Detectado &d : integ::detect(k, e))
         if (std::find(list.begin(), list.end(), d.pieza) == list.end() && !ownlist::isSet(k, value, list, d.pieza)) found.push_back(d);
@@ -3215,7 +3223,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       }
     }
   };
-  if (jid.empty()) offerRows();
+  if (jid.empty() && !preview) offerRows();
 
   /* a game's: its name at the top and the button to go back to everybody's */
   if (!jid.empty()) {
@@ -3788,7 +3796,7 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
       st.items[kg].nota = idioma::tr("Los juegos van por la capa WSI de gamescope con __NV_DISABLE_EXPLICIT_SYNC=1; solo los que generan cuadros con MAKO o lsfg-vk van por Xwayland con DISABLE_GAMESCOPE_WSI=1. MAKO no reescala");
   }
   /* (v1.36) Steam's overlay, next to gamescope: it is turned on with it. What Steam says now, in the note */
-  if (gsAbierto && val("gamescope") == "1" && !stores::isOther(jid)) {   /* (1.98) Steam's own: not in another store's game */
+  if (!preview && gsAbierto && val("gamescope") == "1" && !stores::isOther(jid)) {   /* (1.98) Steam's own: not in another store's game */
     const size_t ks = interruptor("superposicion", idioma::tr("Superposición de Steam"),
                                   idioma::tr("Dentro de gamescope, Steam sabe por ella que el juego tiene el foco: sin ella no le activa el mando. Se enciende al poner gamescope; apagada aquí, no se toca la de Steam."));
     if (val("superposicion") == "1") {
@@ -3810,6 +3818,20 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
     ownRows(ownlist::kGamescope, idioma::tr("Añadir una opción de gamescope"), "-r 60", idioma::tr("Las que no tienen fila aquí. Escríbela y pulsa Intro: queda encendida en la lista, con su casilla y su aspa."));
   }
 
+  if (preview) {
+    // Folds only change layout. Erase every other action, including dropdown
+    // subcommands, so keyboard, controller and mouse share the same guard.
+    for (size_t i = globalStart; i < ids.size(); ++i) {
+      if (ids[i].empty() || ids[i].rfind("plegar:", 0) == 0) continue;
+      auto &row = st.items[i];
+      ids[i].clear();
+      row.apagado = true;
+      row.borrable = false;
+      row.estadosOpc.assign(row.opciones.size(), 2);
+      if (row.tipo == Hud::ItemPanel::Boton) row.valor = false;
+    }
+    return;
+  }
   /* (1.98) another store's game: what goes in each of its own fields, by the name that store gives them, and whether its file says it */
   if (stores::isOther(jid)) {
     const int t = stores::storeOf(jid);
@@ -3893,7 +3915,8 @@ void filasIntegraciones(Hud::State &st, const std::vector<Juego> &juegos, std::v
   {
     Hud::ItemPanel b;
     b.tipo = Hud::ItemPanel::Boton;
-    const int n = (int)pend.size();
+    // Only Steam's write status needs the whole-library comparison.
+    const int n = haySteam ? (int)integ::porEscribir(e, appids, steam).size() : 0;
     const bool abierto = integ::steamAbierto();
     if (!haySteam) {
       b.rotulo = idioma::tr("No se encontró la configuración de Steam");
@@ -15522,6 +15545,7 @@ static void llenarFilas(Hud::State &st, const Valores &v, const std::vector<Jueg
   st.oemPanel = !depthGameKey().empty() && depthmem::modeOf(depthGameKey()) == "oem";
   if (std::getenv("ODYSSEYVK_HUD_OEM")) st.oemPanel = true;
   st.neuralPassEditor = false;
+  st.steamCheckLabel.clear();
   st.items.clear();
   ids.clear();
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {

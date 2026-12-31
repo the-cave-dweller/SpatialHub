@@ -1496,7 +1496,11 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
   bool waitForTestRelease = false;
   storesync::State storeSync;
   auto gamepadProfiles = padprofiles::load();
+  std::string integrationSignature;
+  double checksStarted = 0.0;
+  unsigned catalogVersion = 0, checksVersion = 0;
   auto rellenar = [&] {
+    const double fillStart = panelcache::tracing() ? relojA() : 0.0;
     if (st.pestana == panellayout::kGamepadTab) st.gamepadBindings = gamepadProfiles[st.gamepadProfile];
     else if (st.gamepadTesting) {
       st.gamepadTesting = false;
@@ -1518,16 +1522,23 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
     if (st.pestana == 1 || st.pestana == panellayout::kDesktopHome || st.ultrawide) ponCaratulas();
     const prefs::Valores settings = prefs::leer();
     st.steamChecksRequested = false;
+    // Sample before reading the rows, so a concurrent file change still triggers a refresh.
+    if (st.pestana == 2) integrationSignature = prefs::firmaIntegraciones();
     prefs::llenar(st, settings, juegos, ids);
     if (!st.catalogPending && st.steamLibraryPending && !library.checking()) {
       if (st.steamChecksRequested) {
         if (panelcache::tracing()) std::fprintf(stderr,"[cache] Steam notices: checking games\n");
-        if (!library.prepare(juegos, [](const std::string &id) { (void)integ::sinCapa(id); })) {
+        checksStarted = relojA();
+        checksVersion = catalogVersion;
+        if (!library.prepare(juegos, [](const std::string &id) { (void)integ::sinCapa(id); }, 3)) {
           st.steamLibraryPending = st.useNoticeCache = false;
           prefs::llenar(st, settings, juegos, ids);
         }
       } else if (panelcache::tracing()) std::fprintf(stderr,"[cache] Steam notices: reused\n");
     }
+    if (st.pestana == 2 && panelcache::tracing())
+      std::fprintf(stderr, "[panel] Integrations: %zu rows, checking=%d, fill=%.2f ms\n",
+                   st.items.size(), st.steamLibraryPending, (relojA() - fillStart) * 1000.);
     if (st.unifiedGames && st.library.needsHistory() &&
         !history.valid() && !st.library.history) {
       std::set<std::string> installed;
@@ -2536,7 +2547,7 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
   auto activeStore = [&] {
     return st.storeView >= 0 && size_t(st.storeView)<st.stores.size() ? st.stores[st.storeView].id : -1;
   };
-  unsigned catalogVersion = 0, restVersion = 0;
+  unsigned restVersion = 0;
   double restWait = 0.0, restLooked = -10.0;
   float gamesAt = 0.0f;   /* (v1.77) where Juegos' list was on leaving it by a cover's button */
   /* (2.2) Efectos (5) and Fondos (6) open in the column on the left, with their preview in the rest of the screen: in the full-screen panel */
@@ -2650,7 +2661,9 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
   const double durAparicion = entornoOdyssey("ODYSSEYVK_APARICION_SEG") ? std::max(0.01, std::atof(entornoOdyssey("ODYSSEYVK_APARICION_SEG"))) : 0.16;
   while (!g_cierraPanel && !ov.conexionCaida() && !ov.entradaCerrada()) {
     /* (v1.18) and while a grouped drop-down scrolls by itself, at ~60 frames per second */
-    const int panelWait = aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8
+    // Pick up short checks at the next frame. Keep the idle timeout for slow drives.
+    const bool quickCheck = st.pestana == 2 && library.checking() && reloj() - checksStarted < 0.35;
+    const int panelWait = aparA < 1.0f ? 5 : st.aparicion < 1.0f ? 8 : quickCheck ? 12
         : (ov.hud().autodesplazando() || headFd >= 0 || headShared || padHere ? 16 : (guion.empty() ? 100 : 20));
     ov.waitAndDispatch(std::min(panelWait, ov.hud().videoPreviewWaitMillis()));
     Overlay::Golpe g;
@@ -2658,7 +2671,9 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
     if (storeSync.poll(reloj())) { rellenar(); repintar = true; }
     // Apply results between gestures, and let the opening animation finish before
     // deriving Steam notices. Use the current selection and search rather than a saved row.
-    const bool canUpdate = !g_cierraPanel && st.arrastrando < 0 && st.movingTab < 0 && st.movingCard < 0;
+    // Consume preview clicks against the same row IDs that were displayed.
+    const bool previewHit = st.pestana == 2 && st.steamLibraryPending && (ov.hasPendingHits() || !golpesGuion.empty());
+    const bool canUpdate = !g_cierraPanel && !previewHit && st.arrastrando < 0 && st.movingTab < 0 && st.movingCard < 0;
     const double syncNow = reloj();
     if (interactive && st.onDesktop && canUpdate) {
       if (storeSync.schedule.checkAccounts(syncNow) && pluginupdates::online()) accounts::startDueRefresh();
@@ -2687,7 +2702,8 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
     }
     const bool artworkReady = canUpdate && library.takeArt(juegos, loadArt);
     const bool noticesReady = canUpdate && aparA >= 1.0f && st.aparicion >= 1.0f && library.takeChecks();
-    if (noticesReady) st.steamLibraryPending = false;
+    // A rescan can replace the catalogue while a previous check is in flight.
+    if (noticesReady && checksVersion == catalogVersion) st.steamLibraryPending = false;
     if ((artworkReady || noticesReady) && std::getenv("SPATIALHUB_FILL_TRACE"))
       std::fprintf(stderr, "[panel] Background work complete after %.0f ms (artwork=%d, Steam checks=%d)\n",
                    (reloj() - tA0) * 1000.0, artworkReady, noticesReady);
@@ -4712,6 +4728,7 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
         std::string aviso;
         bool cerrar = false;
         std::string id = g.item >= Hud::kGamesRow ? st.gamesIds[(size_t)(g.item - Hud::kGamesRow)] : ids[(size_t)g.item];   /* (v1.89) */
+        if (st.pestana == 2 && st.steamLibraryPending && id.empty()) continue;
         int subA = g.sub;
         auto provider = [&](int t) {
           previousPick.clear();
@@ -5488,11 +5505,8 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
        It is only remade if something changed (integ::firma: some file dates and steam.pid); remaking it whole is reading
        and parsing Steam's localconfig.vdf */
     if (st.pestana == 2 && reloj() - miradaRend >= 2.0) {
-      static std::string firmaInteg;
       miradaRend = reloj();
-      std::string f = prefs::firmaIntegraciones();
-      if (f != firmaInteg) {
-        firmaInteg = std::move(f);
+      if (prefs::firmaIntegraciones() != integrationSignature) {
         rellenar();
         repintar = true;
       }

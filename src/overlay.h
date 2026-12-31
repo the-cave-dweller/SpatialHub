@@ -94,6 +94,7 @@ public:
   bool puedeAparecerSola() const;
   bool lienzoPuesto() const;   /* the compositor already has a whole frame of the panel */
   bool aparicion(float a);
+  bool hasPendingHits() const;
   bool takeGolpe(Golpe &g);
   /* (v1.72) the panel at rest (attract.h): the last time the mouse or the keyboard did something here (CLOCK_MONOTONIC), and the games'
      covers in a layer of their own over everything. `cover.x...`: its box in the grid, in pixels of the canvas. False if it could not be put */
