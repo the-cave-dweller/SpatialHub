@@ -22,7 +22,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 ### Novedades de la biblioteca
 
-- **Abre la versión instalada.** El actualizador reconoce los accesos originales de la versión de prueba Neo, guarda una copia y dirige el menú al panel instalado. Conserva los comandos personalizados.
+- **Abre la versión instalada.** El actualizador reconoce los accesos estándar de las versiones de prueba, incluida Neo, guarda una copia y dirige el menú al panel instalado. Conserva los comandos personalizados.
 - **Integraciones más rápidas.** Puedes consultar tus ajustes generales y desplegar secciones mientras el panel revisa las carpetas de Steam. Al terminar la revisión se habilita la edición.
 - **Una sola barra de desplazamiento.** En Juegos, elige una letra para saltar a ese grupo o usa la rueda. El alfabeto sigue al puntero a cualquiera de los dos lados. Recientes conserva su barra normal.
 - **Tus tiendas en una sola vista.** Explora los títulos de Steam y los juegos instalados con Heroic, Lutris o Faugus. Con **Sincronizar bibliotecas** puedes actualizar todas las cuentas vinculadas o una sola tienda. Las cuentas disponibles se revisan en segundo plano cada seis horas. Steam gestiona el inicio de sesión y las compras.

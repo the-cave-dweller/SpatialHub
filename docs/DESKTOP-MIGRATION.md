@@ -36,13 +36,14 @@ A missing visible game defers the visit. Explicit tab requests, controller entry
 playback keep their own routes. The visit is recorded after the compositor accepts
 the panel. Another pinned tab stays in effect from the beginning.
 
-## Neo preview shortcuts
+## Preview shortcuts
 
-A generated Neo shortcut can still open the preview even after the normal service
-has restarted. The helper recognizes the two original launcher templates by the
-checksums of their `.before-neo-launcher` backups. It compares the entire generated
-entry with the override. An edited command, hidden entry, missing backup or mixed
-preview paths require review before the helper changes any of the entries.
+The desktop helper recognizes the current and pre-Console launcher templates
+for both menu IDs and the video association. It allows different preview names
+and locations, including Neo and folders that have since been removed. No backup
+from the preview installer is required. It checks the command and arguments of
+each action against the template without running the previous build. A wrapper,
+an extra argument or a hidden override requires review before any entry changes.
 
 When the installed service is enabled, the helper also saves the matching preview's
 conflicting login link in `desktop-before-4`. The preview binaries and its service
