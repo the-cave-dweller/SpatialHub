@@ -96,4 +96,64 @@ mv "$work/odysseyvk.original" "$apps/odysseyvk.desktop"
 bash "$helper" --prepare
 test "$(cat "$pin")" = 3
 test ! -e "$state/home-v1.pending"
+
+# Reproduce a generated preview on a desktop where the current service is
+# already enabled. Use the original launcher format, before Console was added.
+export XDG_STATE_HOME="$work/preview-state"
+preview="$HOME/Test build/SpatialHub"
+old_unit="$preview/share/systemd/user/spatialhub-integrado.service"
+wants="${unit%/*}/graphical-session.target.wants"
+link="$wants/spatialhub-integrado.service"
+mkdir -p "$wants" "${old_unit%/*}"
+printf 'ExecStart=%s/bin/spatialhub serve\n' "$prefix" > "$unit"
+printf 'Conflicts=odysseyvk-serve.service\nExecStart="%s/bin/spatialhub" serve\n' "$preview" > "$old_unit"
+ln -s "$unit" "$wants/"
+ln -s "$old_unit" "${unit%/*}/"
+ln -s "$old_unit" "$link"
+for name in spatialhub odysseyvk; do
+  file="$apps/$name.desktop"
+  sed -e 's/^Actions=console;desktop;/Actions=/' -e '/^\[Desktop Action console\]/,$d' "$repo/$name.desktop" |
+    sed '${/^$/d;}' > "$file.before-neo-launcher"
+  awk -v bin="$preview/bin/" '
+    /^Name(\[es_MX\])?=SpatialHub$/ { $0 = $0 " Neo" }
+    /^Exec=spatialhub(-panel)?( |$)/ { sub(/^Exec=/, ""); $1 = "Exec=\"" bin $1 "\"" }
+    /^TryExec=spatialhub-panel$/ { $0 = "TryExec=" bin "spatialhub-panel" }
+    { print }
+  ' "$file.before-neo-launcher" > "$file"
+  cp "$file" "$work/$name.preview"
+done
+cp "$repo/odysseyvk-play.desktop" "$apps/"
+echo 'Hidden=true' >> "$apps/odysseyvk.desktop"
+expect_failure bash "$helper" --prepare
+cmp "$work/spatialhub.preview" "$apps/spatialhub.desktop"
+test -L "$link"
+cp "$work/odysseyvk.preview" "$apps/odysseyvk.desktop"
+backup="$apps/odysseyvk.desktop.before-neo-launcher"
+mv "$backup" "$backup.saved"
+expect_failure bash "$helper" --prepare
+echo edited > "$backup"
+expect_failure bash "$helper" --prepare
+mv "$backup.saved" "$backup"
+echo 'ExecStart=/custom' >> "$old_unit"
+expect_failure bash "$helper" --prepare
+cmp "$work/odysseyvk.preview" "$apps/odysseyvk.desktop"
+test -L "$link"
+sed -i '$d' "$old_unit"
+bash "$helper" --prepare
+bash "$helper" --running
+bash "$helper" --prepare
+bash "$helper" --verify
+test ! -L "$link"
+test -L "${unit%/*}/spatialhub-integrado.service"
+test -L "$wants/odysseyvk-serve.service"
+for name in spatialhub odysseyvk; do
+  grep -Fxq "Exec=\"$prefix/bin/spatialhub-panel\" --games" "$apps/$name.desktop"
+done
+ln -s "$work/custom" "$link"
+expect_failure bash "$helper" --restore
+grep -Fxq "Exec=\"$prefix/bin/spatialhub-panel\"" "$apps/spatialhub.desktop"
+rm "$link"
+bash "$helper" --restore
+test "$(readlink "$link")" = "$old_unit"
+for name in spatialhub odysseyvk; do cmp "$work/$name.preview" "$apps/$name.desktop"; done
 echo 'Desktop migration and rollback tests passed.'

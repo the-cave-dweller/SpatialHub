@@ -5523,11 +5523,12 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
         if (!first) rellenar(), repintar = true;
       }
     }
-    /* the version check (v0.95): when it ends it repaints with what GitHub said */
+    // A cached release can lag behind the installed build. Show the running version when current.
     if (prefs::comprobacionEnMarcha() && prefs::vigilarComprobacion()) {
       const prefs::Actualizacion a = prefs::estadoActualizacion();
       st.pie = a.remota.empty() ? std::string(idioma::tr("no se pudo mirar GitHub (¿hay conexión?)"))
-                                : idioma::trf(a.pendiente ? "hay una versión nueva: SpatialHub {}" : "estás al día (SpatialHub {})", {a.remota});
+                                : a.pendiente ? idioma::trf("hay una versión nueva: SpatialHub {}", {a.remota})
+                                              : idioma::trf("estás al día (SpatialHub {})", {ODYSSEYVK_VERSION});
       rellenar();
       repintar = true;
     }

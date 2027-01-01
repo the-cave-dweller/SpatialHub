@@ -6779,8 +6779,11 @@ void Hud::dibujaPanel(int vw, int vh) {
         const bool close = hg || (my_ >= tarjeta.y && my_ <= tarjeta.y + tarjeta.h && std::fabs(mx_ - edge) < 26.0f * s);
         const float rn = realce(clv(105, (uint64_t)g), close), rg = realce(clv(106, (uint64_t)g), hg);
         const float tall = (44.0f + 40.0f * rn + 60.0f * rg) * s, w = 3.0f * s;
-        mask9({g == 0 ? edge - 6.0f * s : edge + 3.0f * s, tarjeta.y + (tarjeta.h - tall) * 0.5f, w, tall}, 0, 1.5f * s, mezcla(ink[0], accent[0], rg), mezcla(ink[1], accent[1], rg),
-              mezcla(ink[2], accent[2], rg), 0.20f + 0.25f * rn + 0.50f * rg);
+        // A second vertical mark by the alphabet looks like a scrollbar.
+        // Keep the full resize target and reveal its grip only during a drag in Games.
+        if (st_.pestana != 1 || mine)
+          mask9({g == 0 ? edge - 6.0f * s : edge + 3.0f * s, tarjeta.y + (tarjeta.h - tall) * 0.5f, w, tall}, 0, 1.5f * s, mezcla(ink[0], accent[0], rg), mezcla(ink[1], accent[1], rg),
+                mezcla(ink[2], accent[2], rg), 0.20f + 0.25f * rn + 0.50f * rg);
         if (hg && !mine) gripHelp = true;
       }
     fuente_ = hayBarlow_ ? 2 : 0;

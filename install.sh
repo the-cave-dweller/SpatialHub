@@ -12,7 +12,7 @@ if [ "${1:-}" = --native ]; then
     if /usr/bin/spatialhub service status >/dev/null 2>&1; then check=--running; fi
     # The package is installed. An entry that needs a look is reported, not an error.
     if ! bash "$helper" --prepare || ! bash "$helper" "$check"; then
-      echo "[install] The menu entries were left as they are. Check them with: bash $helper --verify" >&2
+      echo "[install] Desktop verification failed. Check with: bash $helper --verify" >&2
     fi
   fi
   exit 0
@@ -300,11 +300,12 @@ mkdir -p "$datos/applications"
 # leaves %F empty: the viewer answers "falta el archivo" and exits with code 2, so the menu icon opened nothing. The
 # association with videos lives apart, in odysseyvk-play.desktop (NoDisplay, it does not appear in the menu).
 # Bind both desktop IDs to this prefix, including the legacy taskbar icon.
-# By now the program is installed and its service restarted. An entry that
-# needs a look must not turn that into a failed installation or update.
+# A service restart by itself cannot confirm what the next menu click opens.
+desktop_ok=true
 if ! bash "$prefix/lib/odysseyvk/desktop-migration.sh" --prepare ||
    ! bash "$prefix/lib/odysseyvk/desktop-migration.sh" "$desktop_check"; then
-  echo "[install] The menu entries were left as they are. Check them with: bash $prefix/lib/odysseyvk/desktop-migration.sh --verify" >&2
+  desktop_ok=false
+  echo "[install] Installed the files but could not verify the desktop. Check with: bash $prefix/lib/odysseyvk/desktop-migration.sh --verify" >&2
 fi
 if command -v gtk-update-icon-cache >/dev/null 2>&1; then
   gtk-update-icon-cache -q -t -f "$datos/icons/hicolor" || true
@@ -314,7 +315,7 @@ update-desktop-database "$datos/applications" 2>/dev/null || true
 if command -v dbus-send >/dev/null 2>&1 && [ -n "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
   dbus-send --session --type=signal /KIconLoader org.kde.KIconLoader.iconChanged int32:0 >/dev/null 2>&1 || true
 fi
-echo "Installed the SpatialHub icon and launchers in $datos"
+if "$desktop_ok"; then echo "Installed the SpatialHub icon and launchers in $datos"; fi
 
 # --- the old name (odyssey3d): turn off and remove what gets in the way -------
 # Since v0.57 everything is called odysseyvk. The old service has to be turned off: two watchers looking at the same
@@ -358,3 +359,6 @@ Window watcher commands:
   spatialhub service log -f
   spatialhub service status
 EOF
+# Existing updaters already use pkexec. Reserve 4 for incomplete desktop
+# updates and keep direct manual installs usable with custom launchers.
+if ! "$desktop_ok" && [[ "$su" == pkexec ]]; then exit 4; fi

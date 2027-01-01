@@ -1,4 +1,5 @@
 /* generado por tools/traducciones.py: no editar a mano */
+{"Revisa el acceso del menú y el servicio antes de volver a actualizar.", {"Check the menu shortcut and service before updating again.", "Vérifiez le raccourci du menu et le service avant de relancer la mise à jour.", "Prüfe den Menüeintrag und den Dienst vor dem nächsten Update.", "再次更新前，请检查菜单快捷方式和服务。", "再度更新する前に、メニューのショートカットとサービスを確認してください。", "Перед повторным обновлением проверьте ярлык в меню и службу."}},
 {"No volver a preguntar", {"Don't ask again", "Ne plus demander", "Nicht mehr fragen", "不再询问", "今後確認しない", "Больше не спрашивать"}},
 {"Plano de apoyo", {"Screen plane", "Plan d'appui", "Bildebene", "支撑平面", "基準面", "Опорная плоскость"}},
 {"Profundidad", {"Depth", "Profondeur", "Tiefe", "深度", "奥行き", "Глубина"}},
