@@ -72,26 +72,47 @@ refresh() {
   if command -v update-desktop-database >/dev/null; then update-desktop-database "$apps" || return 1; fi
   if command -v kbuildsycoca6 >/dev/null && [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then kbuildsycoca6 || return 1; fi
 }
-# Recognize only the generated Neo preview. Both the previous stock template
-# and every byte of the resulting launcher must match before replacing it.
-preview_bin=
+# Preview builds use the same desktop IDs as an installation. Compare each
+# line with the shipped template, allowing only the product label and the
+# binary directory to vary. Never run an executable found in a shortcut.
+preview_bins=()
+matches_preview() {
+  awk -v dir="${3:+$3/}" '
+    NR == FNR { stock[NR] = $0; count = NR; next }
+    $0 == stock[FNR] { next }
+    stock[FNR] ~ /^Name(\[es_MX\])?=SpatialHub$/ {
+      if ($0 ~ /^Name(\[es_MX\])?=(SpatialHub|ShaderHub|OdysseyVK)([ ._-].*)?$/ &&
+          index($0, substr(stock[FNR], 1, index(stock[FNR], "="))) == 1) next
+    }
+    stock[FNR] ~ /^TryExec=/ {
+      if ($0 == "TryExec=" dir substr(stock[FNR], 9)) next
+    }
+    stock[FNR] ~ /^Exec=/ {
+      cmd = substr(stock[FNR], 6)
+      sub(/ .*/, "", cmd)
+      args = substr(stock[FNR], 6 + length(cmd))
+      if ($0 == "Exec=\"" dir cmd "\"" args ||
+          (dir !~ /[[:space:]]/ && $0 == "Exec=" dir cmd args)) next
+    }
+    { bad = 1; exit }
+    END { exit (bad || FNR != count) }
+  ' "$1" "$2"
+}
 generated_preview() {
-  local name=$1 path=$2 previous="$2.before-neo-launcher" expected directory
-  case "$name" in
-    spatialhub.desktop) expected=8581f2ade91c0298ca9ad1c9aa84079680631bdf5e942df502c138778cca6f29 ;;
-    odysseyvk.desktop) expected=42d873ac32e028492a7b83ab6a5831491b572b90a5987faf0330b9d27d5e143a ;;
-    *) return 1 ;;
-  esac
-  [[ -f "$previous" && -O "$previous" && ! -L "$previous" ]] || return 1
-  [[ "$(sha256sum < "$previous")" == "$expected  -" ]] || return 1
-  directory=$(sed -n 's|^TryExec=\(.*\)/spatialhub-panel$|\1|p' "$path")
-  [[ "$directory" == "$HOME/"*/SpatialHub/bin && "$directory" != */../* &&
-     "$directory" =~ ^[/A-Za-z0-9_.+\ -]+$ && "$directory" == "${preview_bin:-$directory}" ]] || return 1
-  cmp -s "$path" <(sed -E \
-    -e 's/^(Name|Name\[es_MX\])=SpatialHub$/\1=SpatialHub Neo/' \
-    -e "s@^Exec=(spatialhub(-panel)?)( |$)@Exec=\"$directory/\\1\"\\3@" \
-    -e "s@^TryExec=spatialhub-panel\$@TryExec=$directory/spatialhub-panel@" "$previous") || return 1
-  preview_bin=$directory
+  local name=$1 path=$2 directory template="$templates/$1"
+  directory=$(sed -nE 's@^TryExec=(/.*)/spatialhub(-panel)?$@\1@p' "$path")
+  if [[ -z "$directory" ]]; then
+    directory=$(sed -nE 's@^Exec="?(/.*)/spatialhub(-panel)?"?( play %f)?$@\1@p' "$path" | sed -n '1p')
+  fi
+  [[ "$directory" != *$'\n'* && "$directory" != */../* &&
+     "$directory" != *'"'* && "$directory" != *'\'* ]] || return 1
+  if ! matches_preview "$template" "$path" "$directory"; then
+    # Earlier versions predate the Console and Desktop actions.
+    [[ "$name" == spatialhub.desktop ]] || return 1
+    matches_preview <(sed -e 's/^Actions=console;desktop;/Actions=/' \
+      -e '/^\[Desktop Action console\]/,$d' "$template" | sed '${/^$/d;}') "$path" "$directory" || return 1
+  fi
+  if [[ -n "$directory" ]]; then preview_bins+=("$directory"); fi
 }
 
 units="$cfg/systemd/user"
@@ -106,9 +127,14 @@ reload_units() {
 # The generated preview conflicts with the installed service at login. Keep
 # its unit and binaries available, removing only its duplicate enablement.
 retire_preview() {
-  local target="${preview_bin%/bin}/share/systemd/user/$preview"
-  [[ -n "$preview_bin" && -L "$wants/$preview" ]] || return 0
-  [[ "$(readlink "$wants/$preview")" == "$target" && -L "$units/$preview" &&
+  local target preview_bin directory
+  [[ ${#preview_bins[@]} -gt 0 && -L "$wants/$preview" ]] || return 0
+  target=$(readlink "$wants/$preview")
+  preview_bin=
+  for directory in "${preview_bins[@]}"; do
+    if [[ "$target" == "${directory%/bin}/share/systemd/user/$preview" ]]; then preview_bin=$directory; fi
+  done
+  [[ -n "$preview_bin" && -L "$units/$preview" &&
      "$(readlink "$units/$preview")" == "$target" && -f "$target" && ! -L "$target" &&
      "$(grep '^ExecStart=' "$target")" == "ExecStart=\"$preview_bin/spatialhub\" serve" &&
      -L "$wants/odysseyvk-serve.service" && "$wants/odysseyvk-serve.service" -ef "$unit" ]] &&
@@ -175,7 +201,7 @@ if [[ "$mode" == --prepare ]]; then
       if grep -Eq '^(Hidden|DBusActivatable)=true' "$path" ||
          ! grep -Eq '^Name=SpatialHub( Neo| · ShaderHub)?$' "$path" ||
          grep -E '^(TryExec|Exec)=' "$path" | grep -Ev '^((TryExec|Exec)="?(/usr/(local/)?bin/)?(spatialhub|odysseyvk)(-panel|-workshop|-ajustes)?"?( --(games|juegos|desktop|console)| play %[fF])?)$' >/dev/null; then
-        if ! cmp -s "$path" "$save/$name.installed" && ! generated_preview "$name" "$path"; then
+        if ! generated_preview "$name" "$path" && ! cmp -s "$path" "$save/$name.installed"; then
           fail "Custom launcher needs review: $path"
         fi
       fi

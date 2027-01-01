@@ -22,7 +22,7 @@ It uses the game's depth when available or estimates it with a compatible model.
 
 ### What's new in the library
 
-- **Open the installed version.** Updates recognize the original Neo preview shortcuts and back them up before switching the menu to the installed panel. Custom commands stay in place.
+- **Open the installed version.** Updates recognize standard preview shortcuts, including Neo, and back them up before switching the menu to the installed panel. Custom commands stay in place.
 - **Faster Integrations.** Read your global settings and expand sections while the panel checks Steam game folders. Editing becomes available when the checks finish.
 - **One scroll control.** In Games, choose a letter to jump to a group or use the wheel. The alphabet follows the pointer to either edge. Recent keeps its scrollbar.
 - **One view across stores.** Browse Steam titles and games installed through Heroic, Lutris or Faugus. Select **Sync libraries** for all linked accounts or a single store. Eligible accounts refresh in the background every six hours. Steam handles sign-in and purchases.

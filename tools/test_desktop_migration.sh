@@ -128,12 +128,12 @@ expect_failure bash "$helper" --prepare
 cmp "$work/spatialhub.preview" "$apps/spatialhub.desktop"
 test -L "$link"
 cp "$work/odysseyvk.preview" "$apps/odysseyvk.desktop"
-backup="$apps/odysseyvk.desktop.before-neo-launcher"
-mv "$backup" "$backup.saved"
+# A missing preview-specific backup must not block an otherwise stock entry.
+rm "$apps/odysseyvk.desktop.before-neo-launcher"
+sed -i 's/ --games$/ --games --custom/' "$apps/odysseyvk.desktop"
 expect_failure bash "$helper" --prepare
-echo edited > "$backup"
-expect_failure bash "$helper" --prepare
-mv "$backup.saved" "$backup"
+cmp "$work/spatialhub.preview" "$apps/spatialhub.desktop"
+cp "$work/odysseyvk.preview" "$apps/odysseyvk.desktop"
 echo 'ExecStart=/custom' >> "$old_unit"
 expect_failure bash "$helper" --prepare
 cmp "$work/odysseyvk.preview" "$apps/odysseyvk.desktop"
@@ -156,4 +156,35 @@ rm "$link"
 bash "$helper" --restore
 test "$(readlink "$link")" = "$old_unit"
 for name in spatialhub odysseyvk; do cmp "$work/$name.preview" "$apps/$name.desktop"; done
+# Newer previews may have different labels and folders, including a moved
+# or removed build. All desktop actions must target the installed prefix.
+export XDG_STATE_HOME="$work/other-state"
+rm "$link" "${unit%/*}/spatialhub-integrado.service" "$apps/spatialhub.desktop.before-neo-launcher"
+for name in spatialhub odysseyvk odysseyvk-play; do
+  file="$apps/$name.desktop"
+  directory="$work/Other builds/$name/bin"
+  sed -E -e 's/^Name=SpatialHub$/Name=ShaderHub Preview 42/' \
+    -e "s@^Exec=(spatialhub(-panel|-workshop)?)( |$)@Exec=\"$directory/\\1\"\\3@" \
+    -e "s@^TryExec=(spatialhub(-panel)?)\$@TryExec=$directory/\\1@" "$repo/$name.desktop" > "$file"
+  cp "$file" "$work/$name.other"
+done
+sed -i 's|/spatialhub-panel" --games|/other-panel" --games|' "$apps/odysseyvk.desktop"
+expect_failure bash "$helper" --prepare
+cmp "$apps/spatialhub.desktop" "$work/spatialhub.other"
+cp "$work/odysseyvk.other" "$apps/odysseyvk.desktop"
+bash "$helper" --prepare
+bash "$helper" --verify
+for name in spatialhub odysseyvk odysseyvk-play; do
+  if grep -F 'Other builds' "$apps/$name.desktop"; then exit 1; fi
+done
+grep -Fxq "Exec=\"$prefix/bin/spatialhub-panel\" --desktop" "$apps/spatialhub.desktop"
+grep -Fxq "Exec=\"$prefix/bin/spatialhub-panel\" --console" "$apps/spatialhub.desktop"
+grep -Fxq "Exec=\"$prefix/bin/spatialhub\" play %f" "$apps/odysseyvk-play.desktop"
+bash "$helper" --restore
+for name in spatialhub odysseyvk odysseyvk-play; do cmp "$work/$name.other" "$apps/$name.desktop"; done
+# A build that kept TryExec relative can still have a fixed Exec directory.
+sed -i 's|^TryExec=.*|TryExec=spatialhub-panel|' "$apps/spatialhub.desktop"
+sed -e 's/^Name=SpatialHub$/Name=SpatialHub Nightly/' "$repo/odysseyvk.desktop" > "$apps/odysseyvk.desktop"
+bash "$helper" --prepare
+bash "$helper" --verify
 echo 'Desktop migration and rollback tests passed.'

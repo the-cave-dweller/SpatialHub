@@ -4,7 +4,7 @@
 
 [Release notes and screenshots](docs/releases/v4.0.4.md) · [Guía de actualización](README.es.md#actualizar)
 
-- Upgrading from the Neo preview now redirects the original menu entries to the installed panel. The desktop helper saves the previous entries and the matching duplicate login link for recovery.
+- Upgrading from a preview build, including Neo, now redirects the original menu entries to the installed panel. The desktop helper saves the previous entries and the matching duplicate login link for recovery.
 - Source updates report a desktop verification failure separately. When the remote version is older, the panel's status message shows the version you are running.
 - In Games the resize grip appears only while you drag the panel edge. The alphabetical index stays visible.
 
