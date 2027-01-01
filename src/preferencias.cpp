@@ -13387,6 +13387,9 @@ static void fillTrace(const char *what) {
   last = now;
 }
 static void threeDRows(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids);
+static bool desktopCategoryPage(const Hud::State &st) {
+  return st.marco && st.onDesktop && !st.controllerLayout && !st.dashboardChild && !st.desdePastilla && !st.reportPage;
+}
 static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<Juego> &juegos, std::vector<std::string> &ids) {
   const Actualizacion act = estadoActualizacion();   /* what llenarFilas read: a file, read again */
   auto pon = [&](Hud::ItemPanel it, const std::string &id) {
@@ -13403,6 +13406,11 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   const auto needs = [&](int section) {
     return !st.dashboardChild || section == (g_onlySection >= 0 ? g_onlySection : settingssections::byKey(g_settingsSection));
   };
+  // A standalone Program page needs the plugin notification count, but
+  // probing installed tools for their version belongs to the Plugins page.
+  const bool programOnly = g_onlySection == settingssections::Program ||
+      (g_onlySection < 0 && desktopCategoryPage(st) && settingssections::byKey(g_settingsSection) == settingssections::Program);
+  const bool showPlugins = !homeOnly && !programOnly && needs(settingssections::Plugins);
   if (!homeOnly && !st.sin3D && needs(settingssections::Display)) {
     markSection(st, settingssections::Display);
     Hud::ItemPanel dbg;
@@ -14024,7 +14032,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   pon(sp, "plegar:desinstalar");
   if (!sp.valor) {
     markSection(st, settingssections::Plugins);
-    if (!homeOnly && needs(settingssections::Plugins)) complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
+    if (showPlugins) complementosRows(st, ids);   /* (2.8.0) after everything else: no other row moves */
     return;
   }
   Hud::ItemPanel d;
@@ -14043,7 +14051,7 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   all.valorTexto = idioma::tr(g_confirmAll > ::time(nullptr) ? "¿Seguro? Pica otra vez" : "Desinstalar todo");
   pon(all, "desinstalar_todo");
   markSection(st, settingssections::Plugins);
-  if (!homeOnly && needs(settingssections::Plugins)) complementosRows(st, ids);
+  if (showPlugins) complementosRows(st, ids);
   return;
 }
 
@@ -15112,8 +15120,7 @@ static void settingsRows(Hud::State &st, const Valores &v, const std::vector<Jue
   }
   // On the desktop each category is a page with all its rows in sight, also
   // beside the library on an ultrawide display.
-  const bool page = st.marco && st.onDesktop && !st.controllerLayout &&
-                    !st.dashboardChild && !st.desdePastilla && !st.reportPage && only < 0 &&
+  const bool page = desktopCategoryPage(st) && only < 0 &&
                     open >= 0 && S::ownPage(open) && (g_sectionsShown & (1u << open));
   const std::vector<std::string> pins = pinnedNow();
   auto pinOf = [](int sec) {   /* (3.1) the tab a section can be pinned as: its own; Efectos's and Juegos e integraciones' pages */

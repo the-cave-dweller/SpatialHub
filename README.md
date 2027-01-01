@@ -1,6 +1,6 @@
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/thanks.svg" height="34" alt="Support SpatialHub on PayPal"></a></p>
 
-# SpatialHub 4.0.4
+# SpatialHub 4.0.6
 
 **[Install](#install) · [Update](#update) · [Controller guide](docs/CONSOLE.md) · [All features](docs/FEATURES.md) · [Español](README.es.md)**
 
@@ -20,8 +20,9 @@ It uses the game's depth when available or estimates it with a compatible model.
 | ![Desktop library with local title posters](docs/img/readme/v4/desktop-en.png) | ![Console home with the last game and Steam shortcuts](docs/img/readme/v4/console-en.png) |
 | Search your library, filter by store and star a game. Right-click its cover in the moving row to open the menu, then choose **Remove from favourites**. | Choose **Console** in the top bar or run `spatialhub settings --console`. Open your last game, the library or Steam. Press **B** from Home to return to Plasma. |
 
-### What's new in the library
+### What's new
 
+- **Faster access to updates.** Open **Settings → Program** without waiting for plugin version checks. A second click queued on the tile leaves the new page’s controls untouched.
 - **Open the installed version.** Updates recognize standard preview shortcuts, including Neo, and back them up before switching the menu to the installed panel. Custom commands stay in place.
 - **Faster Integrations.** Read your global settings and expand sections while the panel checks Steam game folders. Editing becomes available when the checks finish.
 - **One scroll control.** In Games, choose a letter to jump to a group or use the wheel. The alphabet follows the pointer to either edge. Recent keeps its scrollbar.
@@ -41,7 +42,7 @@ It uses the game's depth when available or estimates it with a compatible model.
 
 </details>
 
-[4.0.4 release notes](docs/releases/v4.0.4.md) · [Full change history](CAMBIOS.md) · [Display compatibility and SBS tests](docs/research/sbs/README.md)
+[4.0.6 release notes](docs/releases/v4.0.6.md) · [Full change history](CAMBIOS.md) · [Display compatibility and SBS tests](docs/research/sbs/README.md)
 
 ## Update
 

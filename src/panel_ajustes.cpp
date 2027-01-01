@@ -3992,8 +3992,14 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
       padKbField = prefs::idEditando();
       repintar = true;
     };
+    // All hits in this batch refer to the same rendered page. Opening a
+    // settings category replaces its tile indices with unrelated controls.
+    const int inputTab = st.pestana;
+    const std::string inputSection = st.settingsSection;
     for (bool primero = true; (primero && g.tipo == (int)Hud::HitPanelFijar) || tomaGolpe(g); primero = false) {
       if (padGiveIdle) continue;
+      if (g.tipo == Hud::HitPanelItem && g.item < Hud::kGamesRow && (inputTab == 3 || st.pestana == 3) &&
+          (inputTab != st.pestana || inputSection != st.settingsSection)) continue;
       if (!padpanel::allows(st, g.tipo, g.sub)) continue;
       if (g.tipo == (int)Hud::HitPanelKey) {
         if (g.item == -1) typeOnPanel({"Escape", ""});
