@@ -1,6 +1,6 @@
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="Apoya SpatialHub en PayPal"></a></p>
 
-# SpatialHub 4.0.4
+# SpatialHub 4.0.6
 
 **[Instalar](#instalar) · [Actualizar](#actualizar) · [Guía del mando](docs/CONSOLA.md) · [Todas las funciones](docs/FUNCIONES.md) · [English](README.md)**
 
@@ -20,8 +20,9 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 | ![Biblioteca de escritorio con portadas locales](docs/img/readme/v4/desktop-es.png) | ![Inicio de Consola con la última partida y accesos a Steam](docs/img/readme/v4/console-es.png) |
 | Busca por título, filtra por tienda y marca tus favoritos. Para quitar uno, haz clic derecho en su portada de la fila móvil y elige **Quitar de favoritos**. | Elige **Consola** en la barra superior o ejecuta `spatialhub settings --console`. Entra a tu última partida, a la biblioteca o a Steam. Pulsa **B** desde Inicio para volver a Plasma. |
 
-### Novedades de la biblioteca
+### Novedades
 
+- **Acceso más rápido a las actualizaciones.** Abre **Ajustes → Programa** sin esperar a que se comprueben las versiones de los complementos. Si haces doble clic en la categoría, el segundo clic ya no cambia un ajuste de la página que se abre.
 - **Abre la versión instalada.** El actualizador reconoce los accesos estándar de las versiones de prueba, incluida Neo, guarda una copia y dirige el menú al panel instalado. Conserva los comandos personalizados.
 - **Integraciones más rápidas.** Puedes consultar tus ajustes generales y desplegar secciones mientras el panel revisa las carpetas de Steam. Al terminar la revisión se habilita la edición.
 - **Una sola barra de desplazamiento.** En Juegos, elige una letra para saltar a ese grupo o usa la rueda. El alfabeto sigue al puntero a cualquiera de los dos lados. Recientes conserva su barra normal.
@@ -41,7 +42,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 </details>
 
-[Notas de la versión 4.0.4 en inglés](docs/releases/v4.0.4.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
+[Notas de la versión 4.0.6 en inglés](docs/releases/v4.0.6.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
 
 ## Actualizar
 

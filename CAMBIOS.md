@@ -1,5 +1,12 @@
 # SpatialHub · Release notes
 
+## 4.0.6 · Faster access to Program in Settings
+
+[Release notes and screenshots](docs/releases/v4.0.6.md) · [Guía de actualización](README.es.md#actualizar)
+
+- Clicks queued on a Settings tile can no longer activate a different control when a new category takes its place.
+- Opening Program skips the hidden plugin list and its tool version checks. Plugins still runs those checks when you open it.
+
 ## 4.0.4 · Open the installed panel from the desktop
 
 [Release notes and screenshots](docs/releases/v4.0.4.md) · [Guía de actualización](README.es.md#actualizar)
