@@ -4692,7 +4692,19 @@ static int cmdActualizar(int argc, char **argv) {
   if (!deps.empty()) said.push_back(idioma::trf("Se instalan también: {}", {depsList}));
   avisoPropio(idioma::tr("Se pide tu clave para instalar"), said, 8);
   std::printf("[actualizar] %s\n", orden.c_str());
+  // The installer can finish copying the build but fail to switch the menu.
+  // Treat that separately from missing packages or a cancelled password dialog.
+  auto desktopFailed = [&](int status) {
+    if (status == -1 || !WIFEXITED(status) || WEXITSTATUS(status) != 4) return false;
+    back("desktop verification failed");
+    std::fprintf(stderr, "[update] Installed files, but desktop verification failed.\n");
+    avisoPropio(idioma::trf("OdysseyVK {} instalado", {nueva}),
+                {idioma::tr("Revisa el acceso del menú y el servicio antes de volver a actualizar."),
+                 idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
+    return true;
+  };
   const int rcInstall = std::system(orden.c_str());
+  if (desktopFailed(rcInstall)) return 1;
   if (rcInstall != 0 && !paquete.empty() && WIFEXITED(rcInstall) && WEXITSTATUS(rcInstall) == 3) {
     /* (2.0) the package manager could not install what the package needs (install.sh's exit 3): built from the source, with the 3D back meanwhile, and
        the password asked again */
@@ -4707,7 +4719,9 @@ static int cmdActualizar(int argc, char **argv) {
     avisoPropio(idioma::tr("Se pide tu clave para instalar"), {idioma::tr("El 3D se aparta mientras tanto: vuelve solo al terminar.")}, 8);
     orden = "cd " + comilla(fuente) + " && ODYSSEYVK_SUDO=pkexec bash ./install.sh";
     std::printf("[actualizar] %s\n", orden.c_str());
-    if (std::system(orden.c_str()) != 0) {
+    const int retry = std::system(orden.c_str());
+    if (desktopFailed(retry)) return 1;
+    if (retry != 0) {
       back("not installed");
       avisoPropio(idioma::tr("La actualización falló"), {idioma::tr("No se pudo compilar o instalar."), idioma::trf("Detalle en {}", {conCasa(registro)})}, 0);
       return 1;

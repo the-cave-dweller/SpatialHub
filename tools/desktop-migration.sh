@@ -72,12 +72,66 @@ refresh() {
   if command -v update-desktop-database >/dev/null; then update-desktop-database "$apps" || return 1; fi
   if command -v kbuildsycoca6 >/dev/null && [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]]; then kbuildsycoca6 || return 1; fi
 }
+# Recognize only the generated Neo preview. Both the previous stock template
+# and every byte of the resulting launcher must match before replacing it.
+preview_bin=
+generated_preview() {
+  local name=$1 path=$2 previous="$2.before-neo-launcher" expected directory
+  case "$name" in
+    spatialhub.desktop) expected=8581f2ade91c0298ca9ad1c9aa84079680631bdf5e942df502c138778cca6f29 ;;
+    odysseyvk.desktop) expected=42d873ac32e028492a7b83ab6a5831491b572b90a5987faf0330b9d27d5e143a ;;
+    *) return 1 ;;
+  esac
+  [[ -f "$previous" && -O "$previous" && ! -L "$previous" ]] || return 1
+  [[ "$(sha256sum < "$previous")" == "$expected  -" ]] || return 1
+  directory=$(sed -n 's|^TryExec=\(.*\)/spatialhub-panel$|\1|p' "$path")
+  [[ "$directory" == "$HOME/"*/SpatialHub/bin && "$directory" != */../* &&
+     "$directory" =~ ^[/A-Za-z0-9_.+\ -]+$ && "$directory" == "${preview_bin:-$directory}" ]] || return 1
+  cmp -s "$path" <(sed -E \
+    -e 's/^(Name|Name\[es_MX\])=SpatialHub$/\1=SpatialHub Neo/' \
+    -e "s@^Exec=(spatialhub(-panel)?)( |$)@Exec=\"$directory/\\1\"\\3@" \
+    -e "s@^TryExec=spatialhub-panel\$@TryExec=$directory/spatialhub-panel@" "$previous") || return 1
+  preview_bin=$directory
+}
+
+units="$cfg/systemd/user"
+wants="$units/graphical-session.target.wants"
+preview=spatialhub-integrado.service
+saved_link="$save/preview-autostart.link"
+reload_units() {
+  if [[ -n ${DBUS_SESSION_BUS_ADDRESS:-} ]] && command -v systemctl >/dev/null; then
+    systemctl --user daemon-reload || fail 'Could not reload the desktop service definitions.'
+  fi
+}
+# The generated preview conflicts with the installed service at login. Keep
+# its unit and binaries available, removing only its duplicate enablement.
+retire_preview() {
+  local target="${preview_bin%/bin}/share/systemd/user/$preview"
+  [[ -n "$preview_bin" && -L "$wants/$preview" ]] || return 0
+  [[ "$(readlink "$wants/$preview")" == "$target" && -L "$units/$preview" &&
+     "$(readlink "$units/$preview")" == "$target" && -f "$target" && ! -L "$target" &&
+     "$(grep '^ExecStart=' "$target")" == "ExecStart=\"$preview_bin/spatialhub\" serve" &&
+     -L "$wants/odysseyvk-serve.service" && "$wants/odysseyvk-serve.service" -ef "$unit" ]] &&
+    grep -Eq '^Conflicts=([^ ]+ )*odysseyvk-serve\.service( |$)' "$target" ||
+    fail "Conflicting preview service needs review: $wants/$preview"
+  [[ ! -e "$saved_link" && ! -L "$saved_link" ]] || fail 'A preview link was already saved.'
+  mv -T -- "$wants/$preview" "$saved_link"
+  reload_units
+}
+
 if [[ "$mode" == --restore ]]; then
   [[ -d "$save" ]] || fail 'No saved desktop entries.'
   for name in "${names[@]}"; do
     [[ -f "$save/$name.installed" ]] || continue
     cmp -s "$apps/$name" "$save/$name.installed" || fail "Edited since migration: $name"
   done
+  if [[ -L "$saved_link" ]]; then
+    [[ ! -e "$wants/$preview" && ! -L "$wants/$preview" && -L "$units/$preview" &&
+       "$(readlink "$units/$preview")" == "$(readlink "$saved_link")" ]] ||
+      fail 'Preview service changed since migration.'
+    mv -T -- "$saved_link" "$wants/$preview"
+    reload_units
+  fi
   for name in "${names[@]}"; do
     [[ -f "$save/$name.installed" ]] || continue
     if [[ -f "$save/$name" ]]; then
@@ -121,13 +175,16 @@ if [[ "$mode" == --prepare ]]; then
       if grep -Eq '^(Hidden|DBusActivatable)=true' "$path" ||
          ! grep -Eq '^Name=SpatialHub( Neo| · ShaderHub)?$' "$path" ||
          grep -E '^(TryExec|Exec)=' "$path" | grep -Ev '^((TryExec|Exec)="?(/usr/(local/)?bin/)?(spatialhub|odysseyvk)(-panel|-workshop|-ajustes)?"?( --(games|juegos|desktop|console)| play %[fF])?)$' >/dev/null; then
-        if ! cmp -s "$path" "$save/$name.installed"; then fail "Custom launcher needs review: $path"; fi
+        if ! cmp -s "$path" "$save/$name.installed" && ! generated_preview "$name" "$path"; then
+          fail "Custom launcher needs review: $path"
+        fi
       fi
     elif "$native" && [[ "$(lookup "$name" || :)" == "$prefix/share/applications/$name" ]]; then
       fail "Unexpected packaged launcher: $name"
     fi
     todo+=("$name")
   done
+  retire_preview
   for name in "${todo[@]}"; do
     path="$apps/$name"
     if [[ ! -e "$save/$name" && ! -e "$save/$name.absent" ]]; then

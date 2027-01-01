@@ -9,9 +9,10 @@ desktop IDs so taskbar pins, the app menu and existing associations continue to 
 A 3.x updater sees 4.0 as a newer version and installs it the way it installs any other.
 The desktop checks here run after a verified package is installed. Whoever runs them must
 call the **newly installed** helper by absolute path in the desktop user session. A package
-manager running as root cannot migrate every user's profile. `install.sh` runs the helper and
-reports a launcher that needs a look without failing the installation. A native 3.x updater
-does not know the helper: from 4.0 on, the native updater runs it after each package.
+manager running as root cannot migrate every user's profile. Direct installs report entries
+that need review. For source updates through `pkexec`, `install.sh` returns status 4 if it
+installed the files but could not verify the desktop. The updater reports this separately
+from dependency failures. Since 4.0 the native updater runs the helper after each package.
 
 1. Record whether the old user service was active. Keep the previous package and the
    previous user unit for rollback. Stop the managed service before replacing it.
@@ -35,11 +36,23 @@ A missing visible game defers the visit. Explicit tab requests, controller entry
 playback keep their own routes. The visit is recorded after the compositor accepts
 the panel. Another pinned tab stays in effect from the beginning.
 
+## Neo preview shortcuts
+
+A generated Neo shortcut can still open the preview even after the normal service
+has restarted. The helper recognizes the two original launcher templates by the
+checksums of their `.before-neo-launcher` backups. It compares the entire generated
+entry with the override. An edited command, hidden entry, missing backup or mixed
+preview paths require review before the helper changes any of the entries.
+
+When the installed service is enabled, the helper also saves the matching preview's
+conflicting login link in `desktop-before-4`. The preview binaries and its service
+definition stay in place. The helper never starts or stops a running service.
+
 ## Recovery and release testing
 
 Use the same installed helper with `--restore` before rolling back the package and
 unit. It restores saved menu entries and removes only overrides it added. It refuses
-to replace entries changed after migration. This command only restores launchers.
+to replace entries changed after migration. It also restores a saved preview login link if the service still matches.
 Recover the package and service through their own installer, then verify the old
 desktop entry and service again.
 

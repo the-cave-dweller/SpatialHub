@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Russian (v1.07), in the same order as the table of tools/traducciones.py."""
 RU = [
+"Перед повторным обновлением проверьте ярлык в меню и службу.",
 "Больше не спрашивать",
 "Опорная плоскость",
 "Глубина",

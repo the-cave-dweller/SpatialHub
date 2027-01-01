@@ -1,6 +1,6 @@
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="Apoya SpatialHub en PayPal"></a></p>
 
-# SpatialHub 4.0.2
+# SpatialHub 4.0.4
 
 **[Instalar](#instalar) · [Actualizar](#actualizar) · [Guía del mando](docs/CONSOLA.md) · [Todas las funciones](docs/FUNCIONES.md) · [English](README.md)**
 
@@ -22,6 +22,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 ### Novedades de la biblioteca
 
+- **Abre la versión instalada.** El actualizador reconoce los accesos originales de la versión de prueba Neo, guarda una copia y dirige el menú al panel instalado. Conserva los comandos personalizados.
 - **Integraciones más rápidas.** Puedes consultar tus ajustes generales y desplegar secciones mientras el panel revisa las carpetas de Steam. Al terminar la revisión se habilita la edición.
 - **Una sola barra de desplazamiento.** En Juegos, elige una letra para saltar a ese grupo o usa la rueda. El alfabeto sigue al puntero a cualquiera de los dos lados. Recientes conserva su barra normal.
 - **Tus tiendas en una sola vista.** Explora los títulos de Steam y los juegos instalados con Heroic, Lutris o Faugus. Con **Sincronizar bibliotecas** puedes actualizar todas las cuentas vinculadas o una sola tienda. Las cuentas disponibles se revisan en segundo plano cada seis horas. Steam gestiona el inicio de sesión y las compras.
@@ -40,7 +41,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 </details>
 
-[Notas de la versión 4.0.2 en inglés](docs/releases/v4.0.2.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
+[Notas de la versión 4.0.4 en inglés](docs/releases/v4.0.4.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
 
 ## Actualizar
 
