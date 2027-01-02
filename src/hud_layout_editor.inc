@@ -100,11 +100,6 @@ void Hud::drawLayoutEditor(Rect area) {
     if (current.x % 500 == 0) surface({canvas.x+(w-2)*current.x/1000,canvas.y,2,ch},pal_.acento,0);
     if (current.y % 500 == 0) surface({canvas.x,canvas.y+(ch-2)*current.y/1000,w,2},pal_.acento,0);
   }
-  // Mark the actual reveal edge of the selected control, including shared edges.
-  if (edit.selected == Controls || edit.selected == Frames || edit.selected == Gpu) {
-    const auto target = hudlayout::strip(edit.draft,Part(edit.selected),w*2,ch*2,6,84,96);
-    surface({canvas.x+target.x/2,canvas.y+target.y/2,target.w/2,target.h/2},pal_.acento,1);
-  }
   // Use short, icon-based handles in portrait so narrow previews remain easy to drag.
   const bool portrait = w < ch;
   const float unit = std::min({1.3f,w/(portrait ? 274.f : 536.f),ch/315});
@@ -162,6 +157,15 @@ void Hud::drawLayoutEditor(Rect area) {
       }
     }
     mapVertices(start,map);
+  }
+  // Keep all three reveal edges visible while dragging. Use a steady peak for the selection.
+  const float accent[] = {canal(pal_.acento,0),canal(pal_.acento,1),canal(pal_.acento,2)};
+  const float preview = std::min(w/640.f,ch/420.f) * .4f;
+  for (Part part : {Controls, Frames, Gpu}) {
+    const auto target = hudlayout::strip(edit.draft,part,w/preview,ch/preview,6,edgemenu::kTop,edgemenu::kBottom);
+    const Rect marked{canvas.x+target.x*preview,canvas.y+target.y*preview,target.w*preview,target.h*preview};
+    const bool selected = edit.selected == part;
+    edgeGlow(marked,edit.draft[part].edge(part),accent,selected ? 1.f : .5f,selected ? 1.f : 0.f,preview);
   }
   const float base = top+h-strip;
   label({x+16,base,left-174,strip},idioma::tr("Arrastra los elementos a los bordes o esquinas y ajusta su orientación."),14,.82f);

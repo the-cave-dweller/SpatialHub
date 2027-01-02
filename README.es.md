@@ -1,6 +1,6 @@
 <p align="center"><a href="https://paypal.me/thecavedweller"><img src="docs/img/readme/es/thanks.svg" height="34" alt="Apoya SpatialHub en PayPal"></a></p>
 
-# SpatialHub 4.0.6
+# SpatialHub 4.0.8
 
 **[Instalar](#instalar) · [Actualizar](#actualizar) · [Guía del mando](docs/CONSOLA.md) · [Todas las funciones](docs/FUNCIONES.md) · [English](README.md)**
 
@@ -22,6 +22,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 ### Novedades
 
+- **[Mueve los controles en pantalla](docs/FUNCIONES.md#mover-los-controles-en-pantalla).** En **Ajustes → Interfaz → Elementos en pantalla**, arrastra y gira los controles. Las luces de arranque siguen los bordes que elijas.
 - **Acceso más rápido a las actualizaciones.** Abre **Ajustes → Programa** sin esperar a que se comprueben las versiones de los complementos. Si haces doble clic en la categoría, el segundo clic ya no cambia un ajuste de la página que se abre.
 - **Abre la versión instalada.** El actualizador reconoce los accesos estándar de las versiones de prueba, incluida Neo, guarda una copia y dirige el menú al panel instalado. Conserva los comandos personalizados.
 - **Integraciones más rápidas.** Puedes consultar tus ajustes generales y desplegar secciones mientras el panel revisa las carpetas de Steam. Al terminar la revisión se habilita la edición.
@@ -42,7 +43,7 @@ Usa la profundidad del propio juego cuando está disponible o la estima con un m
 
 </details>
 
-[Notas de la versión 4.0.6 en inglés](docs/releases/v4.0.6.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
+[Notas de la versión 4.0.8 en inglés](docs/releases/v4.0.8.md) · [Historial completo](CAMBIOS.md) · [Compatibilidad de pantallas y pruebas SBS](docs/research/sbs/README.md)
 
 ## Actualizar
 

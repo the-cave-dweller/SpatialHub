@@ -2024,6 +2024,31 @@ bool Hud::setOpeningHints(double age, bool game, bool repeatVideo) {
   return changed;
 }
 
+// Both the editor and the opening animation use the actual reveal strip.
+// Sample the inward half of the halo, with soft ends and a bright four-pixel core.
+void Hud::edgeGlow(Rect strip, hudlayout::Edge side, const float accent[3], float opacity, float pulse, float scale) {
+  const bool horizontal = side == hudlayout::Top || side == hudlayout::Bottom;
+  const bool forward = side == hudlayout::Top || side == hudlayout::Left;
+  const float length = horizontal ? strip.w : strip.h;
+  const float cap = std::min(42.f * scale, length * .25f);
+  const float offsets[] = {0, cap, length - cap, length};
+  const float uv[] = {0, .3f, .7f, 1};
+  const float start = forward ? .5f : 0;
+  for (const float deep : {68.f + 20.f * pulse, 22.f + 6.f * pulse, 4.f}) {
+    const float alpha = (deep > 50 ? .26f : .35f) * (1 + .55f * pulse) * opacity;
+    const float depth = deep * scale;
+    for (int i = 0; i < 3; ++i) {
+      const float pos = offsets[i], size = offsets[i+1] - pos;
+      if (horizontal)
+        icono({strip.x + pos, forward ? strip.y : strip.y + strip.h - depth, size, depth},
+              icoGlowLying_, accent[0], accent[1], accent[2], alpha, uv[i], start, uv[i+1], start+.5f);
+      else
+        icono({forward ? strip.x : strip.x + strip.w - depth, strip.y + pos, depth, size},
+              icoGlowStanding_, accent[0], accent[1], accent[2], alpha, start, uv[i], start+.5f, uv[i+1]);
+    }
+  }
+}
+
 // Opening hints share the input regions and never capture the pointer.
 void Hud::drawEdgeHint(int vw, int vh, const float accent[3]) {
   const float a = std::clamp(st_.edgeHint, 0.0f, 1.0f);
@@ -2038,54 +2063,35 @@ void Hud::drawEdgeHint(int vw, int vh, const float accent[3]) {
     text(label, x, by + 0.5f * (bh - s2) - 1.0f, s2, ink, ink, ink, a);
     icono({ax, ay, 20.0f, 20.0f}, arrow, ink, ink, ink, a);
   };
-  // A narrow bright core stays visible on light backgrounds. The halo fades inwards.
-  enum class Edge { Top, Left, Right };
-  auto glow = [&](float x, float y, float length, Edge edge) {
-    // Stretch the flat middle of the shared glow texture, leaving soft ends even on a tall monitor.
-    const float cap = std::min(42.0f, length * 0.25f);
-    const float offsets[] = {0.0f, cap, length - cap, length};
-    const float uv[] = {0.0f, 0.3f, 0.7f, 1.0f};
-    for (const float deep : {68.0f + 20.0f * edgePulse_, 22.0f + 6.0f * edgePulse_, 4.0f}) {
-      const float alpha = (deep > 50.0f ? 0.26f : 0.35f) * (1.0f + 0.55f * edgePulse_) * a;
-      for (int i = 0; i < 3; ++i) {
-        const float pos = offsets[i], size = offsets[i + 1] - pos;
-        if (edge == Edge::Top)
-          icono({x + pos, y, size, deep}, icoGlowLying_, accent[0], accent[1], accent[2], alpha, uv[i], 0.5f, uv[i + 1], 1.0f);
-        else {
-          const float u = edge == Edge::Left ? 0.5f : 0.0f;
-          icono({edge == Edge::Left ? x : x - deep, y + pos, deep, size}, icoGlowStanding_, accent[0], accent[1], accent[2],
-                alpha, u, uv[i], u + 0.5f, uv[i + 1]);
-        }
-      }
-    }
-  };
   float xStrip, yStrip, wStrip, hStrip;
-  const bool rightEdge = fgStripBounds(&xStrip, &yStrip, &wStrip, &hStrip, false);
   auto light = [&](hudlayout::Part k) {
-    const float x = xStrip/sc_, y = yStrip/sc_, w = wStrip/sc_, h = hStrip/sc_;
-    switch (layout[k].edge()) {
-      case hudlayout::Top: glow(x,0,w,Edge::Top); break;
-      case hudlayout::Right: glow(vw,y,h,Edge::Right); break;
-      case hudlayout::Left: glow(0,y,h,Edge::Left); break;
-      case hudlayout::Bottom: {
-        const size_t first = v_.size();
-        glow(0,0,w,Edge::Top);
-        mapVertices(first,{-1,0,x+w,float(vh)});
-        break;
-      }
-    }
+    edgeGlow({xStrip/sc_,yStrip/sc_,wStrip/sc_,hStrip/sc_},layout[k].edge(k),accent,a,edgePulse_,1);
   };
+  const bool rightEdge = fgStripBounds(&xStrip, &yStrip, &wStrip, &hStrip, false);
   if (rightEdge) light(hudlayout::Frames);
   const bool leftEdge = fgStripBounds(&xStrip, &yStrip, &wStrip, &hStrip, true);
   if (leftEdge) light(hudlayout::Gpu);
   const bool seen = st_.overlayOn && pillPanel_.w > 0.0f;
   const float down = seen ? pillPanel_.y + pillPanel_.h : (layout[hudlayout::Fps].custom ? 0.f : std::max(0.f, fpsBoxPainted_.h));
   const float right = (float)vw;
-  if (layout[hudlayout::Controls].custom && huecoDeLaPastilla(&xStrip,&yStrip,&wStrip,&hStrip))
-    light(hudlayout::Controls);
-  else if (seen) glow(pillPanel_.x, down, pillPanel_.w, Edge::Top);
-  else if (huecoDeLaPastilla(&xStrip, &yStrip, &wStrip, &hStrip))
-    glow(xStrip / sc_, down, wStrip / sc_, Edge::Top);
+  const auto &bar = layout[hudlayout::Controls];
+  if (seen && !bar.custom) {
+    edgeGlow({pillPanel_.x,down,pillPanel_.w,0},hudlayout::Top,accent,a,edgePulse_,1);
+  } else if (huecoDeLaPastilla(&xStrip,&yStrip,&wStrip,&hStrip)) {
+    const auto edge = bar.edge(hudlayout::Controls);
+    Rect strip{xStrip/sc_,yStrip/sc_,wStrip/sc_,hStrip/sc_};
+    if (!bar.custom) strip.y = down;
+    // When the bar covers its own edge, start the light just inside the bar
+    // so its labels stay legible. As soon as it hides, light the strip itself.
+    if (seen && bar.degrees % 90 == 0) {
+      const auto box = controlMap_.bounds(pillPanel_);
+      if (edge == hudlayout::Top && box.y < 1 && box.h < 96) strip.y = box.y+box.h;
+      if (edge == hudlayout::Bottom && box.y+box.h > vh-1 && box.h < 96) strip.y = box.y-strip.h;
+      if (edge == hudlayout::Left && box.x < 1 && box.w < 96) strip.x = box.x+box.w;
+      if (edge == hudlayout::Right && box.x+box.w > vw-1 && box.w < 96) strip.x = box.x-strip.w;
+    }
+    edgeGlow(strip,edge,accent,a,edgePulse_,1);
+  }
   // Leave the cursor shortcut unobstructed on narrow screens.
   const float sideY = 0.5f * ((float)vh - bh) + (st_.centerHint > 0 && vw < 1200 ? bh + 14.0f : 0.0f);
   if (!st_.edgeLightsOnly && rightEdge && !layout[hudlayout::Frames].custom) {
@@ -3711,7 +3717,7 @@ bool Hud::fgStripBounds(float *x, float *y, float *w, float *h, bool left) const
   if (left && !st_.gpu.available) return false;
   if (!st_.fgEdge || W_ <= 0 || sc_ <= 0.0f) return false;
   const Rect r = hudlayout::strip(layout,left ? hudlayout::Gpu : hudlayout::Frames,W_/sc_,H_/sc_,
-                                  edgemenu::kStrip,edgemenu::kTop,edgemenu::kBottom);
+                                  edgemenu::kStrip,edgemenu::kTop,edgemenu::kBottom,true,st_.gpu.available);
   if (r.h <= 0 || r.w <= 0) return false;
   *x = r.x*sc_, *y = r.y*sc_, *w = r.w*sc_, *h = r.h*sc_;
   return true;
@@ -10669,7 +10675,7 @@ bool Hud::pillBounds(float *x, float *y, float *w, float *h) const {
 
 bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
   if (W_ <= 0 || sc_ <= 0) return false;
-  const Rect r = hudlayout::strip(layout,hudlayout::Controls,W_/sc_,H_/sc_,6,0,0);
+  const Rect r = hudlayout::strip(layout,hudlayout::Controls,W_/sc_,H_/sc_,6,0,0,st_.fgEdge,st_.fgEdge && st_.gpu.available);
   if (x) *x = r.x*sc_;
   if (y) *y = r.y*sc_;
   if (w) *w = r.w*sc_;

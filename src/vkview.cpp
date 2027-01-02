@@ -13414,7 +13414,8 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool leftStrip = ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my, true);
       const bool rightStrip = ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my);
       const bool strip = hs.menuFg ? (hs.gpu.left ? leftStrip : rightStrip) : (leftStrip || rightStrip);
-      const auto edge = ui.hud.layout[leftStrip ? hudlayout::Gpu : hudlayout::Frames].edge();
+      const auto part = leftStrip ? hudlayout::Gpu : hudlayout::Frames;
+      const auto edge = ui.hud.layout[part].edge(part);
       const bool adjacent = (edge == hudlayout::Left && leftNeighbour) || (edge == hudlayout::Right && neighbour);
       ui.edge.dwell = adjacent ? edgemenu::kDwellNeighbour : edgemenu::kDwell;
       // Allow movement from a relocated reveal strip to a floating or tilted drawer.
@@ -13426,7 +13427,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
                            ui.mx, ui.my, now)) {
         case edgemenu::Open:
           hs.fgEdgeY = my;
-          fgMenu(ui, true, leftStrip ? "GPU distributor" : "the right edge", leftStrip);
+          fgMenu(ui, true, leftStrip ? "GPU distributor" : "frame generation edge", leftStrip);
           ui.edge.opened = ui.edge.moved = glfwGetTime();   /* putting the veil takes its time */
           break;
         case edgemenu::Close:

@@ -681,11 +681,13 @@ and shared rendering rules above also apply to the Windows viewer.
   use the frame generation header when that drawer is open. Otherwise restore the chosen style at
   the top right, including while the GPU drawer is open. Never substitute a frame generation target
   for the current reading. [Playback checks](../tools/test_playback_menus.cpp)
-- **Opening lights.** Use the current mode accent and the actual input strips. The upper light follows
-  the visible pill or its 170 × 6 reveal strip. The right edge identifies frame generation. Light the
-  left edge only when the GPU menu is available. Leave the center shortcut, controller and menu input
+- **Opening lights.** Use the current mode accent and the same reveal strips for input, the editor
+  preview and the opening animation. The default edges are top for the bar, right for frame
+  generation and left for the GPU menu. At a corner use the orientation to break the tie.
+  Only available menus share the edge at startup. Leave the center shortcut, controller and menu input
   unchanged. Pulse twice above a steady base, skip the pulses when animations are disabled, then fade
   out. Later videos use a shorter light-only hint.
+  Use `SPATIALHUB_HUD_LAYOUT` with a saved `hud_layout` value to reproduce a layout in `ctl hud`.
   [vkui.cpp](../src/vkui.cpp) · [vkview.cpp](../src/vkview.cpp) · [HUD checks](../tools/test_compact_pill.cpp)
 
 ## Validation

@@ -192,6 +192,10 @@ acerca el ratón al borde marcado para recuperarlos. **Restablecer elemento** re
 comportamiento original del elemento seleccionado. **Cancelar** descarta todos los cambios
 pendientes, incluidos los restablecimientos.
 
+Al abrir un juego o un vídeo, las luces de los bordes indican dónde recuperar la barra y los
+menús disponibles. En una esquina, gira el control para cambiar de borde. Si dos controles
+comparten un borde, cada uno tiene su propia zona iluminada.
+
 ## Salvapantallas en 3D, y fondos que se mueven
 
 <p align="center"><img src="img/readme/screensavers-windows.png" width="960" alt="Los esqueletos bailando sobre un escritorio con dos ventanas: uno baila encima de una ventana, las filas bailan abajo a distintas profundidades, uno grande se asoma por el borde, las notas flotan arriba y un búho parpadea en su árbol delante de la luna"></p>

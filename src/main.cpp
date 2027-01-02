@@ -7189,6 +7189,8 @@ static int cmdHudSelfTest(int argc, char **argv) {
     return 1;
   }
   const int W = o.w > 0 ? o.w : 1920, H = o.h > 0 ? o.h : 1080;
+  // Reproduce a saved overlay layout in an offline render without changing the viewer.
+  if (const char *layout = std::getenv("SPATIALHUB_HUD_LAYOUT")) hud.layout = hudlayout::decode(layout);
   /* SPATIALHUB_HUD_SCALE=1.5: the interface at that scale, as the hub's card on a desktop scaled by KDE (3840x2160 at 1.5) */
   if (const char *sc = std::getenv("SPATIALHUB_HUD_SCALE")) hud.setScale((float)std::atof(sc));
   /* (2.0) ODYSSEYVK_HUD_FULL3D_MENU=1: Full 3D mode's switch out under the 3D monitor's chip, as when it is opened with a click */
@@ -8597,12 +8599,18 @@ static int cmdHudSelfTest(int argc, char **argv) {
   hud.toggleOverlay();   /* the Ctrl+Shift+F1 key and `ctl pill` fall in here */
   std::printf("  pastilla con Ctrl+Shift+F1: superposicion %s -> %s\n", o0 ? "visible" : "oculta",
               hud.state().overlayOn ? "visible" : "oculta");
-  // The activation strip is deliberately just six logical pixels high.
-  // Check that the top-right pixel is reachable at the current scale.
-  float hx = 0.0f, hy = 0.0f, hw = 0.0f, hh = 0.0f;
-  const bool reachable = hud.huecoDeLaPastilla(&hx, &hy, &hw, &hh) && hx <= W - 1 && hx + hw >= W - 1 &&
-                         hy <= 0.0f && hy + hh > 0.0f && hw >= 40.0f * hud.scale() && hh >= 6.0f * hud.scale();
-  std::printf("  pill activation corner: %.0f,%.0f %.0fx%.0f  %s\n", (double)hx, (double)hy,
+  // Test the chosen edge, including vertical bars and shared activation areas.
+  float hx = 0, hy = 0, hw = 0, hh = 0;
+  const auto &bar = hud.layout[hudlayout::Controls];
+  const auto edge = bar.edge(hudlayout::Controls);
+  const bool horizontal = edge == hudlayout::Top || edge == hudlayout::Bottom;
+  const bool reachable = hud.huecoDeLaPastilla(&hx, &hy, &hw, &hh) &&
+                         hx >= -.1f && hy >= -.1f && hx+hw <= W+.1f && hy+hh <= H+.1f &&
+                         (horizontal ? hw : hh) >= 40.f * hud.scale() &&
+                         (horizontal ? hh : hw) >= 6.f * hud.scale() &&
+                         (edge == hudlayout::Top ? hy < 1 : edge == hudlayout::Bottom ? hy+hh > H-1 :
+                          edge == hudlayout::Left ? hx < 1 : hx+hw > W-1) && (bar.custom || hx+hw > W-1);
+  std::printf("  pill activation strip: %.0f,%.0f %.0fx%.0f  %s\n", (double)hx, (double)hy,
               (double)hw, (double)hh, reachable ? "OK" : "UNREACHABLE");
   hud.showOverlay();
   std::printf("  la pastilla vuelve con la tecla PB: %s\n", hud.state().overlayOn ? "si" : "no");

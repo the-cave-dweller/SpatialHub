@@ -1752,6 +1752,7 @@ private:
   void drawFpsHint();   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */
   void drawCenterHint(int vw, int vh);
   void drawEdgeHint(int vw, int vh, const float accent[3]);
+  void edgeGlow(Rect strip, hudlayout::Edge side, const float accent[3], float opacity, float pulse, float scale);
   void drawOemAsk(int vw, int vh);   /* (v1.48) */
   Rect btnOem_{-10.0f, -10.0f, 0.0f, 0.0f}, oemBox_{-10.0f, -10.0f, 0.0f, 0.0f}, oemYes_{-10.0f, -10.0f, 0.0f, 0.0f},
       oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */

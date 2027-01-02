@@ -25,11 +25,14 @@ struct Point { float x, y; };
 struct Position {
   int x, y, degrees = 0;
   bool custom = false;
-  Edge edge() const {
-    const int nearest = std::min({x, y, 1000 - x, 1000 - y});
-    if (nearest == y) return Top;
-    if (nearest == 1000 - y) return Bottom;
-    return nearest == x ? Left : Right;
+  Edge edge(Part part) const {
+    // At a corner the long side of the rotated control picks the reveal edge.
+    const int horizontal = std::min(y,1000-y), vertical = std::min(x,1000-x);
+    const bool turned = std::abs(degrees) > 45 && std::abs(degrees) < 135;
+    const bool upright = (part == Controls) ? turned : !turned;
+    if (vertical < horizontal || (vertical == horizontal && upright))
+      return x < 500 ? Left : Right;
+    return y < 500 ? Top : Bottom;
   }
 };
 
@@ -144,29 +147,47 @@ inline int position(float offset, float room, bool snap) {
 
 // Keep edge gestures separate even when several controls share an anchor.
 // The unmodified drawers retain their full strip unless another target needs that edge.
-inline Box strip(const Layout &layout, Part part, float w, float h, float thickness, float top, float bottom) {
-  auto edge = [&](Part k) { return layout[k].edge(); };
-  const Edge side = edge(part);
+inline Box strip(const Layout &layout, Part part, float w, float h, float thickness, float top, float bottom,
+                 bool frames = true, bool gpu = true) {
+  const Edge side = layout[part].edge(part);
   const bool horizontal = side == Top || side == Bottom;
   const float length = horizontal ? w : h;
-  const Part parts[] = {Controls, Frames, Gpu};
   auto center = [&](Part k) { return (horizontal ? layout[k].x : layout[k].y)*0.001f*length; };
   std::array<Part,3> order{};
   int count = 0;
-  for (Part k : parts) if (edge(k) == side) order[count++] = k;
-  // Stable insertion order breaks ties when two items occupy the very same corner.
+  float low = 0, high = length;
+  for (Part k : {Controls,Frames,Gpu}) {
+    if ((k == Frames && !frames) || (k == Gpu && !gpu)) continue;
+    const Edge edge = layout[k].edge(k);
+    if (edge == side) order[count++] = k;
+    // A top or bottom strip owns the corner where it meets a perpendicular strip.
+    if (!horizontal && (edge == Top || edge == Bottom)) {
+      const float x = layout[k].x*0.001f*w;
+      if ((side == Left ? x : w-x) <= 85.f) {
+        if (edge == Top) low = 8;
+        else high = length-8;
+      }
+    }
+  }
+  if (!count || high <= low) return {};
+  // Keep the default bar at the top right when a drawer shares that corner.
+  auto before = [&](Part a, Part b) {
+    if (center(a) != center(b)) return center(a) < center(b);
+    return center(a) > length/2 ? a > b : a < b;
+  };
   for (int i = 1; i < count; ++i)
-    for (int j = i; j > 0 && center(order[j]) < center(order[j-1]); --j)
+    for (int j = i; j > 0 && before(order[j],order[j-1]); --j)
       std::swap(order[j-1],order[j]);
-  float size = std::min(170.f, length/count), start = 0;
+  const float gap = std::min(4.f,(high-low)/(2*count));
+  float size = std::min(170.f, (high-low-(count-1)*gap)/count), start = low;
   if (part != Controls && !layout[part].custom && count == 1) {
-    start = top;
-    size = std::max(0.f, length - top - bottom);
+    start = std::max(low,top);
+    size = std::max(0.f, std::min(high,length-bottom) - start);
   } else {
     for (int i = 0; i < count; ++i) {
-      start = std::min(std::max(start, center(order[i]) - size/2), length - (count-i)*size);
+      start = std::min(std::max(start, center(order[i]) - size/2), high - (count-i)*size - (count-i-1)*gap);
       if (order[i] == part) break;
-      start += size;
+      start += size+gap;
     }
   }
   if (horizontal) return {start, side == Top ? 0.f : h-thickness, size, thickness};

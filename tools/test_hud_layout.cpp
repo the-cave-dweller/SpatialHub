@@ -33,11 +33,24 @@ static void anchors() {
       assert(near(local.x,930) && near(local.y,130));
     }
   }
-  for (auto part : {Controls,Frames,Gpu}) l[part] = {0,0,0,true};
+  for (auto part : {Controls,Frames,Gpu}) l[part] = {0,0,part == Controls ? 0 : 90,true};
   const auto stripFor = [&](Part k) { return strip(l,k,380,720,6,84,96); };
   const Box a = stripFor(Controls), b = stripFor(Frames), c = stripFor(Gpu);
   assert(fits(a,380,720) && fits(b,380,720) && fits(c,380,720));
-  assert(a.x+a.w <= b.x+.01f && b.x+b.w <= c.x+.01f);
+  assert(a.x+a.w < b.x && b.x+b.w < c.x);
+  l[Controls] = defaults[Controls];
+  l[Frames] = {1000,0,90,true};
+  l[Gpu] = {1000,0,0,true};
+  assert(near(stripFor(Controls).x+stripFor(Controls).w,380));
+  assert(stripFor(Frames).x+stripFor(Frames).w < stripFor(Controls).x);
+  assert(stripFor(Gpu).y > stripFor(Controls).h);
+  l[Controls] = {0,1000,-90,true};
+  assert(l[Controls].edge(Controls) == Left);
+  l[Controls].degrees = 0;
+  assert(l[Controls].edge(Controls) == Bottom);
+  l[Gpu] = l[Frames] = {500,0,0,true};
+  const auto single = strip(l,Frames,960,540,4,84,96,true,false);
+  assert(near(single.x+single.w/2,480));
 }
 
 static void editorTest(Hud &hud) {
@@ -200,6 +213,58 @@ static void passiveLayers(Hud &hud) {
   assert(alpha(1279,360) < .01f && alpha(1200,0) < .01f);
 }
 
+// Check the illuminated pixels against the actual pointer targets, including repeat videos.
+static void openingLights(Hud &hud) {
+  auto &s = hud.state();
+  s = Hud::State{};
+  s.overlayOn = false;
+  s.fgEdge = s.gpu.available = true;
+  hud.animaciones(true);
+  hud.layout = defaults;
+  std::vector<float> pixels;
+  const Position anchors[] = {{500,0,0,true},{1000,500,90,true},{500,1000,-45,true},{0,500,-90,true}};
+  for (auto [w,h] : {std::pair{960,540}, {810,1440}}) {
+    hud.setScale(w == 960 ? 1.f : 1.5f);
+    for (int mode=0; mode<3; ++mode) {
+      for (int side=0; side<4; ++side) {
+        for (Part part : {Controls,Frames,Gpu}) hud.layout[part] = anchors[side];
+        auto sample = [&](double age) {
+          hud.setOpeningHints(age,mode==0,mode==2);
+          hud.begin(w,h);
+          hud.pintarCpu(0,0,w,h,pixels);
+        };
+        auto alpha = [&](int x, int y) { return pixels[4*(y*w+x)+3]; };
+        auto check = [&](Part part) {
+          Box box;
+          if (part == Controls) assert(hud.huecoDeLaPastilla(&box.x,&box.y,&box.w,&box.h));
+          else assert(hud.fgStripBounds(&box.x,&box.y,&box.w,&box.h,part == Gpu));
+          assert(fits(box,w,h));
+          const int x = side == Left ? 0 : side == Right ? w-1 : int(box.x+box.w/2);
+          const int y = side == Top ? 0 : side == Bottom ? h-1 : int(box.y+box.h/2);
+          assert(box.inside(x,y));
+          assert(hud.onFgStrip(x,y) == (part == Frames));
+          assert(hud.onFgStrip(x,y,true) == (part == Gpu));
+          assert(hud.hit(x,y) == Hud::HitNone);
+          return alpha(x,y);
+        };
+        sample(.7);
+        const float peak = check(Controls);
+        assert(peak > .4f && check(Frames) > .4f && check(Gpu) > .4f);
+        assert((alpha(w/2,0) > .4f) == (side == Top));
+        assert((alpha(w/2,h-1) > .4f) == (side == Bottom));
+        assert((alpha(0,h/2) > .4f) == (side == Left));
+        assert((alpha(w-1,h/2) > .4f) == (side == Right));
+        sample(1.4);
+        assert(check(Controls) < peak-.05f);
+        sample(2.1);
+        assert(near(check(Controls),peak));
+        sample(5.4);
+        assert(!hud.vertexCount());
+      }
+    }
+  }
+}
+
 int main() {
   anchors();
   Hud hud;
@@ -213,5 +278,6 @@ int main() {
       for (bool video : {false,true}) interactive(hud,w,h,video,angle);
   }
   passiveLayers(hud);
-  std::puts("PASS layout, transforms, editor and 64 viewer configurations");
+  openingLights(hud);
+  std::puts("PASS layout, transforms, editor, 64 viewer configurations and 24 opening light cases");
 }
