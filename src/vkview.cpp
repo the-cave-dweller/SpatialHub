@@ -1966,8 +1966,7 @@ static bool clicFuera(VkUi &ui, Hud::Hit hit, double x, double y) {
     ui.inputChanged = true;
     return true;
   }
-  float px = 0, py = 0, pw = 0, ph = 0;
-  if (ui.hud.pillBounds(&px, &py, &pw, &ph) && x >= px && x <= px + pw && y >= py && y <= py + ph) return false;
+  if (ui.hud.onControls(x,y)) return false;
   ui.hud.state().menuFg = false;   /* (v1.69) */
   if (ui.robando && !panelFijado()) cerrarPanelDeAjustes();   /* pinned on top (the panel's pin), it stays */
   cambioCapa(ui, false, ui.robando ? "clic en el juego" : "clic fuera de la pastilla");
@@ -3175,7 +3174,7 @@ void applyHit(VkUi &ui, Hud::Hit hit) {
     case Hud::HitRendParalaje:
       /* a slider of the bolt's menu: the click already sets the value, and dragging follows it */
       ui.dragging = hit;
-      ui.hud.dragTo(hit, (float)ui.mx);
+      ui.hud.dragTo(hit, (float)ui.mx, (float)ui.my);
       break;
     case Hud::HitModoNormal:
     case Hud::HitModoDividido:
@@ -4003,7 +4002,7 @@ static void padStep(VkUi &ui, double now, bool capturingMonitor, bool diagnostic
       ui.mx = st.padPointerX * scale;
       ui.my = st.padPointerY * scale;
       ui.hud.setMouse((float)ui.mx, (float)ui.my);
-      if (ui.dragging != Hud::HitNone) ui.hud.dragTo(ui.dragging, (float)ui.mx);
+      if (ui.dragging != Hud::HitNone) ui.hud.dragTo(ui.dragging, (float)ui.mx, (float)ui.my);
       ui.inputChanged = true;
     }
   }
@@ -4377,10 +4376,12 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
   float kx = 1.0f, ky = 1.0f;
   pointerScale(win, ui, kx, ky);
   int cajas[8][4];
+  int rotatedPill = -1, rotatedMenu = -1;
   int n = 0;
   const Hud::State &st = ui->hud.state();
   float px = 0.0f, py = 0.0f, pw = 0.0f, ph = 0.0f;
   if (!pleno && ui->hud.pillBounds(&px, &py, &pw, &ph)) {
+    if (ui->hud.layout[hudlayout::Controls].degrees % 90) rotatedPill = n;
     cajaEnLogico(kx, ky, px, py, pw, ph, cajas[n]);
     n++;
   }
@@ -4421,6 +4422,7 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     ++n;
   }
   if (!pleno && !desktop && n < 5 && ui->hud.menuFgBounds(&px, &py, &pw, &ph)) {
+    if (ui->hud.layout[st.gpu.left ? hudlayout::Gpu : hudlayout::Frames].degrees % 90) rotatedMenu = n;
     cajaEnLogico(kx, ky, px, py, pw + kx, ph, cajas[n]);
     n++;
   }
@@ -4443,13 +4445,19 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
     std::snprintf(pedazo, sizeof pedazo, " %d,%d %dx%d", cajas[i][0], cajas[i][1], cajas[i][2], cajas[i][3]);
     firma += pedazo;
   }
+  if (!desktop && rotatedPill >= 0) firma += " P" + std::to_string(ui->hud.layout[hudlayout::Controls].degrees);
+  if (!desktop && rotatedMenu >= 0) firma += " M" + std::to_string(ui->hud.layout[st.gpu.left ? hudlayout::Gpu : hudlayout::Frames].degrees);
   if (firma == re->firma) return;  /* without a change of size the compositor is not talked to each frame */
   if (pleno) {
     wl_surface_set_input_region(re->surf, nullptr);  /* a region without borders: the window hears everything */
   } else {
     struct wl_region *r = wl_compositor_create_region(re->comp);
     if (!r) return;
-    for (int i = 0; i < n; i++) wl_region_add(r, cajas[i][0], cajas[i][1], cajas[i][2], cajas[i][3]);
+    for (int i = 0; i < n; i++) {
+      if (!desktop && (i == rotatedPill || i == rotatedMenu)) {
+        ui->hud.rotatedInput(i == rotatedMenu,kx,ky,[&](int x,int y,int w,int h) { wl_region_add(r,x,y,w,h); });
+      } else wl_region_add(r, cajas[i][0], cajas[i][1], cajas[i][2], cajas[i][3]);
+    }
     wl_surface_set_input_region(re->surf, r);  /* empty box = nothing is clicked here: everything goes through */
     wl_region_destroy(r);
   }
@@ -4460,8 +4468,8 @@ void aplicarRegionEntrada(GLFWwindow *win, RegionEntrada *re, VkUi *ui, bool dej
                                   : ui->robando ? "la pastilla le quito el cursor al juego: el raton entero es del visor"
                                   : ui->oyeClicFuera ? "la pastilla esta a la vista: un clic fuera de ella la oculta"
                                                 : "el visor se queda todos los clics (--no-mouse-passthrough)")
-                    : (re->hayHogar ? (n > withoutStrip ? "the pill is hidden: only its top right corner and the right edge can be clicked"
-                                                        : "pastilla oculta: solo se pica su rincon de arriba a la derecha")
+                    : (re->hayHogar ? (n > withoutStrip ? "controls hidden, only the configured reveal strips are active"
+                                                        : "controls hidden, only the control bar reveal strip is active")
                                     : (n ? "el raton atraviesa el visor fuera de la pastilla"
                                          : "sin pastilla ni aviso: el raton pasa entero")),
               firma.empty() ? " ninguna" : (" " + firma).c_str());
@@ -4506,7 +4514,7 @@ void onCursorVK(GLFWwindow *win, double x, double y) {
     ui->depthPointer.move(ui->depthDivider, (float)x / scale, ui->fbW / scale);
     return;
   }
-  if (ui->dragging != Hud::HitNone) ui->hud.dragTo(ui->dragging, (float)x);
+  if (ui->dragging != Hud::HitNone) ui->hud.dragTo(ui->dragging, (float)x, (float)y);
 }
 
 void onEnterVK(GLFWwindow *win, int entered) {
@@ -6672,6 +6680,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
   {
     const auto conf = ajuste::leerServeConf();
     ui.motionSettings.update(conf);
+    ui.hud.layout = hudlayout::fromSettings(conf);
     const auto an = conf.find("animaciones");
     ui.hud.animaciones(!(an != conf.end() && an->second == "no") && !entornoOdyssey("ODYSSEYVK_SIN_ANIMACIONES"));
   }
@@ -7693,7 +7702,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
         if (tiene && !clicFuera(ui, hit, cx, cy)) applyHit(ui, hit);
         /* a hit is a whole click: if it fell on a slider, the value is that point's and it is released */
         if (tiene && ui.dragging != Hud::HitNone) {
-          ui.hud.dragTo(ui.dragging, cx);
+          ui.hud.dragTo(ui.dragging, cx, cy);
           ui.dragging = Hud::HitNone;
         }
         hechos++;
@@ -8409,6 +8418,10 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
             const std::string v = strLower(of->second);
             g_fpsCuadro = !(v == "no" || v == "0" || v == "apagar");
             ui.fpsFromPill = -1;
+            ui.inputChanged = true;
+          }
+          if (const auto order = palabras.find("hud_layout"); order != palabras.end()) {
+            ui.hud.layout = hudlayout::decode(order->second);
             ui.inputChanged = true;
           }
           /* (v1.18) `fps_estilo`: the FPS monitor's style, chosen in its tile's menu */
@@ -13365,7 +13378,7 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
     if (hoverOpensPill(ui)) {
       ui.hud.showOverlay(Hud::PillEntry::Pointer);
       ui.inputChanged = true;
-      std::printf("[pastilla] el puntero llego al rincon de arriba a la derecha: la pastilla vuelve"
+      std::printf("[pastilla] pointer entered the reveal strip, showing playback controls"
                   "  (Ctrl+Shift+2 la oculta otra vez)\n");
       std::fflush(stdout);
     }
@@ -13401,7 +13414,12 @@ int runViewerVk(const ViewerOpts &initialOpts, SourceKind kind) {
       const bool leftStrip = ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my, true);
       const bool rightStrip = ui.mx >= 0.0 && ui.hud.onFgStrip(mx, my);
       const bool strip = hs.menuFg ? (hs.gpu.left ? leftStrip : rightStrip) : (leftStrip || rightStrip);
-      ui.edge.dwell = (leftStrip ? leftNeighbour : neighbour) ? edgemenu::kDwellNeighbour : edgemenu::kDwell;
+      const auto edge = ui.hud.layout[leftStrip ? hudlayout::Gpu : hudlayout::Frames].edge();
+      const bool adjacent = (edge == hudlayout::Left && leftNeighbour) || (edge == hudlayout::Right && neighbour);
+      ui.edge.dwell = adjacent ? edgemenu::kDwellNeighbour : edgemenu::kDwell;
+      // Allow movement from a relocated reveal strip to a floating or tilted drawer.
+      if (hs.menuFg && ui.hud.layout[hs.gpu.left ? hudlayout::Gpu : hudlayout::Frames].custom)
+        onItsWay = onItsWay || now-ui.edge.opened < edgemenu::kOnItsWay;
       if (hs.fg.instalando) ui.edge.moved = now;   /* the progress bar is being looked at */
       /* (1.98) with the controller the menu is out while the hub is: the mouse's edge does not take it in */
       switch (hs.pad ? edgemenu::Stay : ui.edge.step(hs.fgEdge && (!hs.menuFg || !hs.gpu.left || hs.gpu.available), hs.menuFg, strip, ui.mx >= 0.0 && ui.hud.onFgMenu(mx, my), onItsWay,

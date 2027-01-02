@@ -1659,6 +1659,14 @@ struct Overlay::Impl {
      drawing: the compositor announces its scale after setting the window up (here it went from 1.50 to 1.80) and with the
      new scale the card is drawn larger; if the crop stays with the old scale, the letters come out cut on the left and
      leave their boxes. */
+  bool positionedCard() const {
+    const auto &st = hud.state();
+    if (st.panel || st.desktopDepthView || st.padLauncher.visible || st.padKeyboard) return false;
+    if (st.compactDepthCard) return hud.layout[hudlayout::Diagnostics].custom;
+    if (st.padDeskHints || st.padGameGuide != pad::GameGuideView::Hidden) return hud.layout[hudlayout::Guide].custom;
+    return hud.layout[hudlayout::Notices].custom;
+  }
+
   bool ajustaGeometria() {
     float ax = 0, ay = 0, aw = 0, ah = 0;
     const bool fullPanel = hud.state().panel && hud.state().marco && !hud.state().windowLayout();
@@ -1691,9 +1699,12 @@ struct Overlay::Impl {
     /* The settings panel goes in the centre and its canvas is exactly its box; the card goes in the corner and its canvas
        reaches the screen's edge (what follows). */
     const bool esPanel = hud.state().panel;
-    const bool sideGuide = hud.state().padDeskHints || hud.state().padGameGuide != pad::GameGuideView::Hidden;
-    const int nAncho = (int)std::lround(esPanel ? aw : (float)anchoE - ax);
-    const int nAlto = (int)std::lround(esPanel || sideGuide ? ah : (float)altoE - ay);
+    const bool sideGuide = !hud.layout[hudlayout::Guide].custom &&
+                           (hud.state().padDeskHints || hud.state().padGameGuide != pad::GameGuideView::Hidden);
+    // Keep a small layer even for a notice at the opposite corner of a 4K output.
+    const bool positioned = positionedCard();
+    const int nAncho = (int)std::lround(esPanel || positioned ? aw : (float)anchoE - ax);
+    const int nAlto = (int)std::lround(esPanel || sideGuide || positioned ? ah : (float)altoE - ay);
     if (nAncho < 16 || nAlto < 16) return false;
     /* (v1.18) with the appearance by the compositor, the full-screen panel's canvas carries below the rows the interface
        rises on appearing (plus one of slack); they stay while that panel lasts */
@@ -1701,6 +1712,8 @@ struct Overlay::Impl {
                            ? (int)std::ceil(hud.subidaAparicion()) + 1 : 0;
     const bool cambio = (nAncho != bufAncho || nAlto != bufAlto || nDeMas != filasDeMas);
     setCanvasSize(nAncho, nAlto, nDeMas);
+    if (positioned && layer && (ax != ox || ay != oy || escalaMonGeom != escala))
+      zwlr_layer_surface_v1_set_margin(layer,aQuiere(ay),0,0,aQuiere(ax));
     ox = ax;
     oy = sideGuide ? (float)(altoE - nAlto) * 0.5f : ay;
     escalaGeom = hud.scale();
@@ -2163,6 +2176,11 @@ struct Overlay::Impl {
     }
   }
   void panelMovimiento() {
+    if (hud.layoutEditor.open) {
+      hud.layoutEditor.move(float(ratonX) / hud.scale(), float(ratonY) / hud.scale());
+      sucio = true;
+      return;
+    }
     /* resizing: the layer does not move (its margins stay), so the mouse is always measured against the same top left
        corner; the panel grows to the right and downwards */
     if (redimensionando && layer && resizeEdges != panelwindow::None) {
@@ -2318,6 +2336,15 @@ struct Overlay::Impl {
     if (row >= 0) golpes.push_back({Hud::HitShelfMenu,row,0,0,true,point});
   }
   void panelBoton(bool apretado) {
+    if (hud.layoutEditor.open) {
+      auto &editor = hud.layoutEditor;
+      if (apretado) {
+        const int id = editor.press(float(ratonX) / hud.scale(), float(ratonY) / hud.scale());
+        if (id >= 0) golpes.push_back({Hud::HitLayoutAction, id, 0, 0, true});
+      } else editor.dragging = false;
+      sucio = true;
+      return;
+    }
     int &arrastrando = hud.state().arrastrando;
     if (!apretado) {
       if (moviendo || redimensionando) {
@@ -3121,6 +3148,8 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   if (!available()) return;
   Impl &s = *d;
   const bool launcher = s.hud.state().padLauncher.visible;
+  if (!launcher && !s.hud.state().desktopDepthView)
+    s.hud.layout = hudlayout::fromSettings(ajuste::leerServeConf());
   const bool fullDepth = s.hud.state().desktopDepthView;
   const bool sideGuide = s.hud.state().padDeskHints || s.hud.state().padGameGuide != pad::GameGuideView::Hidden;
   const bool passive = !s.hud.state().passiveNotice.empty() || launcher || fullDepth || sideGuide;
@@ -3169,10 +3198,12 @@ void Overlay::showAsk(const std::string &titulo, const std::string &cuerpo) {
   }
   uint32_t anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
   if (!sideGuide) anchor |= ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+  const bool positioned = s.positionedCard();
+  if (positioned) anchor = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT;
   zwlr_layer_surface_v1_set_anchor(s.layer, anchor);
-  zwlr_layer_surface_v1_set_margin(s.layer, 0, 0, 0, 0);   /* the gap lives inside the canvas */
+  zwlr_layer_surface_v1_set_margin(s.layer,positioned ? s.aQuiere(s.oy) : 0,0,0,positioned ? s.aQuiere(s.ox) : 0);
   /* Let KWin place the launcher above any reserved space, like the controller hints. */
-  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !s.hud.state().dashboard.console && !fullDepth && !sideGuide &&
+  zwlr_layer_surface_v1_set_exclusive_zone(s.layer, !positioned && !s.hud.state().dashboard.console && !fullDepth && !sideGuide &&
       (passive || s.hud.state().compactDepthCard) ? 0 : -1);
   if (passive) zwlr_layer_surface_v1_set_keyboard_interactivity(s.layer, 0);
   zwlr_layer_surface_v1_set_size(s.layer, (uint32_t)s.supAncho, (uint32_t)s.supAlto);

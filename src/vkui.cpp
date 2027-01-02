@@ -1292,7 +1292,7 @@ void Hud::paisaje(Rect r, float apretado, float luz, float radio, const float *f
     for (int k = 0; k < 3; k++)
       cielo[k] = tinte[k] * 0.72f, sol[k] = tinte[k] * 0.4f + 0.6f, lejos[k] = tinte[k] * 0.50f, cerca[k] = tinte[k] * 0.32f;
   solid(r.x, r.y, r.w, r.h, cielo[0] * luz, cielo[1] * luz, cielo[2] * luz, 1.0f);
-  const float d = r.h * 0.25f;
+  const float d = std::min(r.h * 0.25f, r.w * 0.32f);
   icono({r.x + r.w * 0.80f - d * apretado * 0.5f, r.y + r.h * 0.13f, d * apretado, d}, pill_, sol[0] * luz,
         sol[1] * luz, sol[2] * luz, 1.0f);
   icono(r, monteLejos_, lejos[0] * luz, lejos[1] * luz, lejos[2] * luz, 1.0f);
@@ -1378,7 +1378,8 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
     const int px0 = std::max(0, (int)std::ceil(ax0 - 0.5f)), py0 = std::max(0, (int)std::ceil(ay0 - 0.5f));
     const int px1 = std::min(ancho, (int)std::ceil(ax1 - 0.5f)), py1 = std::min(alto, (int)std::ceil(ay1 - 0.5f));
     if (std::max(py0, banda0) >= std::min(py1, banda1)) continue;   /* outside this strip */
-    if (poseStroke) {
+    const auto &q0 = v_[i], &q1 = v_[i+1], &q2 = v_[i+2];
+    if (poseStroke || q1.y != q0.y || q2.x != q0.x || q1.x < q0.x || q2.y < q0.y) {
       // Diagnostic strokes are rotated quads with a feather in their short dimension.
       const auto &origin = v_[i], &along = v_[i + 1], &across = v_[i + 2];
       const float ux = along.x - origin.x, uy = along.y - origin.y;
@@ -1391,7 +1392,8 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
           const float x = px + 0.5f + ox - origin.x;
           const float u = (x * ux + y * uy) / u2, t = (x * vx + y * vy) / v2;
           if (u < 0.0f || u >= 1.0f || t < 0.0f || t >= 1.0f) continue;
-          const float a = al + t * (across.a - al);
+          const float a = poseStroke ? al + t * (across.a - al)
+                                     : al * muestra(q0.u + u*(q1.u-q0.u), q0.v + t*(q2.v-q0.v));
           float *pixel = acum.data() + ((size_t)py * ancho + px) * 4u;
           pixel[0] = r * a + pixel[0] * (1.0f - a);
           pixel[1] = g * a + pixel[1] * (1.0f - a);
@@ -1547,6 +1549,24 @@ void Hud::pintarCpu(float ox, float oy, int ancho, int alto, std::vector<float> 
       return;
     }
     if (!im.px || im.w <= 0 || im.h <= 0) return;
+    if (st_.compactDepthCard && layout[hudlayout::Diagnostics].custom && im.px == depthThumbnail_.data()) {
+      const Rect b = diagnosticMap_.bounds(im.caja);
+      const int x0 = std::max(0,int(std::floor(b.x*sc_-ox))), x1 = std::min(ancho,int(std::ceil((b.x+b.w)*sc_-ox)));
+      const int y0 = std::max(banda0,int(std::floor(b.y*sc_-oy))), y1 = std::min(banda1,int(std::ceil((b.y+b.h)*sc_-oy)));
+      for (int py = y0; py < y1; ++py) for (int px = x0; px < x1; ++px) {
+        const auto q = diagnosticMap_.local((px+.5f+ox)/sc_,(py+.5f+oy)/sc_);
+        if (!im.caja.inside(q.x,q.y)) continue;
+        const float x = q.x - im.caja.x, y = q.y - im.caja.y;
+        const float dx = std::max(0.f,im.radio-std::min(x,im.caja.w-x));
+        const float dy = std::max(0.f,im.radio-std::min(y,im.caja.h-y));
+        if (dx*dx+dy*dy > im.radio*im.radio) continue;
+        const int u = std::clamp(int(x*im.w/im.caja.w),0,im.w-1), v = std::clamp(int(y*im.h/im.caja.h),0,im.h-1);
+        const auto *sample = im.px + (v*im.w+u)*4;
+        float *dst = acum.data() + (py*ancho+px)*4;
+        for (int k=0;k<4;++k) dst[k] = sample[k]/255.f;
+      }
+      return;
+    }
     const float cx0 = im.caja.x * sc_, cy0 = im.caja.y * sc_, cw = im.caja.w * sc_, ch = im.caja.h * sc_;
     const float rx0 = std::max(cx0, im.recorte.x * sc_), ry0 = std::max(cy0, im.recorte.y * sc_);
     const float rx1 = std::min(cx0 + cw, (im.recorte.x + im.recorte.w) * sc_);
@@ -2041,24 +2061,40 @@ void Hud::drawEdgeHint(int vw, int vh, const float accent[3]) {
   };
   float xStrip, yStrip, wStrip, hStrip;
   const bool rightEdge = fgStripBounds(&xStrip, &yStrip, &wStrip, &hStrip, false);
-  if (rightEdge) glow((float)vw, yStrip / sc_, hStrip / sc_, Edge::Right);
+  auto light = [&](hudlayout::Part k) {
+    const float x = xStrip/sc_, y = yStrip/sc_, w = wStrip/sc_, h = hStrip/sc_;
+    switch (layout[k].edge()) {
+      case hudlayout::Top: glow(x,0,w,Edge::Top); break;
+      case hudlayout::Right: glow(vw,y,h,Edge::Right); break;
+      case hudlayout::Left: glow(0,y,h,Edge::Left); break;
+      case hudlayout::Bottom: {
+        const size_t first = v_.size();
+        glow(0,0,w,Edge::Top);
+        mapVertices(first,{-1,0,x+w,float(vh)});
+        break;
+      }
+    }
+  };
+  if (rightEdge) light(hudlayout::Frames);
   const bool leftEdge = fgStripBounds(&xStrip, &yStrip, &wStrip, &hStrip, true);
-  if (leftEdge) glow(0.0f, yStrip / sc_, hStrip / sc_, Edge::Left);
+  if (leftEdge) light(hudlayout::Gpu);
   const bool seen = st_.overlayOn && pillPanel_.w > 0.0f;
-  const float down = seen ? pillPanel_.y + pillPanel_.h : std::max(0.f, fpsBoxPainted_.h);
+  const float down = seen ? pillPanel_.y + pillPanel_.h : (layout[hudlayout::Fps].custom ? 0.f : std::max(0.f, fpsBoxPainted_.h));
   const float right = (float)vw;
-  if (seen) glow(pillPanel_.x, down, pillPanel_.w, Edge::Top);
+  if (layout[hudlayout::Controls].custom && huecoDeLaPastilla(&xStrip,&yStrip,&wStrip,&hStrip))
+    light(hudlayout::Controls);
+  else if (seen) glow(pillPanel_.x, down, pillPanel_.w, Edge::Top);
   else if (huecoDeLaPastilla(&xStrip, &yStrip, &wStrip, &hStrip))
     glow(xStrip / sc_, down, wStrip / sc_, Edge::Top);
   // Leave the cursor shortcut unobstructed on narrow screens.
   const float sideY = 0.5f * ((float)vh - bh) + (st_.centerHint > 0 && vw < 1200 ? bh + 14.0f : 0.0f);
-  if (!st_.edgeLightsOnly && rightEdge) {
+  if (!st_.edgeLightsOnly && rightEdge && !layout[hudlayout::Frames].custom) {
     const std::string fg = idioma::tr("Generación de cuadros");
     const float bw = 16.0f + 18.0f + 10.0f + textWidth(fg, s2) + 14.0f + 20.0f + 14.0f;
     const float by = sideY, bx = (float)vw - bw - 34.0f;
     bubble(fg, icoFg_, bx, by, bw, icoAdelante_, bx + bw - 14.0f - 20.0f, by + 10.0f);
   }
-  if (!st_.edgeLightsOnly && leftEdge) {
+  if (!st_.edgeLightsOnly && leftEdge && !layout[hudlayout::Gpu].custom) {
     const std::string title = std::string("2 GPU · ") + idioma::tr("Distribuidor de carga entre tarjetas");
     const float w = std::min(0.46f * vw - 24.0f, textWidth(title, s2) + 63.0f);
     const float x = 20.0f, y = sideY;
@@ -2066,7 +2102,7 @@ void Hud::drawEdgeHint(int vw, int vh, const float accent[3]) {
     icono({x + 13.0f, y + 10.0f, 20.0f, 20.0f}, icoAtras_, ink, ink, ink, a);
     textoCabe(title, x + 42.0f, y + 12.0f, s2, w - 55.0f, ink, ink, ink, a);
   }
-  if (!st_.edgeLightsOnly && !st_.menuNormal && !st_.menuRendimiento && !(seen && pillPanel_.inside(mx_, my_))) {
+  if (!layout[hudlayout::Controls].custom && !st_.edgeLightsOnly && !st_.menuNormal && !st_.menuRendimiento && !(seen && pillPanel_.inside(mx_, my_))) {
     const std::string hub = idioma::tr(st_.overlayOn ? "El hub: si se esconde, vuelve aquí arriba" : "El hub sale aquí arriba");
     const float bw = 16.0f + textWidth(hub, s2) + 12.0f + 20.0f + 14.0f;
     const float bx = right - bw - 12.0f, by = down + 34.0f;
@@ -2971,8 +3007,8 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     const int rows = 2 + int(gpu.neural) + int(gpu.beam);
     const float row = std::clamp(std::floor(((float)vh - 122.0f) / rows), 43.0f, 67.0f);
     const float h = 106.0f + row * rows, top = std::max(0.0f, ((float)vh - h) * 0.5f);
-    const float x = -w * (1.0f - fgShown_) * (1.0f - fgShown_);
-    if (st_.menuFg) menuFg_ = {x, top, w, h};
+    const float x = layout[hudlayout::Gpu].custom ? 0.f : -w * (1.0f - fgShown_) * (1.0f - fgShown_);
+    if (st_.menuFg || layout[hudlayout::Gpu].custom) menuFg_ = {x, top, w, h};
     const float alpha = alfaGlobal_;
     alfaGlobal_ *= fgShown_ * launcherAway_;
     drawPlaybackCard({x, top, w, h}, accent);
@@ -3430,7 +3466,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   if (st_.menuFg && !fgWasOpen_) fgTop_ = 0.5f * ((float)vh - alto);
   if (st_.menuFg && st_.overlayOn && pillPanel_.w > 0.0f) fgTop_ = std::max(fgTop_, pillPanel_.y + pillPanel_.h + edge);
   const float x0 = (float)vw - mw, y0 = std::max(edge, std::min(fgTop_, (float)vh - edge - alto));
-  if (st_.menuFg) menuFg_ = {x0, y0, mw, alto};
+  if (st_.menuFg || layout[hudlayout::Frames].custom) menuFg_ = {x0, y0, mw, alto};
   /* (2.6.17) its ground grows and shrinks eased when a section replaces another (the buttons are already in their place) */
   const float shownTall = fgWasOpen_ ? anima(clv(190), alto, 0.060f, 240.0f, alto) : anima(clv(190), alto, 0.001f, 240.0f, alto);
   fgWasOpen_ = st_.menuFg;
@@ -3454,7 +3490,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   drawPlaybackIcon({x0 + pad, y0 + (source.empty() ? 10.0f : 13.0f), 30, 30}, icoFg_, accent);
   const float titleX = x0 + pad + 40;
   float titleSpace = inner - 40;
-  if (st_.menuFg && !st_.overlayOn && cuadroFps() && !st_.ask && !st_.oemAsk) {
+  if (!layout[hudlayout::Fps].custom && st_.menuFg && !st_.overlayOn && cuadroFps() && !st_.ask && !st_.oemAsk) {
     dibujaCuadroFps(x0 + mw - pad, 30, true, true, accent, ink, dim, y0 + (header - 30) * 0.5f);
     fpsBoxPainted_ = cuadroFps_;
     if (cuadroFps_.w > 0) titleSpace -= cuadroFps_.w + 8;
@@ -3624,6 +3660,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
     const Rect card{x0 - cardW - 8.0f, std::max(edge, std::min(hoverAt.y + 0.5f * (hoverAt.h - cardH), (float)vh - edge - cardH)), cardW, cardH};
     const float in = anima(clv(197, clvTexto(hoverHelp)), 1.0f, 0.050f, 1.0f, 0.0f);   /* it comes eased, from the menu's side */
     fgHelp_ = card;
+    tooltip_ = {v_.size(),0,card};
     alfaGlobal_ = whole * in;
     drawPlaybackCard({card.x + (1.0f - in) * 6.0f, card.y, card.w, card.h}, accent, 15);
     float at = card.y + cardPad;
@@ -3631,6 +3668,7 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
       text(l, card.x + cardPad + (1.0f - in) * 6.0f, at, 11.5f, ink[0], ink[1], ink[2], 0.92f);
       at += line;
     }
+    tooltip_.last = v_.size();
     alfaGlobal_ = whole;
   }
   if (installProgress) {
@@ -3658,28 +3696,35 @@ void Hud::dibujaMenuFg(int vw, int vh, const float accent[3], const float ink[4]
   alfaGlobal_ = alpha;
   fuente_ = font;
   /* it slides in from the edge (and out to it) */
-  const float shift = (1.0f - fgShown_) * (1.0f - fgShown_) * 60.0f * sc_;
+  const float shift = layout[hudlayout::Frames].custom ? 0.f : (1.0f - fgShown_) * (1.0f - fgShown_) * 60.0f * sc_;
   for (size_t i = first; i < v_.size(); i++) v_[i].x += shift;
 }
 
 bool Hud::menuFgBounds(float *x, float *y, float *w, float *h) const {
   if (!st_.menuFg || menuFg_.w <= 0.0f) return false;
-  *x = menuFg_.x * sc_, *y = menuFg_.y * sc_, *w = menuFg_.w * sc_, *h = menuFg_.h * sc_;
+  const auto r = drawerMap_.bounds(menuFg_);
+  *x = r.x * sc_, *y = r.y * sc_, *w = r.w * sc_, *h = r.h * sc_;
   return true;
 }
 
 bool Hud::fgStripBounds(float *x, float *y, float *w, float *h, bool left) const {
   if (left && !st_.gpu.available) return false;
   if (!st_.fgEdge || W_ <= 0 || sc_ <= 0.0f) return false;
-  const float vw = (float)W_ / sc_, vh = (float)H_ / sc_, tall = vh - edgemenu::kTop - edgemenu::kBottom;
-  if (tall <= 0.0f) return false;
-  *x = left ? 0.0f : (vw - edgemenu::kStrip) * sc_, *y = edgemenu::kTop * sc_, *w = edgemenu::kStrip * sc_, *h = tall * sc_;
+  const Rect r = hudlayout::strip(layout,left ? hudlayout::Gpu : hudlayout::Frames,W_/sc_,H_/sc_,
+                                  edgemenu::kStrip,edgemenu::kTop,edgemenu::kBottom);
+  if (r.h <= 0 || r.w <= 0) return false;
+  *x = r.x*sc_, *y = r.y*sc_, *w = r.w*sc_, *h = r.h*sc_;
   return true;
 }
 
 bool Hud::onFgStrip(float mx, float my, bool left) const {
   float x = 0.0f, y = 0.0f, w = 0.0f, h = 0.0f;
   return fgStripBounds(&x, &y, &w, &h, left) && mx >= x && mx <= x + w + 1.0f && my >= y && my <= y + h;
+}
+
+bool Hud::onControls(float mx, float my) const {
+  const auto p = controlMap_.local(mx/sc_,my/sc_);
+  return st_.overlayOn && controlBounds().inside(p.x,p.y);
 }
 
 bool Hud::onFgMenu(float mx, float my) const {
@@ -3788,6 +3833,10 @@ bool Hud::zonaCambiada(float *x, float *y, float *w, float *h) {
     }
     q.x0 = std::max(q.x0, im.recorte.x), q.y0 = std::max(q.y0, im.recorte.y);
     q.x1 = std::min(q.x1, im.recorte.x + im.recorte.w), q.y1 = std::min(q.y1, im.recorte.y + im.recorte.h);
+    if (st_.compactDepthCard && layout[hudlayout::Diagnostics].custom && im.px == depthThumbnail_.data()) {
+      const auto box = diagnosticMap_.bounds(im.caja);
+      q.x0 = box.x; q.y0 = box.y; q.x1 = box.x+box.w; q.y1 = box.y+box.h;
+    }
     q.x0 = q.x0 * sc_ - 1.0f, q.y0 = q.y0 * sc_ - 1.0f, q.x1 = q.x1 * sc_ + 1.0f, q.y1 = q.y1 * sc_ + 1.0f;
     if (q.x1 > q.x0 && q.y1 > q.y0) ahora.push_back(q);
   }
@@ -4107,6 +4156,50 @@ void Hud::drawSidePreview(int vw, int vh, const std::string &file, const std::st
   alfaGlobal_ = alphaBefore, desplazY_ = shiftBefore, recorte_ = clipBefore, hayRecorte_ = clippedBefore, fuente_ = fontBefore;
 }
 
+#include "hud_layout_editor.inc"
+
+void Hud::mapVertices(size_t first, const hudlayout::Transform &t) {
+  for (size_t i = first; i < v_.size(); ++i) {
+    auto &v = v_[i];
+    const float x = v.x, y = v.y;
+    v.x = t.c*x - t.s*y + t.dx*sc_;
+    v.y = t.s*x + t.c*y + t.dy*sc_;
+  }
+}
+
+Hud::Rect Hud::vertexBounds(size_t first) const {
+  if (first >= v_.size()) return {};
+  float x = v_[first].x, y = v_[first].y, right = x, bottom = y;
+  for (size_t i = first+1; i < v_.size(); ++i) {
+    x = std::min(x,v_[i].x);
+    y = std::min(y,v_[i].y);
+    right = std::max(right,v_[i].x);
+    bottom = std::max(bottom,v_[i].y);
+  }
+  return {x/sc_,y/sc_,(right-x)/sc_,(bottom-y)/sc_};
+}
+
+hudlayout::Transform Hud::place(hudlayout::Part part, size_t first, Rect box) {
+  if (!layout[part].custom) return {};
+  if (box.w <= 0) box = vertexBounds(first);
+  const auto map = hudlayout::fit(layout[part],box,{0,0,W_/sc_,H_/sc_});
+  mapVertices(first,map);
+  if ((part == hudlayout::Controls || part == hudlayout::Frames) && tooltip_.first >= first &&
+      tooltip_.last > tooltip_.first && tooltip_.last <= v_.size()) {
+    const auto tip = map.bounds(tooltip_.box), body = map.bounds(box);
+    float x = tip.x, y = tip.y;
+    if (x < 0 || x+tip.w > W_/sc_) x = body.x < W_/sc_/2 ? body.x+body.w+8 : body.x-tip.w-8;
+    if (y < 0 || y+tip.h > H_/sc_) y = body.y < H_/sc_/2 ? body.y+body.h+8 : body.y-tip.h-8;
+    x = std::clamp(x,0.f,std::max(0.f,W_/sc_-tip.w));
+    y = std::clamp(y,0.f,std::max(0.f,H_/sc_-tip.h));
+    for (size_t i=tooltip_.first;i<tooltip_.last;++i) {
+      v_[i].x += (x-tip.x)*sc_;
+      v_[i].y += (y-tip.y)*sc_;
+    }
+  }
+  return map;
+}
+
 void Hud::begin(int w, int h, float altoLogico) {
   const Rect previousFps = fpsBoxPainted_;
   fpsBoxPainted_ = {};
@@ -4114,6 +4207,7 @@ void Hud::begin(int w, int h, float altoLogico) {
   alfaGlobal_ = 1.0f;
   poseStrokeBegin_ = poseStrokeEnd_ = 0;
   poseCaptureBox_ = {};
+  tooltip_ = {};
   v_.clear();
   imagenes_.clear();
   videoPreviewPixels_.clear();
@@ -4172,12 +4266,39 @@ void Hud::begin(int w, int h, float altoLogico) {
   }
   if (st_.depthDiagnostic) drawDepthDivider();
   if (st_.foveaZones.visible) drawFoveaZones(vw, vh);   /* (2.7.9) under the panels, over the picture */
-  if (st_.headPosePreview.visible && !st_.compactDepthCard) drawHeadPosePreview(vw, vh);
+  if (st_.headPosePreview.visible && !st_.compactDepthCard) {
+    const size_t first = v_.size();
+    drawHeadPosePreview(vw,vh);
+    diagnosticMap_ = place(hudlayout::Diagnostics,first,{});
+    if (poseCaptureBox_.w > 0) poseCaptureBox_ = diagnosticMap_.bounds(poseCaptureBox_);
+  }
   if (!st_.overlayOn && !st_.ask && !st_.panel && !cuadroFps() && !st_.oemAsk && st_.hazDepura.filas.empty() && !fgMenuShown() && st_.edgeHint <= 0.0f &&
       !st_.padDeskHints && st_.padGameGuide == pad::GameGuideView::Hidden && !st_.padKeyboard && !st_.compactDepthCard &&
       !st_.compactDepthMissing && st_.passiveNotice.empty()) return;
   pal_ = paleta();   /* (v1.16) the mode's, for everything in this frame */
+  if (st_.panel && layoutEditor.open) {
+    if (st_.marco || panelCaja_.w <= 0) panelCaja_ = {0,0,float(vw),float(vh)};
+    const float factor = std::min({1.f,panelCaja_.w/850.f,panelCaja_.h/540.f});
+    const float oldScale = sc_;
+    sc_ *= factor;
+    mx_ /= factor;
+    my_ /= factor;
+    drawLayoutEditor({panelCaja_.x/factor,panelCaja_.y/factor,panelCaja_.w/factor,panelCaja_.h/factor});
+    layoutEditor.factor = factor;
+    sc_ = oldScale;
+    mx_ *= factor;
+    my_ *= factor;
+    drawPadPointer();
+    return;
+  }
+  const float pointerX = mx_, pointerY = my_;
+  auto hover = [&](const hudlayout::Transform &map) {
+    const auto local = map.local(pointerX,pointerY);
+    mx_ = local.x;
+    my_ = local.y;
+  };
   if (!st_.passiveNotice.empty()) {
+    const size_t first = v_.size();
     fuente_ = hayBarlow_ ? 2 : 0;
     const bool centered = st_.passiveNoticeCentered;
     constexpr float margin = 20.0f, pad = 16.0f;
@@ -4196,6 +4317,8 @@ void Hud::begin(int w, int h, float altoLogico) {
     } else {
       askPanel_ = {};
     }
+    if (layout[hudlayout::Notices].custom)
+      askPanel_ = place(hudlayout::Notices,first,askPanel_).bounds(askPanel_);
     return;
   }
   if (st_.padKeyboard) {   /* (2.0) the controller's on-screen keyboard: nothing else */
@@ -4203,16 +4326,26 @@ void Hud::begin(int w, int h, float altoLogico) {
     return;
   }
   if (st_.compactDepthCard) {
+    const size_t first = v_.size();
     drawDepthThumbnail(vw, vh);
     if (st_.headPosePreview.visible) drawHeadPosePreview(vw, vh);
+    diagnosticMap_ = place(hudlayout::Diagnostics,first,askPanel_);
+    askPanel_ = diagnosticMap_.bounds(askPanel_);
+    if (poseCaptureBox_.w > 0) poseCaptureBox_ = diagnosticMap_.bounds(poseCaptureBox_);
     return;
   }
   if (st_.padDeskHints) {   /* (2.0) the controller's buttons on the desktop: nothing else */
+    const size_t first = v_.size();
     drawDeskHints(vw, vh);
+    if (layout[hudlayout::Guide].custom)
+      askPanel_ = place(hudlayout::Guide,first,askPanel_).bounds(askPanel_);
     return;
   }
   if (st_.padGameGuide != pad::GameGuideView::Hidden && !st_.overlayOn && !cuadroFps() && !st_.ask && !st_.oemAsk) {
+    const size_t first = v_.size();
     drawGameHints(vw, vh);
+    if (layout[hudlayout::Guide].custom)
+      askPanel_ = place(hudlayout::Guide,first,askPanel_).bounds(askPanel_);
     return;
   }
 
@@ -4230,7 +4363,9 @@ void Hud::begin(int w, int h, float altoLogico) {
   float dim[4] = {0.68f, 0.70f, 0.74f, 0.90f};
   if (!st_.hazDepura.filas.empty() && !st_.panel) {   /* (v1.18) the part of ShaderBeam's debug view, with or without a pill */
     fuente_ = hayBarlow_ ? 1 : 0;
+    const size_t first = v_.size();
     dibujaDepuraHaz(vw, vh, ink, dim);
+    place(hudlayout::Diagnostics,first,{});
   }
 
   // Clear the previous row before switching between the preview and the active controls.
@@ -4250,15 +4385,21 @@ void Hud::begin(int w, int h, float altoLogico) {
   p2dCerrar_ = p2dEfectos_ = p2dRend_ = p2dFg_ = p2dFgMenos_ = p2dFgMas_ = {-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.18) */
   // Give the drawer its own readout instead of painting rows underneath it.
   const bool fpsVisible = !st_.panel && !st_.ask && !st_.oemAsk && cuadroFps();
-  if (fpsVisible && !st_.overlayOn && (!st_.menuFg || st_.gpu.left)) {
+  const bool detachedFps = layout[hudlayout::Fps].custom;
+  if (fpsVisible && (detachedFps || (!st_.overlayOn && (!st_.menuFg || st_.gpu.left)))) {
+    const size_t first = v_.size();
     fuente_ = hayBarlow_ ? 1 : 0;
     const float alpha = alfaGlobal_;
     alfaGlobal_ *= clearOfLauncher(11, previousFps);
     dibujaCuadroFps((float)vw, st_.legado ? 76.0f : 56.0f, !st_.legado, false, accent, ink, dim);
-    fpsBoxPainted_ = cuadroFps_;
+    fpsBoxPainted_ = detachedFps ? place(hudlayout::Fps,first,cuadroFps_).bounds(cuadroFps_) : cuadroFps_;
     alfaGlobal_ = alpha;
   }
+  const size_t hintStart = v_.size();
   drawCenterHint(vw, vh);
+  if (v_.size() > hintStart) place(hudlayout::Guide,hintStart,{});
+  const size_t controlStart = v_.size();
+  if (st_.overlayOn) hover(controlMap_);
   /* (v1.18) the pill, on being shown again, becomes opaque little by little (what is no longer painted is forgotten: each
      time it comes out, it starts from zero) */
   if (st_.overlayOn) {
@@ -4831,7 +4972,7 @@ void Hud::begin(int w, int h, float altoLogico) {
     }
   }
   alfaGlobal_ = 1.0f;
-  if (fpsVisible && st_.overlayOn && !st_.legado && pillPanel_.w > 0) {
+  if (fpsVisible && !detachedFps && st_.overlayOn && !st_.legado && pillPanel_.w > 0) {
     const int font = fuente_;
     fuente_ = hayBarlow_ ? 1 : 0;
     const float right = (crtBadgeLeft_ >= 0 ? crtBadgeLeft_ : pillPanel_.x) - 6;
@@ -4841,9 +4982,46 @@ void Hud::begin(int w, int h, float altoLogico) {
     alfaGlobal_ = 1;
     fuente_ = font;
   }
+  if (st_.overlayOn) {
+    Rect bounds = controlBounds();
+    if (layout[hudlayout::Controls].custom) {
+      const float left = std::min(bounds.x,crtBadgeLeft_ < 0 ? bounds.x : crtBadgeLeft_);
+      bounds.w += bounds.x-left;
+      bounds.x = left;
+      if (!detachedFps && fpsBoxPainted_.w > 0) {
+        bounds.w += bounds.x-fpsBoxPainted_.x;
+        bounds.x = fpsBoxPainted_.x;
+        bounds.h = std::max(bounds.h,fpsBoxPainted_.y+fpsBoxPainted_.h);
+      }
+    }
+    controlMap_ = place(hudlayout::Controls,controlStart,bounds);
+    if (!detachedFps && fpsBoxPainted_.w > 0) fpsBoxPainted_ = controlMap_.bounds(fpsBoxPainted_);
+    mx_ = pointerX;
+    my_ = pointerY;
+  }
   drawEdgeHint(vw, vh, accent);
-  if (!st_.panel) dibujaMenuFg(vw, vh, accent, ink, dim);   /* (v1.69) with the pill in sight or hidden */
-  drawOemAsk(vw, vh);   /* (v1.48) on top of the pill and its menus */
+  if (!st_.panel) {
+    const size_t first = v_.size();
+    hover(drawerMap_);
+    dibujaMenuFg(vw, vh, accent, ink, dim);
+    const auto part = st_.gpu.left ? hudlayout::Gpu : hudlayout::Frames;
+    drawerMap_ = place(part,first,menuFg_);
+    if (st_.menuFg && !st_.overlayOn && !st_.gpu.left && !detachedFps && fpsBoxPainted_.w > 0)
+      fpsBoxPainted_ = drawerMap_.bounds(fpsBoxPainted_);
+    mx_ = pointerX;
+    my_ = pointerY;
+  }
+  const size_t oemStart = v_.size();
+  if (st_.oemAsk) hover(oemMap_);
+  drawOemAsk(vw, vh);
+  if (st_.oemAsk) {
+    oemMap_ = place(hudlayout::Notices,oemStart,oemBox_);
+    oemBox_ = oemMap_.bounds(oemBox_);
+    mx_ = pointerX;
+    my_ = pointerY;
+  }
+  const size_t askStart = v_.size();
+  if (st_.ask) hover(askMap_);   /* (v1.48) on top of the pill and its menus */
 
   accent[0] = 0.46f, accent[1] = 0.37f, accent[2] = 0.92f;   /* the card, in its purple */
   /* (v1.16) the cards, vkDaedalus-style like the panel (Rodolfo: «Yes, the cards too»): its soft palette, Barlow, corners
@@ -5048,6 +5226,12 @@ void Hud::begin(int w, int h, float altoLogico) {
     if (wNota > 40.0f)
       text(encaja(nota, chica - 1.0f, wNota), ax + aw - aire - wNota, caja.y + 1.5f, chica - 1.0f, dim[0], dim[1], dim[2], 0.75f);
   }
+  if (st_.ask) {
+    askMap_ = place(hudlayout::Notices,askStart,askPanel_);
+    askPanel_ = askMap_.bounds(askPanel_);
+    mx_ = pointerX;
+    my_ = pointerY;
+  }
   fuente_ = 0;   /* (v1.16) the usual letter for what follows (the notice below the pill) */
 
   if (st_.panel) {
@@ -5074,19 +5258,31 @@ void Hud::begin(int w, int h, float altoLogico) {
      when there is something to say (a failure of the lens or the camera, or the answer to the checkbox); it goes away by
      itself. */
   if (!info_.empty() && st_.overlayOn) {
+    const size_t first = v_.size();
     const float tam = 12.0f, tw = textWidth(info_, tam);
     const float arriba = menuRend_.w > 0.0f ? menuRend_.y + menuRend_.h + 6.0f : pillPanel_.y + pillPanel_.h + 6.0f;
     /* (v1.69) beside the frame generation menu if they would meet */
     const float der = !st_.gpu.left && menuFg_.w > 0.0f && menuFg_.y < arriba + 24.0f ? menuFg_.x - 8.0f : pillPanel_.x + pillPanel_.w;
     solid(der - tw - 20.0f, arriba, tw + 20.0f, 24.0f, 0.0f, 0.0f, 0.0f, 0.82f);
     text(info_, der - tw - 10.0f, arriba + 5.0f, tam, ink[0], ink[1], ink[2], 0.92f);
+    if (layout[hudlayout::Notices].custom) place(hudlayout::Notices,first,{});
+    else if (layout[hudlayout::Controls].custom) {
+      const Rect box = vertexBounds(first);
+      auto t = controlMap_;
+      const auto b = t.bounds(box);
+      t.dx -= std::min(b.x,0.f) + std::max(0.f,b.x+b.w-W_/sc_);
+      t.dy -= std::min(b.y,0.f) + std::max(0.f,b.y+b.h-H_/sc_);
+      mapVertices(first,t);
+    }
   }
   /* (1.98) the controller's ring and its buttons, over everything */
   fuente_ = hayBarlow_ ? 1 : 0;
   if (st_.compactDepthMissing) {
+    const size_t first = v_.size();
     const float k = std::clamp((float)H_ / 1080.0f, 0.65f, 2.0f) / sc_;
     text(idioma::tr("No hay mapa de profundidad"), (float)vw - 184.0f * k, (float)vh - 122.0f * k,
          13.0f * k, 0.93f, 0.94f, 0.96f, 1.0f, true);
+    place(hudlayout::Diagnostics,first,{});
   }
   if (st_.panelKeyboard && !padpanel::modal(st_) && !st_.headCal.on) {
     padGuideBox_ = {};
@@ -5096,9 +5292,11 @@ void Hud::begin(int w, int h, float altoLogico) {
     return;
   }
   drawPadFocus(accent);
+  const size_t guideStart = v_.size();
   if (st_.pad || (st_.panel && st_.padPointer)) drawPadHints(vw, vh, accent);
   else padGuideBox_ = {0.0f, 0.0f, 0.0f, 0.0f};
   if (st_.padGameGuide != pad::GameGuideView::Hidden) drawGameHints(vw, vh);
+  if (!st_.panel && v_.size() > guideStart) place(hudlayout::Guide,guideStart,{});
   drawPadPointer();
   fuente_ = 0;
 }
@@ -5199,10 +5397,12 @@ void Hud::cajaAyuda(const std::vector<std::string> &lineas, float x, float y, fl
   for (const std::string &l : lineas) w = std::max(w, textWidth(l, tam));
   w += 24.0f;
   const float h = 14.0f + 19.0f * (float)lineas.size();
+  tooltip_ = {v_.size(),0,{x,y,w,h}};
   mask9({x - 1.0f, y - 1.0f, w + 2.0f, h + 2.0f}, 0, 10.0f, 0.42f, 0.43f, 0.50f, 0.85f);
   mask9({x, y, w, h}, 0, 9.0f, 0.0f, 0.0f, 0.0f, 0.90f);
   for (size_t k = 0; k < lineas.size(); k++)
   text(lineas[k], x + 12.0f, y + 8.0f + 19.0f * (float)k, tam, ink[0], ink[1], ink[2], 0.95f);
+  tooltip_.last = v_.size();
 }
 
 /* (3.0.14) the controller wheel's pulse (wheel_pulse.h): at the launcher's centre a small disc with the central button, three soft rings
@@ -9833,6 +10033,15 @@ Hud::Hit Hud::hitDetalle(float mxa, float mya, int *item, int *sub, float *frac)
   if (item) *item = -1;
   if (sub) *sub = 0;
   if (frac) *frac = 0.0f;
+  if (st_.panel && layoutEditor.open) {
+    const float scale = sc_*layoutEditor.factor;
+    for (int k = 0; k < hudlayout::Actions; ++k)
+      if (layoutEditor.buttons[k].inside(mxa/scale,mya/scale)) {
+        if (item) *item = k;
+        return HitLayoutAction;
+      }
+    return HitPanel;
+  }
   if (!st_.passiveNotice.empty()) return HitNone;
   if (st_.panelKeyboard && (st_.panel || st_.padLauncher.visible)) {
     const float mx = mxa / sc_, my = mya / sc_;
@@ -10317,7 +10526,7 @@ float Hud::edgeSpeed() const {
   if (edgeHold_ && st_.pestana == 1) return 0.0f;   /* (v1.77) */
   /* (1.98) nor with the controller's ring in sight: the mouse left still near an edge scrolled the list under the focus, and the focus
      went from cover to cover (Rodolfo: «las portadas de juego tiemblan») */
-  if (!st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.chipMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
+  if (layoutEditor.open || !st_.panel || !st_.edgeScroll || st_.pad || st_.desplegado >= 0 || st_.teselaMenu >= 0 || st_.chipMenu >= 0 || st_.menuIdioma || st_.arrastrando >= 0 || st_.moviendoFila >= 0 || !panelCuerpo_.inside(mx_, my_))
     return 0.0f;
   return edge::speed(my_ - panelCuerpo_.y, panelCuerpo_.h, st_.corrida, std::max(0.0f, contenidoAlto_ - panelCuerpo_.h), st_.pestana != 1);
 }
@@ -10381,6 +10590,7 @@ bool Hud::shelfWheel(float by) {
 }
 
 void Hud::correr(float cuanto) {
+  if (layoutEditor.open) return;
   if (st_.unifiedGames && st_.library.modal()) return;
   if (st_.unifiedGames && st_.library.editing && !st_.picker.on && !st_.makoOffer.on &&
       searchBox_.w > 0 && searchBox_.inside(mx_,my_)) {
@@ -10435,8 +10645,7 @@ bool Hud::oemAskBounds(float *x, float *y, float *w, float *h) const {
   return true;
 }
 
-bool Hud::pillBounds(float *x, float *y, float *w, float *h) const {
-  if (!st_.overlayOn || pillPanel_.w <= 0.0f) return false;
+Hud::Rect Hud::controlBounds() const {
   /* with the bolt's menu open, the box that covers it all: the input region needs it */
   float x0 = pillPanel_.x, y0 = pillPanel_.y, x1 = x0 + pillPanel_.w, y1 = y0 + pillPanel_.h;
   if (menuRend_.w > 0.0f) {
@@ -10445,25 +10654,26 @@ bool Hud::pillBounds(float *x, float *y, float *w, float *h) const {
     y0 = std::min(y0, menuRend_.y);
     y1 = std::max(y1, menuRend_.y + menuRend_.h);
   }
-  if (x) *x = x0 * sc_;
-  if (y) *y = y0 * sc_;
-  if (w) *w = (x1 - x0) * sc_;
-  if (h) *h = (y1 - y0) * sc_;
+  return {x0,y0,x1-x0,y1-y0};
+}
+
+bool Hud::pillBounds(float *x, float *y, float *w, float *h) const {
+  if (!st_.overlayOn || pillPanel_.w <= 0.0f) return false;
+  const Rect r = controlMap_.bounds(controlBounds());
+  if (x) *x = r.x*sc_;
+  if (y) *y = r.y*sc_;
+  if (w) *w = r.w*sc_;
+  if (h) *h = r.h*sc_;
   return true;
 }
 
 bool Hud::huecoDeLaPastilla(float *x, float *y, float *w, float *h) const {
-  // A display or scale change can leave the last painted pill on the previous canvas.
-  // Always anchor the reveal strip and the light above it to the current output.
-  if (W_ <= 0) return false;
-  const float ancho = 170.0f * sc_;
-  if (x) *x = (float)W_ - ancho;
-  if (y) *y = 0.0f;
-  if (w) *w = ancho;
-  /* (v1.16) a thin strip against the top edge, not the pill's whole height (Rodolfo: «make the space for showing the hud
-    with the mouse much lower»): the pointer stops at the edge, so it is still easy to reach, and it no longer jumps when
-    passing through the corner */
-  if (h) *h = 6.0f * sc_;
+  if (W_ <= 0 || sc_ <= 0) return false;
+  const Rect r = hudlayout::strip(layout,hudlayout::Controls,W_/sc_,H_/sc_,6,0,0);
+  if (x) *x = r.x*sc_;
+  if (y) *y = r.y*sc_;
+  if (w) *w = r.w*sc_;
+  if (h) *h = r.h*sc_;
   return true;
 }
 
@@ -10472,30 +10682,37 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
   if (!st_.passiveNotice.empty() || st_.padLauncher.visible || st_.padDeskHints ||
       (st_.padGameGuide != pad::GameGuideView::Hidden && !st_.overlayOn && !st_.ask && !st_.oemAsk))
     return HitNone;
-  const float mx = mxa / sc_, my = mya / sc_;
+  float mx = mxa / sc_, my = mya / sc_;
   if (st_.panel) return hitDetalle(mxa, mya, nullptr, nullptr, nullptr);
   if (poseCaptureBox_.w > 0.0f && poseCaptureBox_.inside(mx, my)) return HitPoseCapture;
-  if (st_.oemAsk && oemBox_.w > 0.0f && oemBox_.inside(mx, my))   /* (v1.48) on top of everything else */
-    return oemYes_.inside(mx, my) ? HitOemYes : oemNo_.inside(mx, my) ? HitOemNo : HitOemBox;
+  if (st_.oemAsk && oemBox_.w > 0.0f && oemBox_.inside(mx,my)) {
+    const auto q = oemMap_.local(mx,my);
+    return oemYes_.inside(q.x,q.y) ? HitOemYes : oemNo_.inside(q.x,q.y) ? HitOemNo : HitOemBox;
+  }
   if (st_.ask) {
-    if (askClose_.inside(mx, my)) return HitAskClose;
-    if (askActualizar_.inside(mx, my)) return HitAskActualizar;
-    if (askLuego_.inside(mx, my)) return HitAskLuego;
-    if (askNoAvisar_.inside(mx, my)) return HitAskNoAvisar;
-    if (askAyuda_.inside(mx, my)) return HitAskAyuda;
-    if (askConv_.inside(mx, my)) return HitAskConv;
-    if (askFlat_.inside(mx, my)) return HitAskFlat;   /* (v1.16) the question's 2D */
-    if (askSbs_.inside(mx, my)) return HitAskSbs;
-    if (askDont_.inside(mx, my)) return HitAskDont;
+    const auto q = askMap_.local(mx,my);
+    if (askClose_.inside(q.x,q.y)) return HitAskClose;
+    if (askActualizar_.inside(q.x,q.y)) return HitAskActualizar;
+    if (askLuego_.inside(q.x,q.y)) return HitAskLuego;
+    if (askNoAvisar_.inside(q.x,q.y)) return HitAskNoAvisar;
+    if (askAyuda_.inside(q.x,q.y)) return HitAskAyuda;
+    if (askConv_.inside(q.x,q.y)) return HitAskConv;
+    if (askFlat_.inside(q.x,q.y)) return HitAskFlat;   /* (v1.16) the question's 2D */
+    if (askSbs_.inside(q.x,q.y)) return HitAskSbs;
+    if (askDont_.inside(q.x,q.y)) return HitAskDont;
   }
   /* (v1.18) the frame generation menu (with the pill hidden too) */
-  if (st_.menuFg && menuFg_.inside(mx, my)) {
+  const auto d = drawerMap_.local(mx,my);
+  if (st_.menuFg && menuFg_.inside(d.x,d.y)) {
     for (int f = 0; f < kFgRows; f++)
       for (int k = 0; k < 8; k++)   /* one in grey is there for its card, and a click on it is a click on the menu's ground */
-        if (fgOpc_[f][k].w > 0.0f && fgOpc_[f][k].inside(mx, my)) return fgCan_[f][k] ? (Hit)(HitFgOpcion0 + f * 8 + k) : HitFgFondo;
+        if (fgOpc_[f][k].w > 0.0f && fgOpc_[f][k].inside(d.x,d.y)) return fgCan_[f][k] ? (Hit)(HitFgOpcion0 + f * 8 + k) : HitFgFondo;
     return HitFgFondo;
   }
   if (!st_.overlayOn) return HitNone;
+  const auto local = controlMap_.local(mx,my);
+  mx = local.x;
+  my = local.y;
   if (previewingPill()) return pillPanel_.inside(mx, my) ? HitExpandPill : HitNone;
   if (sw3D_.inside(mx, my)) return Hit3D;   /* the power button */
   if (pillModo_.w > 0.0f && pillModo_.inside(mx, my)) return HitModoRed;   /* Neural | Rendimiento, live */
@@ -10562,6 +10779,10 @@ Hud::Hit Hud::hit(float mxa, float mya) const {
   return HitNone;
 }
 
+void Hud::dragTo(Hit which, float mxa, float mya) {
+  dragTo(which,controlMap_.local(mxa/sc_,mya/sc_).x*sc_);
+}
+
 void Hud::dragTo(Hit which, float mxa) {
   const float mx = mxa / sc_;
   if ((which == HitReliefStrength && strengthTrack_.w <= 0.0f) || (which == HitReach && reachTrack_.w <= 0.0f) ||
@@ -10601,7 +10822,7 @@ void Hud::dragTo(Hit which, float mxa) {
 
 std::vector<Hud::PadTarget> Hud::padTargets() const {
   std::vector<PadTarget> v;
-  if (st_.panelKeyboard && !padpanel::modal(st_)) return v;
+  if (layoutEditor.open || (st_.panelKeyboard && !padpanel::modal(st_))) return v;
   auto add = [&](const Rect &r, Hit h, int group, int item = -1, int sub = 0, bool slider = false) {
     if (r.w <= 0.0f || r.h <= 0.0f || r.x < -5.0f || r.y < -5.0f) return;
     /* what the menu's hit list holds but sits on the pill (the video's two buttons) is the pill's */
@@ -10610,6 +10831,11 @@ std::vector<Hud::PadTarget> Hud::padTargets() const {
       if (o.hit == h && o.item == item && o.sub == sub) return;   /* the same control in two lists (the video's buttons) */
     PadTarget t;
     t.x = r.x, t.y = r.y, t.w = r.w, t.h = r.h, t.hit = h, t.item = item, t.sub = sub, t.slider = slider, t.group = group;
+    if (!st_.panel) {
+      const auto &map = group == 2 ? drawerMap_ : group != 3 ? controlMap_ : st_.oemAsk ? oemMap_ : askMap_;
+      const auto box = map.bounds(r);
+      t.x = box.x; t.y = box.y; t.w = box.w; t.h = box.h;
+    }
     v.push_back(t);
   };
   const float pad = 10.0f;

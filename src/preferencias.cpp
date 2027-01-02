@@ -13940,6 +13940,14 @@ static void settingsRowsAll(Hud::State &st, const Valores &v, const std::vector<
   for (int k = 0; k < idioma::kLenguas; k++) li.opciones.push_back(idioma::nombre(k));
   li.elegido = idioma::actual();
   pon(li, "idioma");
+  Hud::ItemPanel layout;
+  layout.tipo = Hud::ItemPanel::Boton;
+  layout.rotulo = idioma::tr("Elementos en pantalla");
+  layout.nota = idioma::tr("Juegos, vídeos y escritorio");
+  layout.ayuda = idioma::tr("Arrastra los elementos a los bordes o esquinas y ajusta su orientación.");
+  layout.valorTexto = idioma::tr("Editar");
+  layout.valor = true;
+  pon(layout, "hud_layout");
   Hud::ItemPanel startup;
   startup.tipo = Hud::ItemPanel::Opciones;
   startup.rotulo = idioma::tr("Arranque");

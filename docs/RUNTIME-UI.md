@@ -669,6 +669,13 @@ and shared rendering rules above also apply to the Windows viewer.
   GPU drawer, frame generation and Manual. Leave room for the pill on short displays. Keep disabled
   options visibly distinct and preserve the same locks for mouse and controller. The pill hides after
   two seconds away from it. Pause dismissal during a drag, controller navigation or an open menu.
+- **Overlay layout.** The shared editor under Interface uses a draft. Save persists the normalized
+  travel and angle in `hud_layout` and sends the same value to the viewer. Untouched elements
+  use the defaults below. A positioned FPS readout stays independent of the pill and drawers.
+  Playback controls and drawers take their reveal strips to the nearest edge. Separate coincident
+  strips so that each remains reachable. Use the same transform for drawing, pointer input, slider
+  travel and controller targets. Leave calibration points and scene-aligned effects in scene space.
+  [Layout](../src/hud_layout.h) · [Interaction tests](../tools/test_hud_layout.cpp)
 - **FPS.** Preserve Full, Pill, Square, Compact and Basic. Default to Full in games and keep video
   opt-in. With the compact pill visible, show a passive total beside the row. With the pill hidden,
   use the frame generation header when that drawer is open. Otherwise restore the chosen style at
