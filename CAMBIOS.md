@@ -1,5 +1,13 @@
 # SpatialHub · Release notes
 
+## 4.0.8 · Move the on-screen controls and their opening lights
+
+[Release notes and screenshots](docs/releases/v4.0.8.md) · [Guía de actualización](README.es.md#actualizar)
+
+- Arrange seven overlay groups in Settings → Interface. Drag to a corner or edge, rotate by 15° or switch between horizontal and vertical. The layout adapts to changes in screen size.
+- The opening lights in games and videos move with the control bar and the frame generation and GPU menus. Controls on the same edge get separate activation areas.
+- En **Ajustes → Interfaz → Elementos en pantalla**, arrastra los controles y cambia su orientación. Al abrir un juego o un vídeo, las luces indican en qué borde aparece cada menú.
+
 ## 4.0.6 · Faster access to Program in Settings
 
 [Release notes and screenshots](docs/releases/v4.0.6.md) · [Guía de actualización](README.es.md#actualizar)

@@ -669,16 +669,25 @@ and shared rendering rules above also apply to the Windows viewer.
   GPU drawer, frame generation and Manual. Leave room for the pill on short displays. Keep disabled
   options visibly distinct and preserve the same locks for mouse and controller. The pill hides after
   two seconds away from it. Pause dismissal during a drag, controller navigation or an open menu.
+- **Overlay layout.** The shared editor under Interface uses a draft. Save persists the normalized
+  travel and angle in `hud_layout` and sends the same value to the viewer. Untouched elements
+  use the defaults below. A positioned FPS readout stays independent of the pill and drawers.
+  Playback controls and drawers take their reveal strips to the nearest edge. Separate coincident
+  strips so that each remains reachable. Use the same transform for drawing, pointer input, slider
+  travel and controller targets. Leave calibration points and scene-aligned effects in scene space.
+  [Layout](../src/hud_layout.h) · [Interaction tests](../tools/test_hud_layout.cpp)
 - **FPS.** Preserve Full, Pill, Square, Compact and Basic. Default to Full in games and keep video
   opt-in. With the compact pill visible, show a passive total beside the row. With the pill hidden,
   use the frame generation header when that drawer is open. Otherwise restore the chosen style at
   the top right, including while the GPU drawer is open. Never substitute a frame generation target
   for the current reading. [Playback checks](../tools/test_playback_menus.cpp)
-- **Opening lights.** Use the current mode accent and the actual input strips. The upper light follows
-  the visible pill or its 170 × 6 reveal strip. The right edge identifies frame generation. Light the
-  left edge only when the GPU menu is available. Leave the center shortcut, controller and menu input
+- **Opening lights.** Use the current mode accent and the same reveal strips for input, the editor
+  preview and the opening animation. The default edges are top for the bar, right for frame
+  generation and left for the GPU menu. At a corner use the orientation to break the tie.
+  Only available menus share the edge at startup. Leave the center shortcut, controller and menu input
   unchanged. Pulse twice above a steady base, skip the pulses when animations are disabled, then fade
   out. Later videos use a shorter light-only hint.
+  Use `SPATIALHUB_HUD_LAYOUT` with a saved `hud_layout` value to reproduce a layout in `ctl hud`.
   [vkui.cpp](../src/vkui.cpp) · [vkview.cpp](../src/vkview.cpp) · [HUD checks](../tools/test_compact_pill.cpp)
 
 ## Validation

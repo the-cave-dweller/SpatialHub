@@ -14,6 +14,7 @@
 #ifndef ODYSSEY_VKUI_H
 #define ODYSSEY_VKUI_H
 #include "desktop_home.h"
+#include "hud_layout.h"
 
 #include "gamepad.h"
 #include "weft_neural.h"
@@ -1027,6 +1028,7 @@ public:
     HitShelfTurn,      // An arrow at either end of the favourites row: sub = -1 back, 1 on.
     HitPanelStoreSync,
     HitShelfMenu,
+    HitLayoutAction,
   };
 
   /* ---- atlas (built once on the CPU and uploaded as R8) ---- */
@@ -1065,6 +1067,9 @@ public:
   float panelW() const { return panelW_; }
   float panelH() const { return panelH_; }
   Hit hit(float mx, float my) const;
+  hudlayout::Layout layout = hudlayout::defaults;
+  hudlayout::Editor layoutEditor;
+  void dragTo(Hit which, float mx, float my);
   void dragTo(Hit which, float mx);    /* dragging over a slider */
   void toggle3D();
   void toggleOverlay();
@@ -1105,6 +1110,11 @@ public:
   bool fgStripBounds(float *x, float *y, float *w, float *h, bool left = false) const;
   bool onFgStrip(float mx, float my, bool left = false) const;
   bool onFgMenu(float mx, float my) const;
+  bool onControls(float mx, float my) const;
+  template<class Add> void rotatedInput(bool drawer, float kx, float ky, Add add) const {
+    hudlayout::inputBands(drawer ? menuFg_ : controlBounds(), drawer ? drawerMap_ : controlMap_,
+                          sc_/kx, sc_/ky, add);
+  }
   /* it is out, or still on its way in */
   bool fgMenuShown() const { return st_.menuFg || fgShown_ > 0.0f; }
   /* (2.6.17) whether that option of the frame generation menu does something (aplicarFg's row and option): one in grey does not */
@@ -1351,10 +1361,14 @@ private:
     int w = 0, h = 0, bx = 0, by = 0, adv = 0;
     bool ok = false;
   };
-  struct Rect {
-    float x = 0, y = 0, w = 0, h = 0;
-    bool inside(float mx, float my) const { return mx >= x && mx <= x + w && my >= y && my <= y + h; }
-  };
+  using Rect = hudlayout::Box;
+  hudlayout::Transform controlMap_, drawerMap_, askMap_, oemMap_, diagnosticMap_;
+  struct TooltipRange { size_t first = 0, last = 0; Rect box{}; } tooltip_;
+  void drawLayoutEditor(Rect area);
+  void mapVertices(size_t first, const hudlayout::Transform &transform);
+  Rect vertexBounds(size_t first) const;
+  hudlayout::Transform place(hudlayout::Part part, size_t first, Rect box);
+  Rect controlBounds() const;
 
   void quad(Rect r, Rect uv, float cr, float cg, float cb, float ca);
   void solid(float x, float y, float w, float h, float cr, float cg, float cb, float ca);
@@ -1738,6 +1752,7 @@ private:
   void drawFpsHint();   /* (v1.39; v1.45: «DLSS» while its depth is the one in use) */
   void drawCenterHint(int vw, int vh);
   void drawEdgeHint(int vw, int vh, const float accent[3]);
+  void edgeGlow(Rect strip, hudlayout::Edge side, const float accent[3], float opacity, float pulse, float scale);
   void drawOemAsk(int vw, int vh);   /* (v1.48) */
   Rect btnOem_{-10.0f, -10.0f, 0.0f, 0.0f}, oemBox_{-10.0f, -10.0f, 0.0f, 0.0f}, oemYes_{-10.0f, -10.0f, 0.0f, 0.0f},
       oemNo_{-10.0f, -10.0f, 0.0f, 0.0f};   /* (v1.45) the keys that take the mouse to the pill, in the middle, on opening */

@@ -3459,6 +3459,20 @@ T = {
 "Quitada de las pestañas: vuelve a Ajustes": ("Removed from the tabs: it's back in Settings", "Retiré des onglets : il revient dans Réglages", "Aus den Tabs entfernt: wieder in den Einstellungen", "已从标签栏移除：回到设置中", "タブから外しました：設定に戻ります"),
 "Fijada como pestaña: sale de Ajustes hasta que la quites": ("Pinned as a tab: it leaves Settings until you remove it", "Épinglé comme onglet : il quitte Réglages jusqu'à ce que vous le retiriez", "Als Tab angeheftet: verlässt die Einstellungen, bis du ihn entfernst", "已固定为标签页：移除前不再显示在设置中", "タブとして固定しました：外すまで設定には表示されません"),
 "Suelta para quitarla de las pestañas: vuelve a Ajustes": ("Let go to remove it from the tabs: it goes back to Settings", "Relâchez pour le retirer des onglets : il revient dans Réglages", "Loslassen, um ihn aus den Tabs zu entfernen: er kehrt in die Einstellungen zurück", "松开即可从标签栏移除：回到设置中", "離すとタブから外れ、設定に戻ります"),
+"Guardado. Se aplicará al volver a abrir el visor.": ("Saved. Reopen the viewer to apply the changes.", "Enregistré. Rouvrez le lecteur pour appliquer les modifications.", "Gespeichert. Zum Anwenden den Viewer neu öffnen.", "已保存。重新打开查看器后生效。", "保存しました。ビューアを開き直すと反映されます。"),
+"Elementos en pantalla": ("On-screen elements", "Éléments à l’écran", "Bildschirmelemente", "屏幕元素", "画面上の要素"),
+"Juegos, vídeos y escritorio": ("Games, videos and desktop", "Jeux, vidéos et bureau", "Spiele, Videos und Desktop", "游戏、视频和桌面", "ゲーム、動画、デスクトップ"),
+"Arrastra los elementos a los bordes o esquinas y ajusta su orientación.": ("Drag items to an edge or corner and adjust their orientation.", "Glissez les éléments sur un bord ou dans un coin et ajustez leur orientation.", "Elemente an den Rand oder in eine Ecke ziehen und ausrichten.", "将元素拖至边缘或角落并调整方向。", "端や隅にドラッグして向きを調整します。"),
+"Restablecer todo": ("Reset all", "Tout réinitialiser", "Alle zurücksetzen", "全部重置", "すべてリセット"),
+"Barra de controles": ("Control bar", "Barre de commandes", "Steuerleiste", "控制栏", "操作バー"),
+"Avisos": ("Notifications", "Notifications", "Hinweise", "通知", "通知"),
+"Guía de controles": ("Control hints", "Aide aux commandes", "Bedienhinweise", "按键提示", "操作ガイド"),
+"Posición": ("Position", "Position", "Position", "位置", "位置"),
+"Ángulo": ("Angle", "Angle", "Winkel", "角度", "角度"),
+"Restablecer elemento": ("Reset item", "Réinitialiser l’élément", "Element zurücksetzen", "重置元素", "項目をリセット"),
+"Ajuste magnético": ("Snap to guides", "Repères aimantés", "Einrasten", "自动吸附", "ガイドに吸着"),
+"LB/RB  Elegir     Cruceta  Mover     X/Y  Girar     A  Guardar     B  Cancelar": ("LB/RB  Select     D-pad  Move     X/Y  Rotate     A  Save     B  Cancel", "LB/RB  Choisir     Croix  Déplacer     X/Y  Pivoter     A  Enregistrer     B  Annuler", "LB/RB  Auswahl     Steuerkreuz  Bewegen     X/Y  Drehen     A  Speichern     B  Abbrechen", "LB/RB  选择     方向键  移动     X/Y  旋转     A  保存     B  取消", "LB/RB  選択     方向キー  移動     X/Y  回転     A  保存     B  キャンセル"),
+"Tab  Elegir     Flechas  Mover     Q/E  Girar     Enter  Guardar     Esc  Cancelar": ("Tab  Select     Arrows  Move     Q/E  Rotate     Enter  Save     Esc  Cancel", "Tab  Choisir     Flèches  Déplacer     Q/E  Pivoter     Entrée  Enregistrer     Échap  Annuler", "Tab  Auswahl     Pfeile  Bewegen     Q/E  Drehen     Enter  Speichern     Esc  Abbrechen", "Tab  选择     方向键  移动     Q/E  旋转     Enter  保存     Esc  取消", "Tab  選択     矢印  移動     Q/E  回転     Enter  保存     Esc  キャンセル"),
 }
 
 from traducciones_ru import RU
@@ -3478,7 +3492,7 @@ def revisar():
     vistos = 0
     # (3.0.6) and the reasons of src/option_conflicts.h, marked OC_TR(...) and translated with tr(reason) where they are shown
     # (3.2.18) and those of src/fg_next_launch.h and src/fg_next_launch_state.h, marked the same way
-    for f in sorted(glob.glob(os.path.join(raiz, "*.cpp"))) + [os.path.join(raiz, h) for h in ("option_conflicts.h", "fg_next_launch.h", "fg_next_launch_state.h", "pad_dashboard_hud.inc")]:
+    for f in sorted(glob.glob(os.path.join(raiz, "*.cpp"))) + [os.path.join(raiz, h) for h in ("option_conflicts.h", "fg_next_launch.h", "fg_next_launch_state.h", "pad_dashboard_hud.inc", "hud_layout_editor.inc")]:
         txt = open(f, encoding="utf-8").read()
         for m in re.finditer(r'idioma::trf?\(|OC_TR\(', txt):
             i, prof = m.end(), 1

@@ -173,6 +173,22 @@ An ultrawide monitor? Your games stay in sight in one half and everything else g
 
 <p align="center"><img src="img/readme/ultrawide-2.6.webp" width="960" alt="A 21:9 SpatialHub preview with game covers on the left and the selected display settings on the right"></p>
 
+### Move the on-screen controls
+
+Open **Settings → Interface → On-screen elements → Edit**. Drag the control bar, FPS counter,
+frame generation menu, GPU menu, notifications, control hints or diagnostics. Select an item
+by name to reach it even when another item covers it. The nine dots align it with a corner,
+the middle of an edge or the centre. The angle buttons rotate it by 15° or set it to 0° or 90°.
+
+**Save** applies the arrangement across games, videos and the desktop. The preview uses sample
+widgets. Each keeps its own visibility setting. When the controls are hidden, approach the
+marked edge to bring them back. **Reset item** restores the selected element's default behaviour.
+Use **Cancel** to discard the draft, including resets.
+
+When you start a game or video, the edge lights show where to bring back the bar and any
+available menus. At a corner, rotate the control to switch between adjacent edges. Controls
+on the same edge have separate lit areas.
+
 ## Screen savers in 3D, and wallpapers that move
 
 <p align="center"><img src="img/readme/screensavers-windows.png" width="960" alt="The dancing skeletons over a desktop with two windows: one dances on top of a window, the rows dance below at different depths, a big one peeks in from the edge, notes float along the top and an owl blinks on its tree against the moon"></p>

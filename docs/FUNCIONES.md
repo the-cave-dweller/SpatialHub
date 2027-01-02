@@ -178,6 +178,24 @@ elegiste para jugar.
 
 <p align="center"><img src="img/readme/es/ultrawide-2.6.webp" width="960" alt="Una vista previa de SpatialHub en 21:9 con las carátulas a la izquierda y los ajustes de la pantalla elegida a la derecha"></p>
 
+### Mover los controles en pantalla
+
+Entra en **Ajustes → Interfaz → Elementos en pantalla → Editar**. Arrastra la barra de controles,
+los FPS, los menús de generación de cuadros y GPU, los avisos, la guía o el diagnóstico. Si un
+elemento tapa a otro, elígelo en la lista. Los nueve puntos permiten colocarlo en una esquina,
+en la mitad de un borde o en el centro. Los botones de ángulo giran el elemento 15° por paso
+o lo colocan directamente a 0° o 90°.
+
+**Guardar** aplica la misma distribución a juegos, vídeos y escritorio. La vista previa usa
+ejemplos y cada elemento conserva su ajuste de visibilidad. Cuando se oculten los controles,
+acerca el ratón al borde marcado para recuperarlos. **Restablecer elemento** recupera el
+comportamiento original del elemento seleccionado. **Cancelar** descarta todos los cambios
+pendientes, incluidos los restablecimientos.
+
+Al abrir un juego o un vídeo, las luces de los bordes indican dónde recuperar la barra y los
+menús disponibles. En una esquina, gira el control para cambiar de borde. Si dos controles
+comparten un borde, cada uno tiene su propia zona iluminada.
+
 ## Salvapantallas en 3D, y fondos que se mueven
 
 <p align="center"><img src="img/readme/screensavers-windows.png" width="960" alt="Los esqueletos bailando sobre un escritorio con dos ventanas: uno baila encima de una ventana, las filas bailan abajo a distintas profundidades, uno grande se asoma por el borde, las notas flotan arriba y un búho parpadea en su árbol delante de la luna"></p>

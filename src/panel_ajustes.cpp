@@ -1747,7 +1747,25 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
   /* the pin (experimental branch): pinned on top, without a veil and with the keyboard on demand */
   st.fijado = st.marco ? false : panelFijado();   /* (v1.16) full screen there is no pin */
   const bool keepWindowFocus = fromPad || effectsPage || gameProfile;
+  auto &editor = ov.hud().layoutEditor;
+  auto editLayout = [&](int action) {
+    if (action != hudlayout::Save) {
+      editor.action(action);
+      return;
+    }
+    const auto value = hudlayout::encode(editor.draft);
+    std::string error;
+    if (!ajuste::fijarEnServeConf(hudlayout::key, value, &error)) {
+      editor.error = idioma::trf("no se pudo guardar: {}", {error});
+      return;
+    }
+    ov.hud().layout = editor.draft;
+    if (!ajuste::escribir({}, {}, {{hudlayout::key, value}}, &error))
+      st.pie = idioma::tr("Guardado. Se aplicará al volver a abrir el visor.");
+    editor.open = false;
+  };
   auto panelKeyboardMode = [&] {
+    if (editor.open) return 1;
     const bool editing = !prefs::capturando().empty() || prefs::editandoTexto();
     if (keepWindowFocus) return editing ? 1 : 0;
     if (!(st.fijado || ov.hud().enColumna())) return 1;
@@ -3600,6 +3618,19 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
       }
       for (const pad::Event &e : evs) {
         if (padGiveIdle) break;
+        if (editor.open && padHere && !st.padPointer && e.button != pad::Guide) {
+          if (e.kind == pad::Event::Release) continue;
+          if (pad::isDirection(e.button))
+            editor.nudge((e.button == pad::Right) - (e.button == pad::Left), (e.button == pad::Down) - (e.button == pad::Up));
+          else if (e.kind == pad::Event::Press) {
+            if (e.button == pad::LB || e.button == pad::RB)
+              editor.action((editor.selected + (e.button == pad::LB ? -1 : 1) + hudlayout::Count) % hudlayout::Count);
+            if (e.button == pad::X || e.button == pad::Y) editor.rotate(e.button == pad::X ? -15 : 15);
+            if (e.button == pad::A || e.button == pad::B) editLayout(e.button == pad::A ? hudlayout::Save : hudlayout::Cancel);
+          }
+          repintar = true;
+          continue;
+        }
         const bool tap = guideTap.step(e);
         if (e.button == pad::Guide) {
           if (!tap) continue;
@@ -3994,13 +4025,27 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
     };
     // All hits in this batch refer to the same rendered page. Opening a
     // settings category replaces its tile indices with unrelated controls.
+    const bool editingLayout = editor.open;
     const int inputTab = st.pestana;
     const std::string inputSection = st.settingsSection;
     for (bool primero = true; (primero && g.tipo == (int)Hud::HitPanelFijar) || tomaGolpe(g); primero = false) {
       if (padGiveIdle) continue;
+      if (editingLayout != editor.open) continue;
+      if (editor.open || g.tipo == Hud::HitLayoutAction) {
+        if (editor.open && g.tipo == Hud::HitLayoutAction) editLayout(g.item);
+        repintar = true;
+        continue;
+      }
       if (g.tipo == Hud::HitPanelItem && g.item < Hud::kGamesRow && (inputTab == 3 || st.pestana == 3) &&
           (inputTab != st.pestana || inputSection != st.settingsSection)) continue;
       if (!padpanel::allows(st, g.tipo, g.sub)) continue;
+      if (g.tipo == Hud::HitPanelItem && g.item >= 0 && size_t(g.item) < ids.size() && ids[g.item] == hudlayout::key) {
+        editor = {};
+        editor.draft = hudlayout::fromSettings(ajuste::leerServeConf());
+        editor.open = true;
+        repintar = true;
+        continue;
+      }
       if (g.tipo == (int)Hud::HitPanelKey) {
         if (g.item == -1) typeOnPanel({"Escape", ""});
         else typeOnPanel(panelKeys.click(g.item, reloj()));
@@ -4993,6 +5038,19 @@ static int dashboardRound(int argc, char **argv, DashboardVisit &visit) {
         return true;
       };
       while (tomaTecla()) {
+        if (editor.open) {
+          if (combo == "Escape") editLayout(hudlayout::Cancel);
+          else if (combo == "Return" || combo == "KP_Enter") editLayout(hudlayout::Save);
+          else if (combo == "Tab" || combo == "Shift+Tab")
+            editor.action((editor.selected + (combo == "Tab" ? 1 : -1) + hudlayout::Count) % hudlayout::Count);
+          else if (combo == "Q" || combo == "q" || combo == "E" || combo == "e")
+            editor.rotate(combo == "Q" || combo == "q" ? -15 : 15);
+          else if (combo == "Home") editor.action(hudlayout::Reset);
+          else if (combo == "Left" || combo == "Right" || combo == "Up" || combo == "Down")
+            editor.nudge((combo == "Right") - (combo == "Left"), (combo == "Down") - (combo == "Up"));
+          repintar = true;
+          continue;
+        }
         if (st.library.modal() && !st.picker.on && !st.makoOffer.on) {
           auto &lib = st.library;
           if (combo == "Escape" || combo == "Backspace") lib.close();
